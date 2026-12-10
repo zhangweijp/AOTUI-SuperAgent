@@ -1,0 +1,34 @@
+{
+  "name": "aotui-superagent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An Agent-first digital company built on AOTUI.",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@10.15.1",
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "scripts": {
+    "build": "pnpm --filter @aotui/system-memory build",
+    "test": "pnpm --filter @aotui/system-memory test:run",
+    "check": "pnpm run build && pnpm run test"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "esbuild"
+    ],
+    "patchedDependencies": {
+      "@ai-sdk/provider-utils@4.0.65": "patches/provider-utils-4.0.65.patch"
+    },
+    "overrides": {
+      "picomatch": "4.0.4",
+      "rollup": "^4.60.1",
+      "brace-expansion@2.0.2": "2.0.3",
+      "brace-expansion@1.1.12": "1.1.13",
+      "esbuild": "^0.25.11",
+      "vitest>jsdom": "-",
+      "vitest>happy-dom": "-"
+    }
+  }
+}

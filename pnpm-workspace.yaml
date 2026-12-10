@@ -1,0 +1,3 @@
+packages:
+  - super-agent-host
+  - apps/*

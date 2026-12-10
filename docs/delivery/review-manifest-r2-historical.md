@@ -1,0 +1,53 @@
+# D01/D02 R2 + D03 送审清单
+
+源码基线 HEAD 1532a5e7421689fc64537ec999cedc6fa07e9f31，本次文档修改前 clean。历史归档缺失已标注。未测试/发布/建仓；不包含任何凭证或 .env 内容。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| AGENTS.md | d1269ac7502e7def4cf469b55e70de2fb12ddf07a4e40512b2c9fb6740ffceb4 |
+| agent-driver-adapter/package.json | c34530bb0bf49dbe2ae08021333eb158edd13878ca8833b89d56af2184a90add |
+| agent-driver-adapter/pnpm-lock.yaml | 42147cd2ca2b32547a30b1ac6c744973146bf05f946c17f2964a229dafaddab7 |
+| agent-driver/package.json | 9de99ee21af32602a681ade1665c0f0713b94f2eaa0de389718f4b719f937607 |
+| agent-driver/pnpm-lock.yaml | ba7be509de14c83f4a4d2e9b2410727e98b5cb03eb0914c5eee9ba62ead04a33 |
+| core/package.json | db6e8951a2670aa62076ce0b8bc3d96c94c5effbc95c00faa43eaff283a5cb2f |
+| core/pnpm-lock.yaml | 66dd04fa853c0149ee8f67ff169edc2b5231c956cd9e7b29453084636e725a5d |
+| docs/AOTUI-Super-Agent-Architecture-Baseline.md | aec42acff09729c09143aee3383da65a0a2e9206775afb9ff36dfac5eb157ec2 |
+| docs/apps/00-business-suite.md | f7595dc6492e54f658ad412299afc844ff870a8e1e23b257544ae75e4cddbf47 |
+| docs/apps/01-organization.md | 9ed537b60e095417ec5b54c0e0ecb126ed1f48964e7830461fb135c78167d5ba |
+| docs/apps/02-chat.md | d3b06a9309e6d5ef54f417b36410988f37e766c5f8216540aaa645f8add610a1 |
+| docs/apps/03-task.md | c6c20c29ed3762d58ee2e51cd4b8c42c6b9fef68403521d463d6b0b6092638c8 |
+| docs/apps/04-memory.md | c1f7bd2c9dbfc9c3ed3fe793c5c08f9ace41306209c4b625df4dcd2f543b46f8 |
+| docs/apps/05-knowledge.md | f0fbea160362b8252ba5fc871e4be5ae956e18d15a683c96db931c09c528b7bb |
+| docs/apps/06-calendar.md | 809ed56e5e0118ba3659476510008a43627a9fe84c76d2b466947429ea2fb8a9 |
+| docs/decisions/application-architecture.md | 3deab7aab8d01d8ebb8f2ef8310a724ce75f9fa9e58da4ad01e3ebf52aabc9aa |
+| docs/delivery/01-integration-acceptance.md | 92aafafa3fde2ffaa5106c658d33f5846576c20c6aa060468d9bacbea60ea5dc |
+| docs/delivery/02-implementation-plan.md | 1a2777e560ef7039cf6a064e8480130399fb06b084c38ae0d7ff01af5fb7c6cf |
+| docs/delivery/03-acceptance-catalog.md | b076a06aa2e0319f3f8e8ccc93b21635afe7a216e1e6cab7cbc34d91225972af |
+| docs/delivery/04-platform-release-and-repository-split.md | 6d100fec686a506f3c04c202b23a403ffbcefc7a391911b06631086487727fa0 |
+| docs/delivery/batches/00-engineering-baseline.md | 2f9dea2cbb3115e167c852bd5d969716af89179d1ebf6af8b85b3b9e79532653 |
+| docs/delivery/batches/01-host-storage-identity.md | be62db6c62d2922ed02c7e544ffd54fc33416ebc9508a2ee4a23f24d516408b8 |
+| docs/delivery/batches/02-managed-core-runtime.md | e1ec8955504426a32ae9a17a1ad8bc925f62c13f8b70bfd6e671db55e07f2a4a |
+| docs/delivery/batches/03-host-integration.md | 17dd45868e1539d76902968e50e7215ec02af6b3844428bf1d8c954ae816f90f |
+| docs/delivery/batches/04-versioned-static.md | cceee00477ecbb7ee32ed72710dad3b5fb4026044e96ce4a85224b9c057ddd75 |
+| docs/delivery/batches/05-watchdog.md | 9e346d25ec301cb02bc54af5ed261b073014b0df4b853b4b655a52f4a1708f52 |
+| docs/delivery/batches/06-office-c0.md | 4a811d62ed1a4863245a6e91667c99e0bbb38347a104686f747ee58a5a274caa |
+| docs/delivery/batches/07-c0-system-acceptance.md | e586186c6573206be600ef5147b4892e379bbd22889cb9a7ca54fb84a5fa1e74 |
+| docs/delivery/batches/08-memory-c1.md | e91ccb0f530e48563e5eb242fad7089b19e9704754f6249f77f4205b50e80803 |
+| docs/delivery/batches/09-office-e1.md | 2af9862d05f6d9fbdcb443e34f9c344286748fa6e28de36618a6b49d1465998d |
+| docs/delivery/review-request-r2.md | 3bb532a861b9e27b265f8a923957afd8355983d9b8838cd120132e2dc1b0cfee |
+| docs/host/01-host-architecture.md | ee9b950d4c12b4949a16dd402d2a55defac6fa0e10544921ae38556451e97ea5 |
+| docs/host/02-scheduler-attention-lifecycle.md | 477c19f6e9ed66da78252c74841497b278e17d0451a2b89b9c7a26b0c00cd342 |
+| docs/host/03-session-context.md | 6e561dfb465dc40617b0548f0ec992615d3f43d03eaee4943da1848cab96fbb1 |
+| docs/host/04-persistence-recovery.md | 801d014e88696eb1914b33a0c728e4d9ece91bbf6efd7a8b4acbcee70b3c7932 |
+| docs/host/05-security-permission.md | f8cbfad78f9755e7cc9027bb86fa507eeae1390bc496802b701140651ab686cf |
+| docs/host/06-watchdog.md | 021ffbf1d7c15faff733647168357559e655d29151b7564075ae69d8f61143ca |
+| docs/index.md | e576519a28614dd40ddf7412165b5da2079e3a26e07184a681961890acbac655 |
+| docs/platform/01-versioned-static-view.md | 66940754a7f1545b554275bb7b489ee23424f9e3dca8b416a94164a28cbc6f68 |
+| package.json | e5b27c4b17c182fae1fdb0df80d0550e29d72e55cf59f667f2b165d3377fb37c |
+| runtime/package.json | 3d9318e96df8f98c6b2d0e998b3ed4ecd6ccba9c818361c8477bc273fed7e61e |
+| runtime/pnpm-lock.yaml | 7f6b1e1e51ce0da5ba3f77f34ab19eb47a285b905160e0f40635873a3ca0100d |
+| scripts/check-repo-contracts.mjs | 7c7d43fd72e6aa39e305684d1dedbbdd6264d9568e707b12e4f7c284f8162935 |
+| scripts/consumer-boundary.mjs | 8f0e6fc52b1fde9321b0d8b5927d6f28e25d93dfa0888e52eda15aae61909e94 |
+| scripts/release-local.mjs | fde735d9ecc43ac2e7f2821cac3ae40554cc2e47bf942bce08a052125bd2c19c |
+| sdk/package.json | cc5ef147f1777b8ad1ad5ee1e3dc5c1218e853979f301207cdd747b11aab014d |
+| sdk/pnpm-lock.yaml | fe8faa3a2ae3dba649b3320c731b1a0079cce4df5391edc44c9054b3691a82b5 |

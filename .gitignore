@@ -1,0 +1,22 @@
+# Secrets: all real environment files stay local, at any directory depth.
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+!**/.env.*.example
+
+# Local run data, benchmark outputs and SQLite snapshots (preserved locally, never published).
+**/.tmp/
+
+# Installed dependencies and local build/test caches.
+**/node_modules/
+**/coverage/
+**/.cache/
+*.tsbuildinfo
+
+# Editors and operating systems.
+.DS_Store
+.idea/
+.vscode/
