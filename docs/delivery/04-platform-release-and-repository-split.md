@@ -110,7 +110,7 @@ REL00–02 无凭证准备后提交真实证据；REL03/04 各自获明确授权
 - Memory App 完整本地迁移至 apps/memory-app：保留 88 MiB .tmp、benchmark/.env（0600）、benchmark、dist、src、test、docs 和配置；node_modules 不迁移。活动依赖切换到已发布 SDK，旧 link overrides 移除，原 package/lock 保存在 migration/。
 - 根 .gitignore 忽略任意层级真实 .env、.env.* 和 .tmp/；本地文件存在且 git check-ignore 验证通过。平台仓根 .env / NPM_TOKEN 未迁移。
 - Memory build PASS；Memory 单测 46/46 PASS；根 workspace frozen install PASS。根 pnpm check 脚本已改为显式调用 Memory build/test，避免空递归脚本假通过。
-- PBR01–05 的 Registry、tarball、pnpm Consumer/patch 条件已有真实证据；PBR06 的 Public remote 和本地完整迁移已完成；PBR07 的初始 workspace 安装/build/test 已通过，但仍需在首次推送后以 GitHub clean clone 重验。
+- PBR01–05 的 Registry、tarball、pnpm Consumer/patch 条件已有真实证据；PBR06 的 Public remote 和本地完整迁移已完成；PBR07 已通过 GitHub 首次 push 后的独立 clean clone：无 .env/.tmp，从公开 Registry 执行 frozen install、Memory build、46/46 tests 全部通过；GitHub Actions CI run 48487719966 conclusion=success。
 - Host/Office 业务实现尚未开始；IM00 的全部工程 Harness、IM01/IM02 接口和 Host 真实 Probe Gate 尚未完成。
 
 ### 未解决事项
@@ -118,3 +118,6 @@ REL00–02 无凭证准备后提交真实证据；REL03/04 各自获明确授权
 1. 平台发布元数据候选 commit ec3f89b463832812fc793668ca54a558ae79eb20 尚未合并/推送到 AgentOrientedTUI main；下一轮平台源码发布前必须按 R3 P1-01 归位。
 2. 历史 reviews/noise 原始部分文件不在当前工作区；产品仓保留现有 R3 报告和 D01 原追踪，不伪造缺失原稿。
 3. 本次本地 Memory build/test 不是 Host/C0/C1 的完整验收；不能标记 G0/G5 或 Memory C1 已交付。
+
+
+GitHub clean-clone 复验提交：58bc3f2fd48aa74eb2477a338c78a19ab1391941；Actions run：48487719966（CI / success）。本地 Memory benchmark/.env 与 .tmp 均不在 Git commit，仍保留于本机。

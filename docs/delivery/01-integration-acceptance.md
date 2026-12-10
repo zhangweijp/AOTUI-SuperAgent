@@ -113,7 +113,7 @@ D03 REL00–02 无凭证验证，REL03/04 分别经实际发布/建仓授权。�
 
 - PBR01–05：平台五包 Registry 发布与 pnpm 独立 Consumer 已有真实证据，详见 D03 §5；npm CLI 11.21.3 full-packument 404 限制仍记录为已知问题。
 - PBR06：Public GitHub remote 已创建，本地产品仓已初始化；完整 Memory 迁移按 Owner 指示保留 .env 与 .tmp 本地副本，并由 Git 忽略。
-- PBR07：本地 Node 24.24.0 / pnpm 10.15.1 frozen install、Memory build、46/46 Memory tests PASS；GitHub clean clone CI 仍待首次 push 后执行。
+- PBR07：本地与 GitHub clean clone 均 PASS；Node 24.24.0 / pnpm 10.15.1 frozen install、Memory build、46/46 tests PASS；GitHub Actions CI run 48487719966 success。
 - PBR08：NOT_RUN，等待平台通用能力后续 RC。
 - IM00/G0：NOT_COMPLETE。上述 Memory 测试仅为迁移 smoke，不替代 Host 工程 Harness、ABI/真实 Worker/Consumer Boundary 的全部门禁。
 - IM01/IM02 及后续 Gate：NOT_RUN。所有 H/P/A 真实集成用例继续按原 catalog 管理。
