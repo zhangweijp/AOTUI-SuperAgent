@@ -4,7 +4,7 @@
 
 - 日期：2026-12-08；2026-12-09 更新 Watchdog V1 范围（W01）；2026-12-10 同步 Owner 确认的应用层 All in One 方向（AD-010）；同日同步 AD-020–025 已确认产品默认策略
 - 状态：架构方向基线，供下一阶段详细设计使用；不是最终技术规范或已实现功能清单。
-- 来源：[完整设计讨论纪要](archive/README.mdAOTUI-Super-Agent-Design-Notes-2026-12-08.md)（818 行，§1–25），以及随后确认的仓库内开发决策。
+- 来源：[完整设计讨论纪要](archive/README.md)（818 行，§1–25），以及随后确认的仓库内开发决策。
 - AOTUI 源码阅读基线：commit `342953d6`。已有能力与待开发能力分别标明；本次整理未重新运行测试。
 - 阅读规则：**已确认**为作者接受的架构方向；**工程约束**为依据现有契约和可靠性推导出的设计边界；**建议/待定**为后续设计时评审的实现选择。早期与后续决策冲突时以最新决定为准。
 
@@ -87,7 +87,7 @@ AOTUI Core / Runtime / SDK: generic application interaction infrastructure
 
 **已确认：** Chat 与 Task 第一版解耦，不强制绑定 Thread，不自动把聊天转换为 Task，也不在创建 Task 时强制创建会话。Agent 可在统一协作 App 内独立使用两个领域，通过稳定业务 ID 交叉引用。Chat 表达意图与沟通，Task 记录正式责任；两者都可独立产生 Attention。
 
-**已确认的产品方向（AD-010，Owner 本轮再次确认）：** All in One 不只共享业务数据、身份和服务，还统一协作产品与交互层；不再要求 Organization、Chat、Task 各自安装为独立 AOTUI App。核心协作领域由统一 Office / Business Suite App 承载，减少同轮暴露的 Tool、反复查找、App 间导航及重新观察的成本。Calendar 依 AD-011、Knowledge 随 E1 交付纳入 Office；Memory 按 AD-020 作为独立私有 App，与 Office 并列安装。C0 为 Organization/DM/Task（含 cancel_task，AD-025）；C1/E1 排期仍待确认。领域职责、业务事务、对象 ACL、租户与个人 Memory 隔离仍独立；App 交互边界不等于物理库/服务部署边界，不将业务服务内嵌为 Host 中央 Engine。具体产品范围、角色化 View/Tool、领域及共享可靠性契约以通过审核并合并的 A00–A06 为权威；部署选型仍待实施证明。阶段四按极简且足以支撑真实 Agent 工作的 MVP 审核，先验证工作旅途，再确定最小交互面；不为了数量目标引入万能 Tool。见 [A00](apps/00-business-suite.md)、[决策记录](decisions/application-architecture.md)及[阶段四审核准备通知](archive/README.mdA00-A05-Review-Brief.md)。此更新仅替代原多独立协作 App 产品方向，不修改冻结 H/P 契约。
+**已确认的产品方向（AD-010，Owner 本轮再次确认）：** All in One 不只共享业务数据、身份和服务，还统一协作产品与交互层；不再要求 Organization、Chat、Task 各自安装为独立 AOTUI App。核心协作领域由统一 Office / Business Suite App 承载，减少同轮暴露的 Tool、反复查找、App 间导航及重新观察的成本。Calendar 依 AD-011、Knowledge 随 E1 交付纳入 Office；Memory 按 AD-020 作为独立私有 App，与 Office 并列安装。C0 为 Organization/DM/Task（含 cancel_task，AD-025）；C1/E1 排期仍待确认。领域职责、业务事务、对象 ACL、租户与个人 Memory 隔离仍独立；App 交互边界不等于物理库/服务部署边界，不将业务服务内嵌为 Host 中央 Engine。具体产品范围、角色化 View/Tool、领域及共享可靠性契约以通过审核并合并的 A00–A06 为权威；部署选型仍待实施证明。阶段四按极简且足以支撑真实 Agent 工作的 MVP 审核，先验证工作旅途，再确定最小交互面；不为了数量目标引入万能 Tool。见 [A00](apps/00-business-suite.md)、[决策记录](decisions/application-architecture.md)及[阶段四审核准备通知](archive/README.md)。此更新仅替代原多独立协作 App 产品方向，不修改冻结 H/P 契约。
 
 **有价值的业务约束：** 需求改变时更新 Task 并通知相关 Agent；业务版本与权限应在操作和验收时校验，避免旧成果自动覆盖新要求。Task 状态不能由 Final Response 或 Chat 确认替代。Router 依据目标与成果决定验收。普通回执由程序提供；选择性 Attention（如发送者明确请求对方关注）是候选 Chat 设计，不是已定 Tool Schema。
 
@@ -262,7 +262,7 @@ Host 建议持久化的最小事实：
 - H02/H04 的真实请求/派发与授权 gate、事务 C 记录实际请求关联和发送事实、Run Permit、WorkerCapacity、Context Budget、可靠受理/存储保护、有限技术恢复与未知副作用对账继续有效；这些不是消费额度。管理员暂停、撤权、故障阻塞等真实控制保持独立，不因 Watchdog 收窄而减弱。未来启用治理限制必须仍通过 Scheduler 的真实控制边界，不另建调度/权限引擎。
 - Host 内部观察不能可靠处理自身彻底卡死；进程外监督仍属部署问题。
 
-本范围变更与原 H01–H05/联合 R1 审核快照的适用关系、下游验收归属见 [阶段二联合审核交接 §4](archive/README.mdH02-H03-H04-Joint-Review-Summary.md)。不回改已审原始正文或历史纪要；以本节最新 Owner 决策限定 H06 的 V1 实施范围。
+本范围变更与原 H01–H05/联合 R1 审核快照的适用关系、下游验收归属见 [阶段二联合审核交接 §4](archive/README.md)。不回改已审原始正文或历史纪要；以本节最新 Owner 决策限定 H06 的 V1 实施范围。
 
 ## 9. 权限与安全边界
 
