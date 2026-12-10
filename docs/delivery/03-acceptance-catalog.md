@@ -239,7 +239,7 @@
 
 ## 3. 联合审核、专项与下游强制门槛
 
-来源：阶段二联合交接（历史归档当前缺失：../archive/README.mdH02-H03-H04-Joint-Review-Summary.md）、H04 两项专项（历史归档当前缺失：../archive/README.mdH04-R2-Review-Summary.md）、P01 两项条件（历史归档当前缺失：../archive/README.mdP01-R2-Review-Summary.md）、H06 六项下游门槛（历史归档当前缺失：../archive/README.mdH06-R2-Review-Summary.md）、Office 最终交接（历史归档当前缺失：../archive/README.mdfinal-review-handoff.md）。历史原路径当前不在工作区；K01–K06 与专项全部继承，正式迁入前核实受信归档或权威记录，不伪造缺失原文。
+来源：阶段二联合交接（历史归档当前缺失：../archive/README.md）、H04 两项专项（历史归档当前缺失：../archive/README.md）、P01 两项条件（历史归档当前缺失：../archive/README.md）、H06 六项下游门槛（历史归档当前缺失：../archive/README.md）、Office 最终交接（历史归档当前缺失：../archive/README.md）。历史原路径当前不在工作区；K01–K06 与专项全部继承，正式迁入前核实受信归档或权威记录，不伪造缺失原文。
 
 | ID | 专项断言 | 负责批次 / 验证 |
 | --- | --- | --- |

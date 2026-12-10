@@ -1,7 +1,7 @@
 # H05 — Security & Permission
 
 - 状态：R2 复审候选稿；R1 获 Reviewer **APPROVE WITH CONDITIONS**（4 P1 / 3 P2 / 1 P3）。本稿待独立复审与 Project Owner 确认，不是已实现规范。
-- 上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md) §9、[H01 R2](01-host-architecture.md) §2–7/§9、[H01 复审交接](../archive/README.mdH01-R2-Review-Summary.md)。H01 已获 Reviewer APPROVE，Owner 冻结确认尚待记录。
+- 上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md) §9、[H01 R2](01-host-architecture.md) §2–7/§9、[H01 复审交接](../archive/README.md)。H01 已获 Reviewer APPROVE，Owner 冻结确认尚待记录。
 - 源码依据：HEAD `342953d6`，结合实际工作区核查 Adapter、Runtime 注册/采用/执行/关闭、Driver provider-factory、Worker/Command 环境、Terminal 与 Console；工作区存在其他未提交变更，未运行测试。
 - 本篇负责通用身份、能力分配、管理授权、Attention 鉴权、撤权和执行环境信任边界。业务 ACL、生命周期算法、持久化 Schema、上下文重建与治理阈值分别由 App、H02/H04、H03/P01、H06 定义。
 

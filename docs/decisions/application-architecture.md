@@ -29,7 +29,7 @@ AD-001–019 保留 2026-12-09 历史决策语境；AD-020–025 登记 Owner �
 | AD-015 | 公司建立和员工入职采用尽可能简单的 MVP，认可人类可信预置三 Agent 的方案。 | 不做额外入职/招聘审批引擎，保持现有 Host 可信创建与业务绑定边界。 | A01 §3；继承 AC-006 |
 | AD-016 | Department Overview、Employee Profile 使用 Markdown，自由表达业务描述。 | 落实 AD-012，不规定固定章节或拆分描述性字段。 | A01 §2 |
 | AD-017 | 当前仅一个人类用户，V1 砍掉 Human Membership 与人类账户/Owner 业务实体及多人权限模型。 | 复用受信人机入口及其配置允许的 Tenant；保留业务多租户、身份及对象授权，不提前设计多人管理。 | A00 §3；A01 §2.1 |
-| AD-018 | 以真实用户旅途推导统一 Suite 的 View/Tool，并串起跨领域交互；不先冻结各域完整接口清单。 | Agent 是产品用户；场景先行，保留自主判断，不将旅途硬编码成工作流。 | A00 §4；[用户旅途](../archive/README.mduser-journeys.md) |
+| AD-018 | 以真实用户旅途推导统一 Suite 的 View/Tool，并串起跨领域交互；不先冻结各域完整接口清单。 | Agent 是产品用户；场景先行，保留自主判断，不将旅途硬编码成工作流。 | A00 §4；[用户旅途](../archive/README.md) |
 | AD-019 | 采用 Versioned Static View 呈现低频业务角色、Profile 等认知背景，不强制 Host System Prompt 重复配置业务角色。 | 复用冻结 P01 R2；静态正文为普通只读业务数据，动态 View 提供当前事实与操作。具体内容和持久版本方案待评审；不取消 Host 配置/授权。 | A01 §5；P01；ORG-08 |
 
 | AD-020 | Memory 独立私有 App，与 Office 并列安装，Tenant×稳定 Agent 隔离。 | OD-1；个人认知不合并组织共享业务。Office Knowledge/Calendar/Channel 交付时属 E1，同一 Office。 | A00 §2/6；A04 |
@@ -60,7 +60,7 @@ AD-001–019 保留 2026-12-09 历史决策语境；AD-020–025 登记 Owner �
 | AC-003 | Memory 按 Agent 隔离，保留 Stored / Recall / Resident；增加 reason，不强制 What / Why / How 或自动反思。Knowledge 由 Agent 主动贡献、部门 Router 审核指导。 | Baseline §6；A00 §2；A04/A05 |
 | AC-004 | App 自有可靠业务状态、通知和 Helper；Host Attention 仅负责认知调度，ACK 不等于读过或业务完成。冷休眠不丢业务数据。 | Baseline §5、§7；[H02](../host/02-scheduler-attention-lifecycle.md)、[H04](../host/04-persistence-recovery.md)；A00 §5 |
 | AC-005 | Host 可信身份与 Agent × Application 安装授权，App 自己执行业务 ACL；不信任模型自报身份、历史 Ref 或 Prompt 权限。业务读取、写入及跨域引用均须验权。 | Baseline §9；[H01](../host/01-host-architecture.md)、[H05](../host/05-security-permission.md)；A00 §3.2、§4 |
-| AC-006 | V1 当前不开放 Agent 自主创建；人类可信入口可创建；部门增员仍经 Chief 协调。其他自主管理须满足真实逐调用证明与授权门槛。H06 W01 仅 ToolCall 异常检测/报告，不判断业务进度。 | Baseline §8–9；[阶段二联合交接](../archive/README.mdH02-H03-H04-Joint-Review-Summary.md) §4 |
+| AC-006 | V1 当前不开放 Agent 自主创建；人类可信入口可创建；部门增员仍经 Chief 协调。其他自主管理须满足真实逐调用证明与授权门槛。H06 W01 仅 ToolCall 异常检测/报告，不判断业务进度。 | Baseline §8–9；[阶段二联合交接](../archive/README.md) §4 |
 | AC-007 | 稳定业务 ID 与当前 Turn Ref 分离；业务幂等、版本、持久化、unknown 对账归领域 App，历史授权不可恢复成当前权限。 | Baseline §6–7；H04；A00 §4–5 |
 
 ## 3. Architect 提案 / 待决议题
@@ -89,7 +89,7 @@ AD-001–019 保留 2026-12-09 历史决策语境；AD-020–025 登记 Owner �
 - H01 R2、H02 R2、H03 R3、H04 R2、H05 R2 及阶段二联合设计均已由 Owner 冻结。
 - P01 R2 已由 Owner 冻结；A04 须继承 Resident 版本化业务责任和相应实现门槛。P01 冻结不代表已实现。
 - H06 R2 已获双 APPROVE、Owner 已冻结；W01 只读异常检测范围不变（见 Index 最新状态）。
-- Office 固定 R3 + R3.1 已获 Astra/Carbon APPROVE（0 P0/P1）；2026-12-10 按 Owner 同意合并 A00–A06。Owner 已确认当前权威文本冻结（2026-12-10）；B01–B18、ORG-01–08、V01–V11 及 D02 OFF-R3.1-01 均未执行。[合并记录](../archive/README.mdauthority-merge-record.md)。
+- Office 固定 R3 + R3.1 已获 Astra/Carbon APPROVE（0 P0/P1）；2026-12-10 按 Owner 同意合并 A00–A06。Owner 已确认当前权威文本冻结（2026-12-10）；B01–B18、ORG-01–08、V01–V11 及 D02 OFF-R3.1-01 均未执行。[合并记录](../archive/README.md)。
 
 ## 5. 持续维护方式
 

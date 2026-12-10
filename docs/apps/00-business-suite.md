@@ -2,7 +2,7 @@
 
 2026-12-10 · 权威合并版 R2（替代原 A00 R1）· 基于已获 Astra / Carbon 双 APPROVE 的固定 R3 + R3.1。已完成设计合并，待 Owner 确认本次合并文本冻结；尚未实现或执行测试。本文是统一 Office 产品交互、领域边界、身份/ACL 和共享可靠性契约的唯一权威；领域规则详见 A01–A06。
 
-上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md)、[Index](../index.md)、[H01](../host/01-host-architecture.md)、[H02](../host/02-scheduler-attention-lifecycle.md)、[H03](../host/03-session-context.md)、[H04](../host/04-persistence-recovery.md)、[H05](../host/05-security-permission.md)、[H06](../host/06-watchdog.md)、[P01](../platform/01-versioned-static-view.md)。评审历史：[最终交接](../archive/README.mdfinal-review-handoff.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
+上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md)、[Index](../index.md)、[H01](../host/01-host-architecture.md)、[H02](../host/02-scheduler-attention-lifecycle.md)、[H03](../host/03-session-context.md)、[H04](../host/04-persistence-recovery.md)、[H05](../host/05-security-permission.md)、[H06](../host/06-watchdog.md)、[P01](../platform/01-versioned-static-view.md)。评审历史：[最终交接](../archive/README.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
 
 ## 1. 产品定位与责任闭环
 

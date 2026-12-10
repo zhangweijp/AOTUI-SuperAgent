@@ -1,7 +1,7 @@
 # H02 — Scheduler / Attention / Lifecycle
 
 - 状态：R2 复审候选稿。Astra R1 REQUEST CHANGES（4 P1、2 P2）；Carbon R1 APPROVE WITH CONDITIONS（4 P1、3 P2、1 P3）。两份均无 P0，核心架构认可；本稿合并处置，待独立复审及 Owner 确认。
-- 上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md) §4–5、§7–9；[H01 R2](01-host-architecture.md)、[H05 R2](05-security-permission.md)；[H01 复审交接](../archive/README.mdH01-R2-Review-Summary.md)（含激活中途失败）、[H05 复审交接](../archive/README.mdH05-R2-Review-Summary.md)（含三项 P2）。Owner 已要求进入 H02，据此在索引冻结阶段一，保持两份已审正文不变。
+- 上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md) §4–5、§7–9；[H01 R2](01-host-architecture.md)、[H05 R2](05-security-permission.md)；[H01 复审交接](../archive/README.md)（含激活中途失败）、[H05 复审交接](../archive/README.md)（含三项 P2）。Owner 已要求进入 H02，据此在索引冻结阶段一，保持两份已审正文不变。
 - 源码依据：HEAD `342953d6`，定向阅读 Driver/LLMClient（drain、admission、去重、响应、反馈释放）、Adapter、Runtime 标准生命周期派发/Kernel/Desktop/AppManager/WorkerCapacity、严格 v9 SDK 调用契约；工作区已有 34 个已跟踪文件未提交变更。本篇为设计，不声称测试通过。
 - H02 是运行语义、执行权、准入和生命周期的权威设计。H03 定义认知输入与 Session；H04 定义持久化 Schema、提交屏障和重启对账；三篇需联合评审。本文明确交接不变量，不提前复制其详细数据模型。
 

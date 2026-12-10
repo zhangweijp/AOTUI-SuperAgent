@@ -2,7 +2,7 @@
 
 2026-12-10 · 权威合并版 R3（替代原 A01 R2）· 基于已获 Astra / Carbon 双 APPROVE 的固定 R3 + R3.1。已完成设计合并，待 Owner 确认本次合并文本冻结；尚未实现或执行测试。Office C0 领域；不单独安装。
 
-上游：[A00](00-business-suite.md)、[H01](../host/01-host-architecture.md)、[H05](../host/05-security-permission.md)、[P01](../platform/01-versioned-static-view.md)。评审历史：[最终交接](../archive/README.mdfinal-review-handoff.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
+上游：[A00](00-business-suite.md)、[H01](../host/01-host-architecture.md)、[H05](../host/05-security-permission.md)、[P01](../platform/01-versioned-static-view.md)。评审历史：[最终交接](../archive/README.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
 
 ## 1. 目标与范围
 

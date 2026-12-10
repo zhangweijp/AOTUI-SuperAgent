@@ -2,7 +2,7 @@
 
 2026-12-10 · 权威合并版 R1（首份领域规范）· 基于已获 Astra / Carbon 双 APPROVE 的固定 R3 + R3.1。已完成设计合并，待 Owner 确认本次合并文本冻结；尚未实现或执行测试。Office E1 领域；产品安装边界已确认，不承诺 C0 交付。
 
-上游：[A00](00-business-suite.md)、[H02](../host/02-scheduler-attention-lifecycle.md)、[H04](../host/04-persistence-recovery.md)。评审历史：[最终交接](../archive/README.mdfinal-review-handoff.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
+上游：[A00](00-business-suite.md)、[H02](../host/02-scheduler-attention-lifecycle.md)、[H04](../host/04-persistence-recovery.md)。评审历史：[最终交接](../archive/README.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
 
 ## 1. 产品责任
 Agent 显式为自己安排未来关注；Task dueAt 是要求，不自动等于 Reminder。Calendar 自有事实、时钟、取消和到期，Host 只负责通用 Attention，不引入业务 Cron。

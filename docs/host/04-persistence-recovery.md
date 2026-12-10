@@ -1,7 +1,7 @@
 # H04 — Persistence / Recovery
 
 - 状态：R2 复审候选稿。Astra R1 REQUEST CHANGES（3 P1、3 P2），Carbon R1 APPROVE WITH CONDITIONS（4 P1、3 P2、1 P3），均无 P0；合并处置 C01–C10 见 §14。待独立复审及 Owner 确认；阶段二仍须 H02/H03/H04 联合审核。
-- 上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md) §4–9、[H01 R2](01-host-architecture.md)、[H02 R2](02-scheduler-attention-lifecycle.md)、[H03 R3](03-session-context.md)、[H05 R2](05-security-permission.md) 及各自复审交接（[H01](../archive/README.mdH01-R2-Review-Summary.md)、[H02](../archive/README.mdH02-R2-Review-Summary.md)、[H03](../archive/README.mdH03-R3-Review-Summary.md)、[H05](../archive/README.mdH05-R2-Review-Summary.md)）。Owner 在 H03 APPROVE 后要求开始 H04，据此确认 H03 冻结；原稿不改。
+- 上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md) §4–9、[H01 R2](01-host-architecture.md)、[H02 R2](02-scheduler-attention-lifecycle.md)、[H03 R3](03-session-context.md)、[H05 R2](05-security-permission.md) 及各自复审交接（[H01](../archive/README.md)、[H02](../archive/README.md)、[H03](../archive/README.md)、[H05](../archive/README.md)）。Owner 在 H03 APPROVE 后要求开始 H04，据此确认 H03 冻结；原稿不改。
 - 源码基线：HEAD `342953d6cc2bc2af409852355e27395e985501e4`；已定向核实 Host DB/配置锁、Memory/Planning 存储、Core Invocation/Turn、Runtime AppManager/WorkerHost/CloseReport/transport、Driver/Adapter；R2 补核 nativeResult/windowTransition、真实 stop/close 与 SDK 作者回调、preview、v9 capabilities 协商、Tool 结果封装及 SQLite 官方文件锁文档。工作区已有 34 个已跟踪文件未提交变更（+247/-119）；本轮未运行测试。
 - 本篇定义 Host 权威持久事实、事务、执行记录、崩溃恢复及保留清理；H02 负责实际运行，H03 负责认知历史投影，H05 负责授权政策，业务 App 负责业务一致性。以下表名、字段、接口、数值为 R2 候选设计，不声称已有实现。
 

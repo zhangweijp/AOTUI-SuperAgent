@@ -2,7 +2,7 @@
 
 2026-12-10 · 权威合并版 R1（首份领域规范）· 基于已获 Astra / Carbon 双 APPROVE 的固定 R3 + R3.1。已完成设计合并，待 Owner 确认本次合并文本冻结；尚未实现或执行测试。C0 DM；E1 预置 Channel/Thread。Office 内独立权威。
 
-上游：[A00](00-business-suite.md)、[A01](01-organization.md)。评审历史：[最终交接](../archive/README.mdfinal-review-handoff.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
+上游：[A00](00-business-suite.md)、[A01](01-organization.md)。评审历史：[最终交接](../archive/README.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
 
 ## 1. 产品责任与对象模型
 Chat 拥有会话、成员、消息、阅读水位与人机送达事实。与 Task 解耦；消息不自动建 Task/Thread（频道根帖的 Thread 入口除外），Task 不强制创建会话。Human 可信入口与 Chief DM；普通专业问题优先主管，重大公司级且需 Chief 行动时直接沟通，不改变责任。

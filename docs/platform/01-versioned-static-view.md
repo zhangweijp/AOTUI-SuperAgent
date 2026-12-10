@@ -1,6 +1,6 @@
 # P01 — Versioned Static View（R2）
 
-- **状态：** **R2 已冻结（Project Owner 于 2026-12-09 确认）**；Carbon APPROVE、Astra APPROVE WITH CONDITIONS；C01–C08 全部 RESOLVED，0 P0/P1 阻塞。双 Reviewer 复审交接见 [P01-R2-Review-Summary](../archive/README.mdP01-R2-Review-Summary.md)。
+- **状态：** **R2 已冻结（Project Owner 于 2026-12-09 确认）**；Carbon APPROVE、Astra APPROVE WITH CONDITIONS；C01–C08 全部 RESOLVED，0 P0/P1 阻塞。双 Reviewer 复审交接见 [P01-R2-Review-Summary](../archive/README.md)。
 - **路径：** docs/platform/01-versioned-static-view.md
 - **源码基线：** HEAD main @ 342953d6cc2bc2af409852355e27395e985501e4。
 - **上游冻结：** H01 R2、H02 R2、H03 R3、H04 R2、H05 R2；阶段二联合审核交接见 docs/archive/README.mdH02-H03-H04-Joint-Review-Summary.md。

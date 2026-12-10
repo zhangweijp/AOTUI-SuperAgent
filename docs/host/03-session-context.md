@@ -1,7 +1,7 @@
 # H03 — Session / Context
 
 - 状态：R3 定向复审候选稿。R2 复审 Carbon APPROVE（C01–C11 全部 RESOLVED），Astra REQUEST CHANGES（10 项 RESOLVED、C04 PARTIALLY RESOLVED，唯一新增 P1 为健康空帧提前交接）。本轮仅收紧 C04 空帧判据及 S09，见 §13 补充处置；待定向复核与 Owner 确认。
-- 上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md) §6–9；[H01 R2](01-host-architecture.md)、[H02 R2](02-scheduler-attention-lifecycle.md)、[H05 R2](05-security-permission.md) 已冻结；[H01](../archive/README.mdH01-R2-Review-Summary.md)、[H02](../archive/README.mdH02-R2-Review-Summary.md)、[H05](../archive/README.mdH05-R2-Review-Summary.md) 复审交接均为约束。
+- 上游：[Architecture Baseline](../AOTUI-Super-Agent-Architecture-Baseline.md) §6–9；[H01 R2](01-host-architecture.md)、[H02 R2](02-scheduler-attention-lifecycle.md)、[H05 R2](05-security-permission.md) 已冻结；[H01](../archive/README.md)、[H02](../archive/README.md)、[H05](../archive/README.md) 复审交接均为约束。
 - 源码依据：HEAD `342953d6`；本轮定向核实 agent-driver 的 context-regions、tool-result-budget、agent-driver、llm-client、Provider 历史变换、公开接口，Adapter 的 Static/Projection/Turn 生命周期及相关测试断言，Memory App 当前供给语义。并补充核实 window-budget、空 View 验证、最终 markup、反馈合并、同批 ID 映射和 Provider 自动注册；工作区已有 34 个已跟踪文件未提交变更；未运行测试。
 - 本篇定义 Session 认知事实、Host Source、消息投影、可信 Note、请求/响应关联、预算及 Compaction 语义。H02 是运行调度权威；H04 负责可靠存储、事务/日志、恢复与 GC；P01 负责版本化静态协议；不另造业务 Engine 或 Context Engine。H02/H03/H04 须联合审核。
 

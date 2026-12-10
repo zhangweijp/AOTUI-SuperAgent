@@ -89,7 +89,7 @@
 
 - **具体文档及章节：** `D03` §2 `REL04`（L75–77）、`docs/apps/00-business-suite.md` L5、`docs/apps/01..06` L5、`docs/decisions/application-architecture.md` L39/57/91、`docs/delivery/03-acceptance-catalog.md` §3
 - **触发场景：** `REL04` 将 `docs/` 迁入 `AOTUI-SuperAgent/docs/` 并建立新仓的文档链接检查。
-- **实际影响与核查事实：** `docs/index.md` 已将缺失的 `archive/README.md*` 和 `reviews/*` 改为纯文本标注，但 `A00–A06` 页首（`../archive/README.mdfinal-review-handoff.md`）与 `Decision Log`（`../archive/README.mduser-journeys.md`、`../archive/README.mdH02-H03-H04-Joint-Review-Summary.md`、`../archive/README.mdauthority-merge-record.md`）中仍保留着 **4 处悬空 Markdown 超链接**（当前平台仓 `check-repo-contracts.mjs` L237 因排除了 `docs/` 目录而未触发报错）。经逐条核对，`JC01–JC06 / K01–K06`、`H04` 两项专项、`P01` 两项 Conditions、`H06` 六项门槛及 `OFF-R3.1-01 / V08-EXT / V10-EXT` 的**全部实质规范与验收断言均已合入当前冻结的 `H01–H06`、`P01`、`A00–A06` 及 `03-acceptance-catalog.md` 正文中**，无实质规范缺失。
+- **实际影响与核查事实：** `docs/index.md` 已将缺失的 `archive/README.md*` 和 `reviews/*` 改为纯文本标注，但 `A00–A06` 页首（`../archive/README.md`）与 `Decision Log`（`../archive/README.md`、`../archive/README.md`、`../archive/README.md`）中仍保留着 **4 处悬空 Markdown 超链接**（当前平台仓 `check-repo-contracts.mjs` L237 因排除了 `docs/` 目录而未触发报错）。经逐条核对，`JC01–JC06 / K01–K06`、`H04` 两项专项、`P01` 两项 Conditions、`H06` 六项门槛及 `OFF-R3.1-01 / V08-EXT / V10-EXT` 的**全部实质规范与验收断言均已合入当前冻结的 `H01–H06`、`P01`、`A00–A06` 及 `03-acceptance-catalog.md` 正文中**，无实质规范缺失。
 - **最小必要修改：** 在 `REL04` 迁入 `AOTUI-SuperAgent/docs/` 时，若 Owner 本地保有原审核归档副本则按原 SHA-256 归入只读归档目录；若不随产品仓分发历史过程稿，则在新仓 `docs/` 下放置简短的归档说明页（注明历史评审过程稿未随产品仓分发及其原始哈希记录，不虚构缺失原文、不改动冻结正文条款），使新仓链接检查完整闭合。
 - **可执行验收标准：** `AOTUI-SuperAgent` 中对 `docs/` 运行相对路径存在性检查无未说明的悬空链接。
 - **阻塞范围：** 不阻塞建仓、`IM00` 或 `IM01`；在 `REL04` 文档迁入收尾时一并处理。

@@ -2,7 +2,7 @@
 
 2026-12-10 · 权威合并版 R1（首份领域规范）· 基于已获 Astra / Carbon 双 APPROVE 的固定 R3 + R3.1。已完成设计合并，待 Owner 确认本次合并文本冻结；尚未实现或执行测试。Office E1 领域；不阻塞 C0 三 Agent Task/Chat 主闭环。
 
-上游：[A00](00-business-suite.md)、[A01](01-organization.md)、[A04](04-memory.md)。评审历史：[最终交接](../archive/README.mdfinal-review-handoff.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
+上游：[A00](00-business-suite.md)、[A01](01-organization.md)、[A04](04-memory.md)。评审历史：[最终交接](../archive/README.md)；决策：[Decision Log](../decisions/application-architecture.md)。逻辑对象/接口用于实施设计，不是已存在的 SDK API、SQL DDL 或已通过测试的功能。
 
 ## 1. 产品目标
 个人经验可由 Agent 主动整理为合法共享知识；部门 Router 审核/指导。已发布内容是当前共享业务材料，不自动升级为系统政策；不复制其他员工私有 Memory/私聊。发布受众与任务可见性独立。
