@@ -185,6 +185,7 @@ export interface CursorPage<T> {
 | 组织架构 | `GET /api/v1/tenants/:tenantId/organization` | `getOrganization(tenantId, opts?)` | C0 只读；含离任/撤权态标注 | `A01` / `D05 §6` |
 | Owner 公司资料（组织增量） | `POST /api/v1/tenants/:tenantId/organization/company` | `editCompany(tenantId, input, opts?)` | 只更新名称和简介；当前 revision 与原 `operationKey` | `A01 §3.1` |
 | Owner 部门简介／员工资料（AD-023） | `POST /api/v1/tenants/:tenantId/organization/text` | `editOrganizationText(tenantId, input, opts?)` | 只更新普通资料；沿用资源 revision 与人类原操作键，不改权限 | `A01 §3` |
+| Owner 新增执行人（已有部门） | `POST /api/v1/tenants/:tenantId/organization/employees` | `addExecutor(tenantId, input, opts?)` | 固定 Executor 与现有两 App；原键原参恢复，已完成只回读原身份 | `A01 §3` |
 | 员工主页 | `GET /api/v1/tenants/:tenantId/organization/employees/:employeeId` | `getEmployeeInspector(tenantId, employeeId, opts?)` | C0 只读；仅点亮 `Profile / Tasks / Chat` | `D05 §6`（策略 A） |
 | Host 治理快照 | `GET /api/v1/tenants/:tenantId/governance/host` | `getGovernanceSnapshot(tenantId, opts?)` | 只读；含容量、控制态、授权、`CloseReport` | `H02 §10.2` / `H05` |
 | Host 控制动作 | `POST /api/v1/tenants/:tenantId/governance/host/actions` | `executeHostControl(tenantId, input, opts?)` | `operationKey` + 可选 `expectedControlRevision`；返回真实收敛态 | `H02 §10` / `H05` |
@@ -929,6 +930,8 @@ interface EditOrganizationTextInput {
 ```
 
 Tenant 取当前受信路径，主体只取已认证本机 Owner；跨租户、未知或离任对象不得写。仅变动当前普通文本，空值合法，最多 8192 UTF-8 字节。过期 revision 不推进，原键原参读原回执，原键变参冲突。错误回复不允许把草稿隐式套到另一资源。
+
+**Owner 新增执行人。** 仅 `DepartmentNode.canAddExecutor === true` 时显示入口；旧 Host 不提供此字段。请求 `{operationKey,departmentId,name,modelProfileId}`，成功 `{employeeId,agentId}`；未确认的结果允许同键原参续办，不把原操作套到新角色、部门或模型。前端可暂存这四个非密钥字段和所属 Tenant，重开时仍按原意图，明确拒绝则重新核对，不复制模型密钥或把未知结果当成功。
 
 ```ts
 export interface EmployeeProfileSummary {
