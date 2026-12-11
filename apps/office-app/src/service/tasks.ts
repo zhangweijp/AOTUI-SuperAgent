@@ -228,6 +228,10 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
         text(command.reason, 'reassignment reason', 8192);
         const replacement = requireAssignee(db, tenantId, current.parent_id !== null, actor.department_id, command.assignee);
         requireOffice(replacement.employee_id !== current.assignee_id, 'INVALID_INPUT', 'Select an eligible replacement assignee.');
+        const requirement = db.get<Pick<RequirementRow, 'links'>>(
+          'SELECT links FROM requirements WHERE tenant_id = ? AND task_id = ? AND req_version = ?', tenantId, current.task_id, reqVersion);
+        requireOffice(requirement, 'OFFICE_STORAGE_ERROR', 'The current task requirements are unavailable.');
+        checkedLinks(db, tenantId, employeePrincipal(replacement.employee_id), JSON.parse(requirement.links) as EntityRef[]);
         assigneeId = replacement.employee_id;
         status = 'assigned';
         submissionId = null;

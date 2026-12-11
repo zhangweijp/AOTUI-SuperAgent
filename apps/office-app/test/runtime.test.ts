@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -145,14 +146,15 @@ async function nativeTool(actor: Actor, viewType: string, name: string) {
   }
 }
 
-async function withOfficeRuntime(run: (runtime: ReturnType<typeof createRuntime>, office: OfficeService) => Promise<void>) {
+async function withOfficeRuntime(run: (runtime: ReturnType<typeof createRuntime>, office: OfficeService, dbPath: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'office-runtime-'));
-  const office = await openOfficeService({ dbPath: join(root, 'office.sqlite'), spaceId: 'test', launchId: 'test-launch', hostEpoch: 1 });
+  const dbPath = join(root, 'office.sqlite');
+  const office = await openOfficeService({ dbPath, spaceId: 'test', launchId: 'test-launch', hostEpoch: 1 });
   const runtime = createRuntime();
   try {
     await office.provisionTenant(company);
     for (const route of [chiefRoute, routerRoute, executorRoute]) await office.configureInstallation(route);
-    await run(runtime, office);
+    await run(runtime, office, dbPath);
   } finally {
     try {
       const close = await runtime.beginClose().completion;
@@ -682,6 +684,106 @@ it('hands off approved source rows through two tasks and keeps the original DM p
     const checked = 'INV-104 is short by 2 units. PO-104 line 2 orders 12 and GR-104 line 1 records 10.';
     await taskAction(executor, 'submit_work', childTitle, { operation_key: 'checked-variance', result: checked });
     expect((await office.readTask('test', childId)).submissions).toMatchObject([{ resultMarkdown: checked }]);
+  }), 25_000);
+
+it.each(['root', 'child'] as const)('keeps %s responsibility when a replacement cannot read current requirements',
+  (level) => withOfficeRuntime(async (runtime, office, dbPath) => {
+    const chief = await startActor(runtime, office, chiefRoute);
+    const router = await startActor(runtime, office, routerRoute);
+    const reviewer = level === 'root' ? chief : router;
+    const former = level === 'root' ? router : await startActor(runtime, office, executorRoute);
+    let replacement: Actor;
+    if (level === 'root') {
+      const department = { departmentId: 'ops', name: 'Operations', overview: '' };
+      const employee = { employeeId: 'riley', agentId: 'ops-router', name: 'Riley',
+        role: 'department_router' as const, departmentId: department.departmentId, profile: '' };
+      const binding = { ...routeFor(employee), installationId: 'office' };
+      await office.addDepartment('test', { operationKey: 'add-operations', department, employee, binding });
+      replacement = await startActor(runtime, office, binding);
+    } else {
+      replacement = await startAdditionalExecutor(runtime, office, 'riley', 'Riley');
+    }
+    const owner = await office.sendChiefMessage('test', { operationKey: 'handoff-owner-source', content: 'Check the approved source.' });
+    const rootTitle = 'Review source evidence';
+    const rootId = await createTask(chief, rootTitle, { assignee: { entity_type: 'employee', id: routerRoute.employeeId },
+      origin_message: { entity_type: 'message', id: owner.message.messageId } });
+    const title = level === 'root' ? rootTitle : 'Verify source totals';
+    const taskId = level === 'root' ? rootId : await createTask(router, title, { parent_task: { entity_type: 'task', id: rootId },
+      assignee: { entity_type: 'employee', id: executorRoute.employeeId } });
+    const sharedId = level === 'child' ? rootId : await createTask(chief, 'Shared reference task', { internal_only: true,
+      assignee: { entity_type: 'employee', id: routerRoute.employeeId } });
+    const privateNote = 'Synthetic private evidence: PO-156 confirms 12 items. Internal handling note: PRIVATE-156.';
+    await sendEmployeeDm(reviewer, former.route.employeeId, 'handoff-private-evidence', privateNote);
+    await openTask(reviewer, taskId);
+    const requirement = await turnWithTool(reviewer, 'TaskDetail', 'update_requirements', title);
+    const sourceSlot = address(requirement.observation, 'Conversation', 'messages[0]', privateNote);
+    const privateLink = requirement.turn.inspectRef(sourceSlot, 'value');
+    expect(privateLink).toMatchObject({ status: 'ready', value: { entity_type: 'message', id: expect.any(String) } });
+    if (privateLink.status !== 'ready') throw new Error('The reviewer did not receive the private message Ref.');
+    expect((await invoke(requirement, { operation_key: 'attach-handoff-evidence', brief: 'Verify the cited PO total.',
+      reason: 'Supply the original evidence.', links: [sourceSlot] }, ['links[0]'])).success).toBe(true);
+    const missing = await invoke(await turnWithTool(replacement, 'Home', 'open_detail'),
+      { target: { entity_type: 'message', id: 'does-not-exist' } });
+    expect(missing).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+    expect(await invoke(await turnWithTool(replacement, 'Home', 'open_detail'), { target: privateLink.value })).toEqual(missing);
+
+    const outbox = () => {
+      const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+      try {
+        return db.prepare<[string], { request_id: string; employee_id: string }>(`SELECT request_id, employee_id FROM outbox
+          WHERE tenant_id = 'test' AND subject_type = 'task' AND subject_id = ? ORDER BY request_id`).all(taskId);
+      } finally { db.close(); }
+    };
+    const before = await office.readTask('test', taskId);
+    const pendingBefore = outbox();
+    const args = { operation_key: 'transfer-responsibility', assignee: { entity_type: 'employee', id: replacement.route.employeeId },
+      reason: 'Move the work to the available colleague.' };
+    expect(await invoke(await turnWithTool(reviewer, 'TaskDetail', 'reassign', 'Verify the cited PO total.'), args))
+      .toEqual({ success: false, error: { code: 'NOT_FOUND', message: 'The requested object is unavailable.' } });
+    const denied = await office.readTask('test', taskId);
+    for (const key of ['task', 'requirements', 'submissions', 'reviewsAndChanges'] as const) expect(denied[key]).toEqual(before[key]);
+    expect(outbox()).toEqual(pendingBefore);
+    const lookup = await turnWithTool(reviewer, 'Home', 'search');
+    expect((await invoke(lookup, { operation_key: args.operation_key })).success).toBe(true);
+    const missingReceipt = await adopt(reviewer);
+    try {
+      expect(missingReceipt.observation.views.find(view => view.type === 'SearchResults')?.body).toContain('not_recorded');
+    } finally { missingReceipt.turn.release(); }
+
+    const sharedBrief = 'Approved requirement: check the 12 items in PO-156.';
+    await taskAction(reviewer, 'update_requirements', title, { operation_key: 'share-approved-evidence', brief: sharedBrief,
+      reason: 'Share only the approved facts and a company-readable record.', links: [{ entity_type: 'task', id: sharedId }] });
+    const prior = outbox();
+    await openTask(former, taskId);
+    const stale = await nativeTool(former, 'TaskDetail', 'submit_work');
+    try {
+      const assigned = await nativeTool(reviewer, 'TaskDetail', 'reassign');
+      try {
+        expect(assigned.view.body).toContain(sharedBrief);
+        const command = { view_id: assigned.view.id, args, refSlots: [] };
+        const receipt = { kind: 'invocation', result: { status: 'completed', result: {
+          success: true, data: { taskId, revision: before.task.revision + 2, reqVersion: 3 },
+        } } };
+        expect(await assigned.invoke(command)).toMatchObject(receipt);
+        expect(await assigned.invoke(command)).toMatchObject(receipt);
+      } finally { assigned.turn.release(); }
+      expect(await stale.invoke({ view_id: stale.view.id, args: { operation_key: 'former-after-handoff', result: 'Old responsibility.' } }))
+        .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: false, error: { code: 'FORBIDDEN' } } } });
+    } finally { stale.turn.release(); }
+    const after = await office.readTask('test', taskId);
+    expect(after.task).toMatchObject({ assignee: { employeeId: replacement.route.employeeId }, reviewer: before.task.reviewer,
+      originMessageRef: before.task.originMessageRef, currentReqVersion: 3 });
+    expect(after.requirements).toMatchObject([...before.requirements, { reqVersion: 3, briefMarkdown: sharedBrief,
+      links: [{ entity_type: 'task', id: sharedId }] }]);
+    expect(outbox().filter(row => !prior.some(item => item.request_id === row.request_id)))
+      .toMatchObject([{ employee_id: replacement.route.employeeId }]);
+    await openTask(replacement, taskId);
+    const next = await turnWithTool(replacement, 'TaskDetail', 'submit_work', sharedBrief);
+    try {
+      expect(next.view.body).not.toContain('PRIVATE-156');
+      expect(next.turn.inspectRef(address(next.observation, 'TaskDetail', level === 'root' ? 'related[2]' : 'related[3]', sharedBrief), 'value'))
+        .toEqual({ status: 'ready', value: { entity_type: 'task', id: sharedId } });
+    } finally { next.turn.release(); }
   }), 25_000);
 
 it('rejects a requirement evidence link its assignee cannot read and allows explicitly shared rows',
