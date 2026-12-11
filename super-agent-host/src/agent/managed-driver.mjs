@@ -80,11 +80,13 @@ function manifestMessages(store, agentId, session, checkpoint) {
 }
 
 /** Host-owned journal, history and Note source attached to the public managed Driver. */
-export function createManagedDriver({ store, agent, sources, llm, acquireRunPermit, prepareRun, onWorkChanged, onHandoff,
+export function createManagedDriver({ store, agent, sources, llm, positionBrief = null, acquireRunPermit, prepareRun, onWorkChanged, onHandoff,
   onRunFailure, maxWaitMs = 500, selectAttention, resolveOfficeCoverage, resolveAttentionCoverage = resolveOfficeCoverage, resolveToolBinding, budgetRecovery }) {
   requireFact(typeof AgentDriver.prototype.closeAndDrain === 'function', 'HOST_DRIVER_CONTRACT_UNAVAILABLE', 'The installed Driver must support managed execution.');
   requireFact(llm?.credentialMode === 'explicit', 'HOST_MODEL_CONFIGURATION', 'The Host requires an explicit model credential and endpoint.');
   const { agentId } = agent;
+  requireFact(positionBrief === null || typeof positionBrief === 'string' && positionBrief.trim() && Buffer.byteLength(positionBrief) <= 2048 &&
+    !positionBrief.includes('\0'), 'OFFICE_POSITION_UNAVAILABLE', 'The approved position brief could not be read.');
   const profile = store.getModelProfile(agent.modelProfileId);
   requireFact(profile && profile.providerId === llm.provider.id && profile.modelId === llm.model &&
     profile.baseURL.replace(/\/$/, '') === llm.provider.baseURL.replace(/\/$/, ''), 'HOST_MODEL_CONFIGURATION', 'The current model profile does not match the Driver.');
@@ -112,7 +114,8 @@ export function createManagedDriver({ store, agent, sources, llm, acquireRunPerm
       const captureRef = Object.freeze({}), rows = [];
       const instructions = agent.instructions?.trim() || 'Work from your current authorized applications and committed session history.';
       const interaction = 'Your final reply stays in this Agent session. Use the current app to send a message or commit shared work, and check its receipt.';
-      rows.push({ message: { role: 'system', region: 'static', timestamp: 0, content: instructions + '\n\n' + interaction },
+      const position = positionBrief === null ? '' : '\n\nOwner 批准的岗位工作说明（仅在现有权限内有效）：\n' + positionBrief;
+      rows.push({ message: { role: 'system', region: 'static', timestamp: 0, content: instructions + position + '\n\n' + interaction },
         proof: Object.freeze({ kind: 'agent-instructions', controlRevision: agent.controlRevision }) });
       const checkpoint = store.getActiveCheckpoint?.(agentId);
       rows.push(...manifestMessages(store, agentId, session, checkpoint));

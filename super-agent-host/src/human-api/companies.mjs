@@ -87,6 +87,12 @@ export function hasOfficeGrant(store, agentId) {
 }
 
 export function createCompanies({ store, office, vault, events }) {
+  const supportsStaffingPositionBrief = Object.hasOwn(office, 'readPositionBrief') && typeof office.readPositionBrief === 'function';
+  function positionInput(positionBrief) {
+    if (positionBrief === undefined) return {};
+    if (!supportsStaffingPositionBrief) throw apiError('PROVISIONING_CONFLICT','当前 Office 不支持岗位工作说明。');
+    return {positionBrief:textField(positionBrief,'position brief',2048)};
+  }
   const inProgress = new Map();
   const additions = new Map();
   function company(tenantId) {
@@ -129,6 +135,7 @@ export function createCompanies({ store, office, vault, events }) {
       operationKey: (creatingDepartment ? 'add-department:' : 'add-executor:') + agentId,
       employee: { employeeId, agentId, name, role: creatingDepartment ? 'department_router' : 'executor', profile, departmentId },
       binding: { tenantId, employeeId, agentId, installationId: 'office', incarnationId, grantId },
+      ...(input.positionBrief !== undefined && {positionBrief:input.positionBrief}),
       ...(creatingDepartment && {department}),
     };
     try {
@@ -219,6 +226,7 @@ export function createCompanies({ store, office, vault, events }) {
 
   return {
     company,
+    supportsStaffingPositionBrief,
     async bootstrap() {
       const profiles = store.listModelProfiles().map(profile => publicProfile(profile, vault));
       const companies = await Promise.all(store.listProvisionings(owner).map(async record => {
@@ -258,16 +266,16 @@ export function createCompanies({ store, office, vault, events }) {
       }
       return inProgress.get(operationKey);
     },
-    addExecutor({ tenantId }, _q, { operationKey, name, departmentId, modelProfileId }) {
+    addExecutor({ tenantId }, _q, { operationKey, name, departmentId, modelProfileId, positionBrief }) {
       return staff('executor', tenantId, operationKey, {
         name: textField(name, 'employee name', 200), departmentId: textField(departmentId, 'department ID', 256),
-        modelProfileId: textField(modelProfileId, 'model profile ID'),
+        modelProfileId: textField(modelProfileId, 'model profile ID'), ...positionInput(positionBrief),
       });
     },
-    createDepartment({ tenantId }, _q, { operationKey, name, routerName, modelProfileId }) {
+    createDepartment({ tenantId }, _q, { operationKey, name, routerName, modelProfileId, positionBrief }) {
       return staff('department', tenantId, operationKey, {
         name: textField(name, 'department name', 200), routerName: textField(routerName, 'supervisor name', 200),
-        modelProfileId: textField(modelProfileId, 'model profile ID'),
+        modelProfileId: textField(modelProfileId, 'model profile ID'), ...positionInput(positionBrief),
       });
     },
     provisioning({ operationKey }) {

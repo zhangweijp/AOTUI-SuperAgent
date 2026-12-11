@@ -592,6 +592,8 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     if (!store.reserveRecoveryActivation(agent.agentId,pack.activationId).permitted) throw blocked('HOST_RECOVERY_BLOCKED','Previous recovery work needs inspection.');
     const api = await platform();
     check(pack);
+    const positionBrief = office && Object.hasOwn(office,'readPositionBrief') ? await office.readPositionBrief(agent.tenantId,agent.agentId) : null;
+    check(pack);
     const llm = await modelFor(agent);
     check(pack);
     const desktopId = api.createDesktopId(agent.desktopId);
@@ -609,7 +611,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     check(pack);
     pack.source = new api.SemanticAOTUIDrivenSource(pack.desktop,{toolEntrances:['native'],managed:{
       resolveSourceBinding:a => sourceBinding(pack,a),localExecution:api.managedExecution}});
-    pack.driver = api.createManagedDriver({store,agent,llm,sources:[pack.source],acquireRunPermit:signal => ticket(pack,signal),
+    pack.driver = api.createManagedDriver({store,agent,llm,positionBrief,sources:[pack.source],acquireRunPermit:signal => ticket(pack,signal),
       prepareRun:(run,signal) => prepareRun(pack,run,signal),
       onWorkChanged:state => {pack.work = state; invalidate(agent.tenantId); wake();},
       resolveToolBinding:({contributions,call}) => {

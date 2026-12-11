@@ -435,3 +435,8 @@ FROM previous_knowledge_versions v JOIN previous_knowledge k USING (tenant_id, k
 DROP TABLE previous_knowledge_versions;
 DROP TABLE previous_knowledge;
 `;
+
+// The first explicit staffing brief upgrades only that Office space.
+export const STAFFING_POSITION_SCHEMA_VERSION = 10;
+export const STAFFING_POSITION_MIGRATION = `ALTER TABLE employees ADD COLUMN position_brief TEXT
+  CHECK (position_brief IS NULL OR length(CAST(position_brief AS BLOB)) BETWEEN 1 AND 2048)`;

@@ -953,6 +953,9 @@ export interface RenameOrganizationInput {
 
 **Owner 新建部门。** 只在 `OrganizationSnapshot.canCreateDepartment === true` 提供按钮。请求 `{operationKey,name,routerName,modelProfileId}`，成功 `{departmentId,employeeId,agentId}`。未确认响应保留同公司、原名、原模型与原键原参，已完成回原结果，不修订旧岗位/旧授权。部门和主管同事务可见，没有半个空部门。
 
+**新增员工的可信岗位工作说明。** 只有 `OrganizationSnapshot.supportsStaffingPositionBrief === true` 时，两条新增路由才接受可选 `positionBrief`。去首尾空白后非空、上限 2048 UTF-8 字节、无 NUL；未填写就省略，不改变旧请求或回执。提交含说明的新请求或重试前，要从同一本机连接重新确认当前公司的能力；旧 Host 可以忽略未知字段，因此缺能力时保留原草稿但不 POST、不删说明后暗中重试。说明加入原意图指纹；原键同参回原永久 ID，改参冲突。Owner 员工详情可在 `profile.positionBrief` 只读核对；普通 Profile 写入仍不能设置或变更此字段。在使用过这一功能的 Office 空间，旧版程序必须拒读。
+
+
 ```ts
 export interface EmployeeProfileSummary {
   employeeId: string;
@@ -978,6 +981,7 @@ export interface OrganizationSnapshot {
   tenant: CompanySummary;
   canCreateDepartment?: true;
   canRenameOrganization?: true;
+  supportsStaffingPositionBrief?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
@@ -989,6 +993,7 @@ export interface EmployeeInspectorResponse {
   profile: EmployeeProfileSummary & {
     bioOrInstructionsSummary?: string | null;
     initialModelControlRevision?: number;
+    positionBrief?: string;
     createdAt: IsoUtcString;
   };
   tasks: {

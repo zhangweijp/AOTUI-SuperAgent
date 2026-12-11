@@ -104,7 +104,19 @@ export function editCompany(db: OfficeDb, tenantId: string, spaceId: string, inp
   });
 }
 
-const addExecutorIntent = ({ employee, binding }: AddExecutorInput) => ({ kind: 'add_executor', employee, ...(binding && { binding }) });
+export function getPositionBrief(db: OfficeDb, tenantId: string, spaceId: string, agentId: string): string | null {
+  const member = db.get<Pick<EmployeeRow, 'position_brief'>>(
+    'SELECT * FROM employees WHERE tenant_id=? AND space_id=? AND agent_id=? AND active=1', tenantId, spaceId, agentId);
+  requireOffice(member, 'NOT_FOUND', 'The employee binding is unavailable.');
+  const brief = member.position_brief;
+  if (brief == null) return null;
+  requireOffice(typeof brief === 'string' && brief.trim().length > 0 && Buffer.byteLength(brief) <= 2048 && !brief.includes('\0'),
+    'OFFICE_STORAGE_ERROR', 'The trusted staffing brief is invalid.');
+  return brief;
+}
+
+const addExecutorIntent = ({ employee, binding, positionBrief }: AddExecutorInput) =>
+  ({ kind: 'add_executor', employee, ...(binding && { binding }), ...(positionBrief !== undefined && { positionBrief }) });
 
 export function readAddedExecutor(db: OfficeDb, tenantId: string, spaceId: string, input: AddExecutorInput): OfficeEmployee | null {
   requireOffice(db.chief(tenantId).space_id === spaceId, 'NOT_FOUND', 'The company is unavailable.');
@@ -121,7 +133,8 @@ function staffFields(employee: NewStaff) {
   text(employee.departmentId, 'department ID');
 }
 
-function insertStaff(db: OfficeDb, tenantId: string, spaceId: string, employee: NewStaff, binding: AddExecutorInput['binding']) {
+function insertStaff(db: OfficeDb, tenantId: string, spaceId: string, employee: NewStaff, binding: AddExecutorInput['binding'],
+  positionBrief: string | undefined) {
   if (binding) requireOffice(binding.tenantId === tenantId && binding.agentId === employee.agentId && binding.employeeId === employee.employeeId &&
     binding.installationId === 'office', 'INVALID_ORGANIZATION', 'The Office binding does not match this new employee.');
   requireOffice(!db.get('SELECT 1 FROM employees WHERE (tenant_id = ? AND employee_id = ?) OR (space_id = ? AND agent_id = ?)',
@@ -130,10 +143,15 @@ function insertStaff(db: OfficeDb, tenantId: string, spaceId: string, employee: 
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, tenantId, employee.employeeId, spaceId, employee.agentId, employee.name, employee.role,
     employee.departmentId, employee.profile, db.now());
   if (binding) db.configureInstallation(binding);
+  if (positionBrief !== undefined) db.seedPositionBrief(tenantId, employee.employeeId, positionBrief);
 }
 
 export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, input: AddExecutorInput): OfficeEmployee {
-  const { employee, binding } = input;
+  const { employee, binding, positionBrief } = input;
+  if (positionBrief !== undefined) {
+    text(positionBrief, 'position brief', 2048);
+    requireOffice(binding, 'INVALID_ORGANIZATION', 'A trusted position brief requires the new employee binding.');
+  }
   requireOffice(employee.role === 'executor' && db.chief(tenantId).space_id === spaceId,
     'INVALID_ORGANIZATION', 'Add an executor in a company owned by this Host space.');
   staffFields(employee);
@@ -144,14 +162,15 @@ export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, inp
         WHERE tenant_id = ? AND department_id = ? AND role = 'department_router' AND active = 1`, tenantId, employee.departmentId);
       requireOffice(supervisor && db.installation(tenantId, supervisor.employee_id), 'NOT_FOUND', 'The department is unavailable.');
     }
-    insertStaff(db, tenantId, spaceId, employee, binding);
+    insertStaff(db, tenantId, spaceId, employee, binding, positionBrief);
     db.bumpHome(tenantId, db.all<{ employee_id: string }>(`SELECT employee_id FROM employees WHERE tenant_id = ?
       AND role = 'department_router' AND department_id = ? AND active = 1`, tenantId, employee.departmentId).map(row => row.employee_id));
     return employeeView(db.employee(tenantId, employee.employeeId));
   });
 }
 
-const addDepartmentIntent = ({ department, employee, binding }: CreateDepartmentInput) => ({ kind: 'add_department', department, employee, binding });
+const addDepartmentIntent = ({ department, employee, binding, positionBrief }: CreateDepartmentInput) =>
+  ({ kind: 'add_department', department, employee, binding, ...(positionBrief !== undefined && { positionBrief }) });
 
 export function readAddedDepartment(db: OfficeDb, tenantId: string, spaceId: string, input: CreateDepartmentInput) {
   requireOffice(db.chief(tenantId).space_id === spaceId, 'NOT_FOUND', 'The company is unavailable.');
@@ -159,7 +178,8 @@ export function readAddedDepartment(db: OfficeDb, tenantId: string, spaceId: str
 }
 
 export function addDepartment(db: OfficeDb, tenantId: string, spaceId: string, input: CreateDepartmentInput) {
-  const { department, employee, binding } = input;
+  const { department, employee, binding, positionBrief } = input;
+  if (positionBrief !== undefined) text(positionBrief, 'position brief', 2048);
   const chief = db.chief(tenantId);
   requireOffice(chief.space_id === spaceId && employee.role === 'department_router' &&
     employee.departmentId === department.departmentId && binding,
@@ -172,7 +192,7 @@ export function addDepartment(db: OfficeDb, tenantId: string, spaceId: string, i
       'INVALID_ORGANIZATION', 'This department identity is already in use.');
     db.run('INSERT INTO departments(tenant_id,department_id,name,overview) VALUES(?,?,?,?)',
       tenantId, department.departmentId, department.name, department.overview);
-    insertStaff(db, tenantId, spaceId, employee, binding);
+    insertStaff(db, tenantId, spaceId, employee, binding, positionBrief);
     db.bumpHome(tenantId, [chief.employee_id]);
     return { departmentId: department.departmentId, employeeId: employee.employeeId, agentId: employee.agentId };
   });

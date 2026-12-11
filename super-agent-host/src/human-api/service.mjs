@@ -111,7 +111,8 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
     async organization({ tenantId }) {
       const org = await office.readOrganization(tenantId);
       const employees = await Promise.all(org.employees.map(async employee => profile(org, employee, await activity(tenantId, employee))));
-      return { tenant: companySummary(system.company(tenantId), org.tenant), canCreateDepartment: true, canRenameOrganization: true, chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
+      return { tenant: companySummary(system.company(tenantId), org.tenant), canCreateDepartment: true, canRenameOrganization: true,
+        ...(system.supportsStaffingPositionBrief && {supportsStaffingPositionBrief:true}), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
         departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
           const router = members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null;
           return { departmentId: d.departmentId, name: d.name, overview: d.overview, revision: d.revision, router, ...(router && hasOfficeGrant(store, router.agentId) && {canAddExecutor:true}),
@@ -142,8 +143,9 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       if (!member) throw apiError('NOT_FOUND', 'Employee unavailable.');
       const work = await officeCall('getEmployeeWork', tenantId, employeeId);
       const initialModelControlRevision=member.active&&store.initialModelControlRevision?.(tenantId,member.agentId);
+      const positionBrief=member.active&&system.supportsStaffingPositionBrief&&await officeCall('readPositionBrief',tenantId,member.agentId);
       return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}),
-          ...(initialModelControlRevision && {initialModelControlRevision}), createdAt: member.createdAt },
+          ...(initialModelControlRevision && {initialModelControlRevision}), ...(positionBrief && {positionBrief}), createdAt: member.createdAt },
         tasks: work.tasks, recentConversations: work.recentConversations, asOf: work.asOf };
     },
     async setInitialEmployeeModel({tenantId,employeeId}, _q, {operationKey,modelProfileId,expectedControlRevision,expectedProfileRevision}) {

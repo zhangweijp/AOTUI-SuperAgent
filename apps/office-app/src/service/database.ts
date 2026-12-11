@@ -3,7 +3,8 @@ import { CHANNEL_SCHEMA_VERSION, migrateChannelSchema } from './channel-schema.j
 import { createHash, randomUUID } from 'node:crypto';
 import type { EmployeeRole, OfficeWorkerBinding } from '../contracts.js';
 import { CALENDAR_MIGRATION, CALENDAR_SCHEMA, CALENDAR_SCHEMA_VERSION, FIRST_KNOWLEDGE_SCHEMA_VERSION, GRANT_HISTORY,
-  KNOWLEDGE_MIGRATION, KNOWLEDGE_SCHEMA_VERSION, KNOWLEDGE_V8_MIGRATION, SCHEMA, SCHEMA_VERSION } from './schema.js';
+  KNOWLEDGE_MIGRATION, KNOWLEDGE_SCHEMA_VERSION, KNOWLEDGE_V8_MIGRATION, SCHEMA, SCHEMA_VERSION,
+  STAFFING_POSITION_MIGRATION, STAFFING_POSITION_SCHEMA_VERSION } from './schema.js';
 
 export const HUMAN = 'human';
 export const employeePrincipal = (employeeId: string) => 'employee:' + employeeId;
@@ -60,6 +61,7 @@ export interface EmployeeRow {
   role: EmployeeRole;
   department_id: string | null;
   profile: string;
+  position_brief?: string | null;
   active: 0 | 1;
   revision: number;
   home_projection_seq: number;
@@ -100,16 +102,19 @@ export class OfficeDb {
       this.write(() => {
         const supportedVersion = channelsEnabled ? CHANNEL_SCHEMA_VERSION : knowledgeEnabled ? KNOWLEDGE_SCHEMA_VERSION : calendarEnabled ? CALENDAR_SCHEMA_VERSION : SCHEMA_VERSION;
         const version = this.database.pragma('user_version', { simple: true });
-        requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 && version <= supportedVersion,
+        const hasStaffingPosition = version === STAFFING_POSITION_SCHEMA_VERSION;
+        requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 && (version <= supportedVersion || hasStaffingPosition),
           'OFFICE_SCHEMA_VERSION',
           'Office storage uses an unsupported schema version for this startup configuration.');
         const hasTable = (name: string) => Boolean(this.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", name));
         const hasCalendar = hasTable('reminders'), hasKnowledge = hasTable('knowledge'), hasChannels = hasTable('channel_members');
-        requireOffice((!hasCalendar || (calendarEnabled && version >= CALENDAR_SCHEMA_VERSION)) &&
+        requireOffice(hasStaffingPosition === Boolean(this.get("SELECT 1 FROM pragma_table_info('employees') WHERE name='position_brief'")) &&
+          (!hasCalendar || (calendarEnabled && version >= CALENDAR_SCHEMA_VERSION)) &&
           (version !== CALENDAR_SCHEMA_VERSION || hasCalendar) &&
           (!hasKnowledge || knowledgeEnabled) &&
-          (version === CHANNEL_SCHEMA_VERSION || hasKnowledge === (version >= FIRST_KNOWLEDGE_SCHEMA_VERSION)) &&
-          hasKnowledge === hasTable('knowledge_versions') && (version === CHANNEL_SCHEMA_VERSION) === hasChannels,
+          (hasStaffingPosition || version === CHANNEL_SCHEMA_VERSION || hasKnowledge === (version >= FIRST_KNOWLEDGE_SCHEMA_VERSION)) &&
+          hasKnowledge === hasTable('knowledge_versions') && (!hasChannels || channelsEnabled) &&
+          (hasStaffingPosition || (version === CHANNEL_SCHEMA_VERSION) === hasChannels),
         'OFFICE_SCHEMA_VERSION', 'Stored Office domains do not match this startup configuration.');
         if (version === 0) {
           this.database.exec(SCHEMA);
@@ -137,13 +142,21 @@ export class OfficeDb {
           if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_SCHEMA);
         } else if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_MIGRATION);
         if (channelsEnabled && !hasChannels) migrateChannelSchema(this.database);
-        if (version !== supportedVersion) this.database.pragma('user_version = ' + supportedVersion);
+        if (!hasStaffingPosition && version !== supportedVersion) this.database.pragma('user_version = ' + supportedVersion);
         initialize?.(this);
       });
     } catch (error) {
       this.database.close();
       throw error;
     }
+  }
+
+  seedPositionBrief(tenantId: string, employeeId: string, brief: string): void {
+    if (this.database.pragma('user_version', { simple: true }) !== STAFFING_POSITION_SCHEMA_VERSION) {
+      this.database.exec(STAFFING_POSITION_MIGRATION);
+      this.database.pragma('user_version = ' + STAFFING_POSITION_SCHEMA_VERSION);
+    }
+    this.run('UPDATE employees SET position_brief = ? WHERE tenant_id = ? AND employee_id = ?', brief, tenantId, employeeId);
   }
 
   get<Row>(sql: string, ...params: unknown[]): Row | undefined {

@@ -247,6 +247,49 @@ describe('Office service consumer', () => {
     expect(await snapshot()).toEqual(beforeTask);
   });
 
+  it('commits the first trusted staffing brief with its binding and receipt, independently of preview modes', async () => {
+    const original=await office.provisionTenant(seed);
+    const staff={operationKey:'trusted-hire',department:{departmentId:'new-team',name:'New team',overview:''},
+      employee:{employeeId:'new-staff',agentId:'new-agent',role:'department_router' as const,name:'Specialist',departmentId:'new-team',profile:''},
+      binding:{...chief,employeeId:'new-staff',agentId:'new-agent',installationId:'office',incarnationId:'new-office',grantId:'new-grant'},
+      positionBrief:'APPROVED-ONLY: check the synthetic records.'};
+    const disk=<T>(read:(db:Database)=>T)=>{const db=new Database(options().dbPath);try {return read(db);}finally {db.close();}};
+    expect(await office.readPositionBrief('test','agent-c')).toBeNull();
+    await office.close();
+    disk(db=>db.exec("CREATE TRIGGER lose_original BEFORE INSERT ON operation_receipts WHEN NEW.operation_key='trusted-hire' BEGIN SELECT RAISE(ABORT,'synthetic loss before final receipt'); END"));
+    office=await openOfficeService(options());
+    await expect(office.addDepartment('test',staff)).rejects.toThrow();
+    expect((await office.readOrganization('test')).employees).toEqual(original.employees);
+    expect(await office.listPendingAttentions()).toEqual([]);
+    await office.close();
+    disk(db=>{
+      expect(db.pragma('user_version',{simple:true})).toBe(5);
+      expect(db.prepare("SELECT 1 FROM pragma_table_info('employees') WHERE name='position_brief'").get()).toBeUndefined();
+      expect(db.prepare("SELECT 1 FROM installations WHERE grant_id='new-grant'").get()).toBeUndefined();
+      db.exec('DROP TRIGGER lose_original');
+    });
+    office=await openOfficeService(options());
+    const success=await office.addDepartment('test',staff);
+    expect(await office.readAddedDepartment('test',staff)).toEqual(success);
+    expect(await office.readPositionBrief('test','new-agent')).toBe(staff.positionBrief);
+    await expect(office.readPositionBrief('wrong-company','new-agent')).rejects.toMatchObject({code:'NOT_FOUND'});
+    await expect(office.readAddedDepartment('test',{...staff,positionBrief:'Different approved brief'})).rejects.toMatchObject({code:'OPERATION_KEY_CONFLICT'});
+    const worker=await registeredWorker(office,staff.binding);
+    expect(await worker('readPositionBrief','test','new-agent')).toMatchObject({ok:false,code:'INVALID_OPERATION'});
+    expect(JSON.stringify(await worker('snapshot',{details:[]}))).not.toContain(staff.positionBrief);
+    expect(JSON.stringify(await office.readOrganization('test'))).not.toContain(staff.positionBrief);
+    await office.close();
+    expect(disk(db=>db.pragma('user_version',{simple:true}))).toBe(10);
+    office=await openOfficeService({...options(),calendarEnabled:true,knowledgeEnabled:true,channelsEnabled:true});
+    expect(await office.addDepartment('test',staff)).toEqual(success);
+    expect(await office.readPositionBrief('test','new-agent')).toBe(staff.positionBrief);
+    await office.close();
+    await expect(openOfficeService(options())).rejects.toMatchObject({code:'OFFICE_SCHEMA_VERSION'});
+    office=await openOfficeService({...options(),calendarEnabled:true,knowledgeEnabled:true,channelsEnabled:true});
+    expect(await office.readPositionBrief('test','new-agent')).toBe(staff.positionBrief);
+    expect(disk(db=>db.pragma('foreign_key_check'))).toEqual([]);
+  });
+
   it('deduplicates parallel employee sends across read frontiers while checking sender and conversation', async () => {
     await office.provisionTenant(seed);
     const router = { ...chief, employeeId: 'router', agentId: 'agent-r', installationId: 'office-r', grantId: 'grant-r' };

@@ -149,6 +149,7 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) => call('editOwnerOrganizationText', tenantId, input),
     renameOrganization: (tenantId: string, input: RenameOrganizationInput) => call('renameOrganization', tenantId, input),
     readOrganization: (tenantId: string) => call('readOrganization', tenantId),
+    readPositionBrief: (tenantId: string, agentId: string) => call('readPositionBrief', tenantId, agentId),
     configureInstallation: (input: OfficeWorkerBinding) => call('configureInstallation', input),
     revokeInstallation: (input: OfficeWorkerBinding) => call('revokeInstallation', input),
     restoreInstallation: (input: OfficeWorkerBinding, previousGrantId: string) => call('restoreInstallation', input, previousGrantId),

@@ -91,6 +91,7 @@ export interface AddExecutorInput {
   operationKey: string;
   employee: OfficeEmployeeSeed & { role: 'executor'; departmentId: string };
   binding?: OfficeWorkerBinding;
+  positionBrief?: string;
 }
 
 export interface CreateDepartmentInput {
@@ -98,6 +99,7 @@ export interface CreateDepartmentInput {
   department: ProvisionTenantInput['department'];
   employee: OfficeEmployeeSeed & { role: 'department_router'; departmentId: string };
   binding: OfficeWorkerBinding;
+  positionBrief?: string;
 }
 
 export interface OfficeEmployee extends OfficeEmployeeSeed {

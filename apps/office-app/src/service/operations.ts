@@ -11,7 +11,7 @@ import type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
 import { emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeeOperation, type EmployeeOperation } from './employee-operations.js';
 import { currentKnowledgeNotice } from './knowledge.js';
-import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
+import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getPositionBrief, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
 import { officeSnapshot, privateMentionHome, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
   pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, workerActor,
@@ -51,6 +51,7 @@ export function officeOperations(options: OfficeServiceOptions) {
     renameOrganization: (tenantId: string, input: RenameOrganizationInput) =>
       db.write(() => renameOrganization(db, tenantId, options.spaceId, input)),
     readOrganization: (tenantId: string) => db.read(() => getOrganization(db, tenantId)),
+    readPositionBrief: (tenantId: string, agentId: string) => db.read(() => getPositionBrief(db, tenantId, options.spaceId, agentId)),
     configureInstallation: (binding: OfficeWorkerBinding) => db.write(() => {
       requireOffice(db.employee(binding.tenantId, binding.employeeId).space_id === options.spaceId,
         'NOT_FOUND', 'The employee binding is unavailable.');
