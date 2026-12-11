@@ -12,6 +12,7 @@
 
 - [Architecture Baseline](AOTUI-Super-Agent-Architecture-Baseline.md)
 - [Application Architecture Decision](decisions/application-architecture.md)
+- [SuperAgent 组织权责、Agent 认知与工作方式设计](decisions/agent-organization-and-cognition-design.md) — Owner 于 2026-12-11 确认总体方向；岗位、授权、角色 Work Loop、System Prompt、角色化应用、协作与管理能力的后续设计总纲，不替代现有冻结契约或实施验收。
 
 ## Host
 
