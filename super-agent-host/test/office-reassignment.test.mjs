@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -28,18 +27,6 @@ function capture(packet, type, name) {
   const view = packet.view(type, name);
   return { inputDigest: packet.inputDigest, inputBytes: packet.inputBytes, viewId: view.view_id, body: view.body,
     tools: packet.wire.tools.map(tool => tool.function.name) };
-}
-
-async function addNina({ store, office, tenantId, departmentId, profileId }) {
-  const employee = { employeeId: randomUUID(), agentId: randomUUID(), role: 'executor',
-    departmentId, name: 'Nina', profile: 'Verify invoices against approved source records.' };
-  const nina = await office.addExecutor(tenantId, { operationKey: 'b03-add-nina', employee });
-  const agent = { agentId: nina.agentId, tenantId, name: nina.name, instructions: nina.profile, modelProfileId: profileId };
-  const binding = store.ensureAgentBinding({ ...agent, installationId: 'office', appDefinitionId: 'office' });
-  store.ensureAgentBinding({ ...agent, installationId: 'memory', appDefinitionId: 'memory' });
-  await office.configureInstallation({ tenantId, employeeId: nina.employeeId, agentId: nina.agentId,
-    installationId: 'office', incarnationId: binding.incarnationId, grantId: binding.grantId });
-  return nina;
 }
 
 async function attemptFormerSubmission(executor, held, observed, detail, moved) {
@@ -97,9 +84,13 @@ async function exercise(root) {
     assert.equal(company.status, 'ready');
     const { tenantId } = company;
     const org = await office.readOrganization(tenantId);
-    const hired = await addNina({ store, office, tenantId, departmentId: org.departments[0].departmentId, profileId: profile.profileId });
-    const roster = Object.fromEntries([...org.employees, hired].map(({ name, agentId, employeeId, departmentId }) =>
+    const hired = await api.addExecutor({tenantId}, {}, {operationKey:'b03-add-nina', name:'Nina',
+      departmentId:org.departments[0].departmentId, modelProfileId:profile.profileId});
+    const staffed = await office.readOrganization(tenantId);
+    const roster = Object.fromEntries(staffed.employees.map(({ name, agentId, employeeId, departmentId }) =>
       [name, { agentId, employeeId, departmentId, grantId: store.getInstallation(agentId, 'office').grantId }]));
+    assert.equal(roster.Nina.employeeId,hired.employeeId);
+    assert.equal(roster.Nina.agentId,hired.agentId);
     assert.equal(roster.Nina.departmentId, roster.Executor.departmentId);
     assert.notEqual(roster.Nina.grantId, roster.Executor.grantId);
     await scheduler.start();
