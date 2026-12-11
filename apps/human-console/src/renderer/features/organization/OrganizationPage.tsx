@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, MessageCircle, Pencil } from 'lucide-react';
-import type { EditOrganizationTextInput, EmployeeProfileSummary, ModelProfileSummary } from '../../contracts/api';
+import type { EditOrganizationTextInput, EmployeeProfileSummary, ModelProfileSummary, SetInitialEmployeeModelInput } from '../../contracts/api';
 import {
   describeBlockingReason,
   describeHostStatus,
@@ -32,6 +32,22 @@ type OrganizationDraft = {
 const validRevision = (value?: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
+type InitialModelTarget = {
+  tenantId: string;
+  employeeId: string;
+  agentId: string;
+  employeeName: string;
+  controlRevision: number;
+  currentModelProfileId?: string;
+};
+
+function initialModelOptions(profiles: ModelProfileSummary[], currentModelProfileId?: string) {
+  return profiles.flatMap(profile => profile.status === 'valid' && validRevision(profile.configurationRevision) &&
+    profile.profileId !== currentModelProfileId
+    ? [{ ...profile, configurationRevision: profile.configurationRevision,
+        value: JSON.stringify([profile.profileId, profile.configurationRevision]) }] : []);
+}
+
 type StaffingTarget = { tenantId: string } & (
   { kind: 'executor'; departmentId: string; departmentName: string } | { kind: 'department' }
 );
@@ -54,6 +70,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
 
   const [inspectorTab, setInspectorTab] = useState<'profile' | 'tasks' | 'chat'>('profile');
   const [editor, setEditor] = useState<OrganizationDraft | null>(null);
+  const [modelTarget, setModelTarget] = useState<InitialModelTarget | null>(null);
   const [staffingTarget, setStaffingTarget] = useState<StaffingTarget | null>(null);
   const pending = useUiStore((s) => s.pendingStaffingDraft);
   const pendingHere = pending?.tenantId === tenantId ? pending : null;
@@ -88,6 +105,10 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   });
 
   const employee = inspectorQuery.isSuccess ? inspectorQuery.data.profile : null;
+  const modelControlRevision = employee?.initialModelControlRevision;
+  const modelOptions = initialModelOptions(modelProfiles, employee?.modelProfile?.profileId);
+  const canEditInitialModel = ready && employee?.employeeId === activeEmployeeId && employee?.employmentStatus === 'active' &&
+    validRevision(modelControlRevision) && modelOptions.length > 0;
   const editableEmployee = client && employee?.employmentStatus === 'active' && validRevision(employee?.profileRevision)
     ? { ...employee, revision: employee.profileRevision } : null;
   const currentEditorRevision = editor?.rename && !canRename ? undefined : editor?.target?.entity_type === 'department'
@@ -360,6 +381,13 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                           ? `${inspectorQuery.data.profile.modelProfile.label}（${inspectorQuery.data.profile.modelProfile.modelId}）`
                           : '未绑定有效模型'}
                       </div>
+                      {canEditInitialModel && employee && validRevision(modelControlRevision) && (
+                        <GlassButton variant="ghost" size="sm" className="mt-1"
+                          disabled={Boolean(editor || addingHere)} onClick={() => setModelTarget({
+                            tenantId, employeeId: employee.employeeId, agentId: employee.agentId, employeeName: employee.displayName,
+                            controlRevision: modelControlRevision, currentModelProfileId: employee.modelProfile?.profileId,
+                          })}>首次调用前更换模型</GlassButton>
+                      )}
                     </div>
                     <div>
                       <span style={{ color: 'var(--text-tertiary)' }}>在职与授权</span>
@@ -507,6 +535,12 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
             ready && departments.some(dept => dept.departmentId === addingHere.departmentId && dept.canAddExecutor === true)}
           onClose={() => setStaffingTarget(null)} />
       )}
+      {modelTarget && (
+        <InitialModelEditor target={modelTarget} modelProfiles={modelProfiles}
+          visible={modelTarget.tenantId === tenantId && modelTarget.employeeId === activeEmployeeId}
+          currentControlRevision={employee?.employeeId === modelTarget.employeeId ? modelControlRevision : undefined}
+          onClose={() => setModelTarget(current => current === modelTarget ? null : current)} />
+      )}
       {editor && (
         <OrganizationTextEditor
           draft={editor}
@@ -518,6 +552,95 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
     </div>
   );
 };
+
+function InitialModelEditor({ target, modelProfiles, visible, currentControlRevision, onClose }: {
+  target: InitialModelTarget;
+  modelProfiles: ModelProfileSummary[];
+  visible: boolean;
+  currentControlRevision?: number;
+  onClose: () => void;
+}) {
+  const { client, getTenantSignal } = useAppRuntime();
+  const queryClient = useQueryClient();
+  const [selection, setSelection] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const attempt = useRef<SetInitialEmployeeModelInput | null>(null);
+  const options = initialModelOptions(modelProfiles, target.currentModelProfileId);
+  const chosen = options.find(profile => profile.value === selection);
+  const refresh = () => queryClient.invalidateQueries({
+    queryKey: tenantQueryKey(target.tenantId, 'organization', 'employee', target.employeeId), exact: true,
+  });
+  const save = useMutation({
+    mutationFn: async (input: SetInitialEmployeeModelInput) => {
+      if (!client || useUiStore.getState().activeTenantId !== target.tenantId) throw new Error('请回到原员工档案。');
+      const result = await client.setInitialEmployeeModel(target.tenantId, target.employeeId, input, { signal: getTenantSignal() });
+      if (result.agentId !== target.agentId) throw new Error('模型绑定结果未确认。请按原参数重试。');
+      return result;
+    },
+    onSuccess: async () => {
+      await refresh();
+      onClose();
+    },
+    onError: cause => {
+      if (cause instanceof ApiClientError && cause.status >= 400 && cause.status < 500) {
+        if (cause.code === 'VALIDATION_ERROR') {
+          attempt.current = null;
+          void queryClient.invalidateQueries({ queryKey: ['system', 'bootstrap-status'], exact: true });
+        } else setConflict(true);
+      }
+      setError(cause instanceof Error ? cause.message : '模型绑定结果未确认。请按原参数重试。');
+    },
+  });
+
+  if (!visible) return null;
+  const locked = attempt.current !== null;
+  const stale = conflict || (!locked && currentControlRevision !== target.controlRevision);
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="initial-model-title" className="modal-scrim fixed inset-0 z-50 flex items-center justify-center p-6">
+      <GlassSurface variant="sheet" className="w-full max-w-[420px] p-6">
+        <h2 id="initial-model-title" className="font-display text-[17px] font-semibold">首次调用前更换模型</h2>
+        <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>{target.employeeName} · 保存后保持暂停，不会自动开始运行。</p>
+        <form className="mt-4 space-y-3.5" onSubmit={event => {
+          event.preventDefault();
+          if (!client || stale || save.isPending || useUiStore.getState().activeTenantId !== target.tenantId) return;
+          if (!attempt.current && chosen) attempt.current = { operationKey: createOperationKey(), expectedControlRevision: target.controlRevision,
+            modelProfileId: chosen.profileId, expectedProfileRevision: chosen.configurationRevision };
+          if (!attempt.current) return;
+          setError(null);
+          save.mutate(attempt.current);
+        }}>
+          <div>
+            <label htmlFor="initial-model-profile" className="mb-1 block text-[12px] font-medium">目标模型配置</label>
+            <select id="initial-model-profile" className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60"
+              value={selection} onChange={event => setSelection(event.currentTarget.value)} disabled={locked || stale || save.isPending}>
+              <option value="" disabled>选择现有模型</option>
+              {selection && !chosen && <option value={selection} disabled>原配置已变更或不可用</option>}
+              {options.map(profile => <option key={profile.value} value={profile.value}>{profile.label}（{profile.modelId}）</option>)}
+            </select>
+          </div>
+          {(stale || error || !!selection && !chosen && !locked) && (
+            <p role="alert" className="text-[12px]" style={{ color: 'var(--state-danger)' }}>
+              {stale ? '员工或模型配置已变更，请重新读取后再选择。' : error ?? '所选模型配置已变更，请重新选择。'}
+            </p>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <GlassButton variant="ghost" onClick={onClose} disabled={save.isPending}>关闭</GlassButton>
+            {stale ? (
+              <GlassButton variant="prominent" onClick={() => void Promise.all([
+                refresh(), queryClient.invalidateQueries({ queryKey: ['system', 'bootstrap-status'], exact: true }),
+              ]).then(onClose)}>重新读取员工</GlassButton>
+            ) : (
+              <GlassButton type="submit" variant="prominent" disabled={!client || save.isPending || !locked && !chosen}>
+                {save.isPending ? '保存中…' : locked ? '按原参数重试' : '保存模型'}
+              </GlassButton>
+            )}
+          </div>
+        </form>
+      </GlassSurface>
+    </div>
+  );
+}
 
 function StaffingDialog({ target, modelProfiles, pending, canStart, onClose }: {
   target: StaffingTarget;

@@ -41,6 +41,8 @@ import type {
   RevokeCleanupRoleInput,
   SendChiefMessageInput,
   SendChiefMessageResponse,
+  SetInitialEmployeeModelInput,
+  SetInitialEmployeeModelResult,
   SubmitAuthorizedCleanupActionInput,
   TaskDetailResponse,
   TaskTreeFilter,
@@ -1174,6 +1176,8 @@ export class FixtureHumanApiClient implements HumanApiClient {
 
   private hostOnline = true;
   private modelProfiles: ModelProfileSummary[];
+  private untouchedAgents = new Set<string>();
+  private modelBindings = new Map<string, { intent: string; result: SetInitialEmployeeModelResult }>();
   private tenants = new Map<string, TenantFixtureData>();
   private provisioningByKey = new Map<
     string,
@@ -1194,6 +1198,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     }
     const defaultProfile: ModelProfileSummary = {
       profileId: 'prof_openrouter_free',
+      configurationRevision: 1,
       label: 'OpenRouter 免费工具模型',
       providerId: 'openrouter',
       modelId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -1255,8 +1260,11 @@ export class FixtureHumanApiClient implements HumanApiClient {
         message: 'providerId、modelId、显式 baseURL 与 apiKey 均不能为空。',
       });
     }
+    const profileId = input.profileId?.trim() || `prof_${Date.now().toString(36)}`;
+    const idx = this.modelProfiles.findIndex(profile => profile.profileId === profileId);
     const profile: ModelProfileSummary = {
-      profileId: input.profileId?.trim() || `prof_${Date.now().toString(36)}`,
+      profileId,
+      configurationRevision: (this.modelProfiles[idx]?.configurationRevision ?? 0) + 1,
       label: input.label?.trim() || `${input.providerId} · ${input.modelId}`,
       providerId: input.providerId.trim(),
       modelId: input.modelId.trim(),
@@ -1264,7 +1272,6 @@ export class FixtureHumanApiClient implements HumanApiClient {
       status: 'valid',
       updatedAt: nowIso(),
     };
-    const idx = this.modelProfiles.findIndex((p) => p.profileId === profile.profileId);
     if (idx >= 0) {
       this.modelProfiles[idx] = profile;
     } else {
@@ -1468,6 +1475,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     };
 
     this.tenants.set(tenantId, data);
+    for (const member of [chief, router, executor]) this.untouchedAgents.add(member.agentId);
 
     const result: CompanyProvisioningResult = {
       operationKey: input.operationKey,
@@ -2082,6 +2090,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       lastCloseReport: null,
     });
     this.organizationText.set(JSON.stringify([tenantId, 'employee', employeeId]), { revision: 1, text: '' });
+    this.untouchedAgents.add(agentId);
     return { employeeId, agentId, displayName, role, departmentId, departmentName, employmentStatus: 'active', modelProfile, activity };
   }
 
@@ -2148,6 +2157,43 @@ export class FixtureHumanApiClient implements HumanApiClient {
     };
   }
 
+  private initialModelControl(t: TenantFixtureData, employee: EmployeeProfileSummary) {
+    if (!this.untouchedAgents.has(employee.agentId) || employee.employmentStatus !== 'active') return;
+    const agent = t.governance.agents.find(item => item.agentId === employee.agentId);
+    const control = agent?.operationalControl;
+    if (!agent || !control?.paused || control.recoveryBlocked || control.revocationConverging ||
+        agent.activity.hostStatus.primary !== 'Dormant' || agent.lastCloseReport && !agent.lastCloseReport.resourcesReleased) return;
+    return control;
+  }
+
+  async setInitialEmployeeModel(tenantId: string, employeeId: string, input: SetInitialEmployeeModelInput): Promise<SetInitialEmployeeModelResult> {
+    const tenant = this.getTenantOrThrow(tenantId), { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision } = input;
+    const employee = this.employees(tenant).find(item => item.employeeId === employeeId && item.employmentStatus === 'active');
+    if (!employee) throw new ApiClientError(404, { code: 'NOT_FOUND', message: '未找到在职员工。' });
+    const op = JSON.stringify([tenantId, operationKey]);
+    const intent = JSON.stringify([employeeId, expectedControlRevision, modelProfileId, expectedProfileRevision]);
+    const prior = this.modelBindings.get(op);
+    if (prior) {
+      if (prior.intent !== intent) throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
+      return { ...prior.result };
+    }
+    const control = this.initialModelControl(tenant, employee);
+    if (!control) throw new ApiClientError(409, { code: 'CONFLICT', message: '仅可为已暂停且从未调用模型的员工更换配置。' });
+    const model = this.modelProfiles.find(profile => profile.profileId === modelProfileId && profile.status === 'valid');
+    if (!model) throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '请选择可用的模型配置。' });
+    if (control.controlRevision !== expectedControlRevision || model.configurationRevision !== expectedProfileRevision) {
+      throw new ApiClientError(409, { code: 'REVISION_CONFLICT', message: '员工或模型配置已变更，请重新读取。' });
+    }
+    if (employee.modelProfile?.profileId !== modelProfileId) {
+      employee.modelProfile = model;
+      control.controlRevision += 1;
+    }
+    const result = { agentId: employee.agentId, modelProfileId, controlRevision: control.controlRevision };
+    this.modelBindings.set(op, { intent, result });
+    this.emitInvalidation(tenantId, ['organization', 'governance_host']);
+    return { ...result };
+  }
+
   async getEmployeeInspector(
     tenantId: string,
     employeeId: string,
@@ -2159,10 +2205,12 @@ export class FixtureHumanApiClient implements HumanApiClient {
     }
     const allTasks = Array.from(t.tasks.values()).map((d) => d.task);
     const saved = this.organizationText.get(JSON.stringify([tenantId, 'employee', employeeId]));
+    const modelControl = this.initialModelControl(t, emp);
     return {
       profile: {
         ...emp,
         ...(emp.employmentStatus === 'active' && { profileRevision: saved?.revision ?? 1 }),
+        ...(modelControl && { initialModelControlRevision: modelControl.controlRevision }),
         bioOrInstructionsSummary: saved?.text ?? defaultEmployeeBio(emp.role),
         createdAt: t.company.createdAt,
       },

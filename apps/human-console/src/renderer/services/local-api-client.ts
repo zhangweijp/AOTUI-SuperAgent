@@ -32,6 +32,8 @@ import type {
   RevokeCleanupRoleInput,
   SendChiefMessageInput,
   SendChiefMessageResponse,
+  SetInitialEmployeeModelInput,
+  SetInitialEmployeeModelResult,
   SubmitAuthorizedCleanupActionInput,
   TaskDetailResponse,
   TaskTreeFilter,
@@ -458,6 +460,23 @@ export class LocalHumanApiClient implements HumanApiClient {
       undefined,
       opts,
     );
+  }
+
+  async setInitialEmployeeModel(
+    tenantId: string,
+    employeeId: string,
+    { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision }: SetInitialEmployeeModelInput,
+    opts?: RequestOptions,
+  ): Promise<SetInitialEmployeeModelResult> {
+    const result = await this.requestJson<SetInitialEmployeeModelResult>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/initial-model`,
+      { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision }, opts);
+    if (!receiptId(result?.agentId) || result.modelProfileId !== modelProfileId ||
+        !Number.isSafeInteger(result.controlRevision) || result.controlRevision < expectedControlRevision) {
+      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '模型绑定结果未确认。请按原参数重试。', retryable: true });
+    }
+    const { agentId, controlRevision } = result;
+    return { agentId, modelProfileId, controlRevision };
   }
 
   getGovernanceSnapshot(

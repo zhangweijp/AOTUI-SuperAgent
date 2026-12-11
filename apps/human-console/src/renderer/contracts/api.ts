@@ -126,6 +126,7 @@ export interface AgentActivitySummary {
 
 export interface ModelProfileSummary {
   profileId: string;
+  configurationRevision?: number;
   label: string;
   providerId: string;
   modelId: string;
@@ -722,10 +723,24 @@ export interface OrganizationSnapshot {
   asOf: IsoUtcString;
 }
 
+export interface SetInitialEmployeeModelInput {
+  operationKey: string;
+  expectedControlRevision: number;
+  modelProfileId: string;
+  expectedProfileRevision: number;
+}
+
+export interface SetInitialEmployeeModelResult {
+  agentId: string;
+  modelProfileId: string;
+  controlRevision: number;
+}
+
 export interface EmployeeInspectorResponse {
   profile: EmployeeProfileSummary & {
     bioOrInstructionsSummary?: string | null;
     profileRevision?: number;
+    initialModelControlRevision?: number;
     createdAt: IsoUtcString;
   };
   tasks: {
@@ -1051,6 +1066,12 @@ export interface HumanApiClient {
     employeeId: string,
     opts?: RequestOptions,
   ): Promise<EmployeeInspectorResponse>;
+  setInitialEmployeeModel(
+    tenantId: string,
+    employeeId: string,
+    input: SetInitialEmployeeModelInput,
+    opts?: RequestOptions,
+  ): Promise<SetInitialEmployeeModelResult>;
 
   getGovernanceSnapshot(
     tenantId: string,
