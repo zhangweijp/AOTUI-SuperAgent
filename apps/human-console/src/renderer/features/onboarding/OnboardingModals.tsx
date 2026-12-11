@@ -35,6 +35,15 @@ export const ModelProfileModal: React.FC<{
 
   const OPENROUTER_VERIFIED_EXAMPLE = 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
+  const discardCredential = () => {
+    setApiKey('');
+    setErrorMsg(null);
+  };
+  const closeForm = () => {
+    discardCredential();
+    onClose();
+  };
+
   const mutation = useMutation({
     mutationFn: async () => {
       if (!client) throw new Error('本地后台服务尚未连接。');
@@ -48,10 +57,8 @@ export const ModelProfileModal: React.FC<{
       });
     },
     onSuccess: () => {
-      setApiKey('');
-      setErrorMsg(null);
       void queryClient.invalidateQueries({ queryKey: ['system', 'bootstrap-status'] });
-      onClose();
+      closeForm();
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : '保存模型配置失败，请检查输入项。');
@@ -61,6 +68,7 @@ export const ModelProfileModal: React.FC<{
   if (!open) return null;
 
   const handlePresetChange = (next: 'openrouter' | 'openai') => {
+    discardCredential();
     setPreset(next);
     if (next === 'openrouter') {
       setLabel('OpenRouter 工具模型');
@@ -112,7 +120,7 @@ export const ModelProfileModal: React.FC<{
               variant="ghost"
               size="icon"
               pill={false}
-              onClick={onClose}
+              onClick={closeForm}
               aria-label="关闭模型配置弹窗"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -151,7 +159,10 @@ export const ModelProfileModal: React.FC<{
                 autoComplete="off"
                 required
                 value={providerId}
-                onChange={(e) => setProviderId(e.target.value)}
+                onChange={(e) => {
+                  discardCredential();
+                  setProviderId(e.target.value);
+                }}
                 placeholder="openrouter"
                 className="apple-input w-full px-3 py-2 text-[13px]"
               />
@@ -237,7 +248,10 @@ export const ModelProfileModal: React.FC<{
               autoComplete="off"
               required
               value={baseURL}
-              onChange={(e) => setBaseURL(e.target.value)}
+              onChange={(e) => {
+                discardCredential();
+                setBaseURL(e.target.value);
+              }}
               placeholder="https://openrouter.ai/api/v1"
               className="apple-input w-full px-3 py-2 text-[13px] font-mono"
             />
@@ -245,7 +259,7 @@ export const ModelProfileModal: React.FC<{
 
           <div>
             <label htmlFor="mp-apikey" className="block text-[12px] font-medium mb-1">
-              API Key（保存后不回读原值）
+              API Key（更换 Provider 或接口地址后需重新填写）
             </label>
             <input
               id="mp-apikey"
@@ -289,7 +303,7 @@ export const ModelProfileModal: React.FC<{
             </span>
             <div className="flex items-center gap-2">
               {!mandatory && (
-                <GlassButton variant="ghost" onClick={onClose}>
+                <GlassButton variant="ghost" onClick={closeForm}>
                   取消
                 </GlassButton>
               )}
