@@ -1,0 +1,910 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { createRuntime, type AppObservation, type IDesktop, type JsonObject, type RunningApp } from '@aotui/runtime';
+import { adoptPresentation, projectDesktop } from '@aotui/runtime/adapters';
+import { expect, it } from 'vitest';
+import { openOfficeService, type OfficeWorkerBinding, type OfficeService, type ProvisionTenantInput } from '../dist/service/index.js';
+
+type Actor = { app: RunningApp; desktop: IDesktop; bindingId: string; route: OfficeWorkerBinding };
+const company: ProvisionTenantInput = {
+  operationKey: 'provision',
+  tenant: { tenantId: 'test', name: 'Example Co', overview: 'Review invoice evidence.' },
+  department: { departmentId: 'finance', name: 'Finance', overview: 'Verify each invoice and its requirement.' },
+  employees: [
+    { employeeId: 'maya', agentId: 'chief', name: 'Maya', role: 'chief', departmentId: null, profile: 'Chief reviewer' },
+    { employeeId: 'alex', agentId: 'router', name: 'Alex', role: 'department_router', departmentId: 'finance', profile: 'Department reviewer' },
+    { employeeId: 'david', agentId: 'exec', name: 'David', role: 'executor', departmentId: 'finance', profile: 'Invoice reconciliation' },
+  ],
+};
+const routeFor = (employee: ProvisionTenantInput['employees'][number]): OfficeWorkerBinding => ({
+  tenantId: company.tenant.tenantId, employeeId: employee.employeeId, agentId: employee.agentId,
+  installationId: 'office_' + employee.employeeId, incarnationId: 'first', grantId: 'grant_' + employee.employeeId,
+});
+const [chiefRoute, routerRoute, executorRoute] = company.employees.map(routeFor) as [
+  OfficeWorkerBinding, OfficeWorkerBinding, OfficeWorkerBinding,
+];
+
+async function startActor(runtime: ReturnType<typeof createRuntime>, office: OfficeService, route: OfficeWorkerBinding): Promise<Actor> {
+  const launch = await office.prepareWorker(route);
+  const desktop = await runtime.createDesktop();
+  const modulePath = fileURLToPath(new URL('../dist/entry.js', import.meta.url));
+  desktop.registerApp({ installationId: route.installationId, name: 'office', modulePath, config: launch.config });
+  const opening = desktop.openApp(route.installationId);
+  const instance = desktop.listApps().find(entry => entry.status === 'starting');
+  if (!instance?.instanceId) throw new Error('Runtime did not identify the starting Office instance.');
+  await office.bindWorkerInstance(launch.bindingId, instance.instanceId);
+  return { app: await opening, desktop, bindingId: launch.bindingId, route };
+}
+
+async function observe(actor: Actor) {
+  const turn = actor.desktop.beginTurn();
+  try {
+    const sample = await turn.observe([actor.app]);
+    const app = sample.status === 'observed' ? sample.apps[0] : sample;
+    if (app?.status !== 'observed') throw new Error('Office snapshot unavailable: ' + (app?.issue.code ?? 'empty'));
+    return { turn, observation: app.observation };
+  } catch (error) {
+    turn.release();
+    throw error;
+  }
+}
+
+async function adopt(actor: Actor) {
+  const { turn, observation } = await observe(actor);
+  try {
+    const adopted = turn.adopt({ turn, apps: [{
+      appId: actor.app.appId, instanceId: actor.app.instanceId,
+      views: observation.views.map(view => ({ viewId: view.id, toolIds: view.toolIds })),
+      refs: observation.refs.map(ref => ({ viewId: ref.viewId, refId: ref.refId })),
+      closeViewIds: observation.views.filter(view => view.canClose).map(view => view.id),
+    }] });
+    if (adopted.status !== 'adopted') throw new Error(adopted.issue.code);
+    return { turn, observation };
+  } catch (error) {
+    turn.release();
+    throw error;
+  }
+}
+
+function locate(observation: AppObservation, viewType: string, name: string, containing?: string) {
+  const candidates = observation.views.filter(view => view.type === viewType && (containing === undefined || view.body.includes(containing)));
+  const named = candidates.find(view => view.name === containing);
+  for (const view of named ? [named] : candidates) {
+    const tool = observation.tools.find(tool => tool.name === name && view.toolIds.includes(tool.id));
+    if (tool) return { view, tool };
+  }
+  return null;
+}
+
+function address(observation: AppObservation, viewType: string, slot: string, containing?: string): string {
+  const view = observation.views.find(view => view.type === viewType && (containing === undefined || view.body.includes(containing)));
+  if (!view) throw new Error('View unavailable: ' + viewType);
+  return [observation.appId, view.id, slot].join('.');
+}
+
+async function turnWithTool(actor: Actor, viewType: string, name: string, containing?: string) {
+  const end = performance.now() + 5000;
+  do {
+    const active = await adopt(actor);
+    const target = locate(active.observation, viewType, name, containing);
+    if (target) return { ...active, ...target };
+    active.turn.release();
+    await delay(40);
+  } while (performance.now() < end);
+  throw new Error('Tool unavailable: ' + viewType + '.' + name + ' / ' + (containing ?? ''));
+}
+
+async function invoke(active: Awaited<ReturnType<typeof turnWithTool>>, args: JsonObject, refSlots: string[] = []) {
+  try {
+    const receipt = await active.turn.invoke({ invocationId: randomUUID(), kind: 'tool', appId: active.observation.appId,
+      toolId: active.tool.id, viewId: active.view.id, args, refSlots });
+    if (receipt.status !== 'completed') throw new Error('Invocation did not complete: ' + receipt.status +
+      ('issue' in receipt ? ' (' + receipt.issue.code + ')' : ''));
+    return receipt.result;
+  } finally { active.turn.release(); }
+}
+
+async function openFrom(actor: Actor, slot: string) {
+  const active = await turnWithTool(actor, 'Home', 'open_detail');
+  const result = await invoke(active, { target: address(active.observation, 'Home', slot) }, ['target']);
+  expect(result.success).toBe(true);
+}
+
+async function taskAction(actor: Actor, name: string, title: string, args: JsonObject) {
+  const active = await turnWithTool(actor, 'TaskDetail', name, title);
+  const result = await invoke(active, args);
+  expect(result.success).toBe(true);
+  return result;
+}
+
+async function nativeTool(actor: Actor, viewType: string, name: string) {
+  const { turn, observation } = await observe(actor);
+  try {
+    const target = locate(observation, viewType, name);
+    if (!target) throw new Error('Office did not offer ' + viewType + '.' + name + '.');
+    const presentation = projectDesktop({
+      turn,
+      apps: [{ appId: actor.app.appId, instanceId: actor.app.instanceId }],
+      catalog: actor.desktop.listApps().map(app => ({ app })),
+      capabilities: [],
+      entrances: ['native'],
+    });
+    const tool = presentation.tools.find(candidate => candidate.route?.toolId === target.tool.id);
+    if (!tool) throw new Error('Native projection did not offer ' + name + '.');
+    const binding = adoptPresentation(actor.desktop, turn, presentation);
+    if (binding.status !== 'adopted') throw new Error(binding.issue.code);
+    return { turn, observation, view: target.view, modelViews: presentation.views, tool, invoke: (input: JsonObject) =>
+      binding.invokeNative(tool.name, input, randomUUID()) };
+  } catch (error) {
+    turn.release();
+    throw error;
+  }
+}
+
+async function withOfficeRuntime(run: (runtime: ReturnType<typeof createRuntime>, office: OfficeService) => Promise<void>) {
+  const root = await mkdtemp(join(tmpdir(), 'office-runtime-'));
+  const office = await openOfficeService({ dbPath: join(root, 'office.sqlite'), spaceId: 'test', launchId: 'test-launch', hostEpoch: 1 });
+  const runtime = createRuntime();
+  try {
+    await office.provisionTenant(company);
+    for (const route of [chiefRoute, routerRoute, executorRoute]) await office.configureInstallation(route);
+    await run(runtime, office);
+  } finally {
+    try {
+      const close = await runtime.beginClose().completion;
+      expect(close.resourcesReleased).toBe(true);
+    } finally {
+      await office.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+}
+
+async function releaseActor(office: OfficeService, actor: Actor) {
+  expect((await actor.app.beginClose().completion).resourcesReleased).toBe(true);
+  await office.onAppInstanceReleased({ reason: 'close_released', hostEpoch: 1, agentId: actor.route.agentId,
+    installationId: actor.route.installationId, incarnationId: actor.route.incarnationId,
+    runtimeInstanceId: actor.app.instanceId, releasedAtMs: Date.now() });
+}
+
+async function createTask(actor: Actor, title: string, args: JsonObject) {
+  const active = await turnWithTool(actor, 'Home', 'create_task');
+  const result = await invoke(active, { title, brief: 'Complete ' + title + '.', operation_key: title, ...args });
+  if (!result.success || typeof result.data?.taskId !== 'string') throw new Error(JSON.stringify(result));
+  return result.data.taskId;
+}
+
+async function openTask(actor: Actor, taskId: string) {
+  const active = await turnWithTool(actor, 'Home', 'open_detail');
+  expect((await invoke(active, { target: { entity_type: 'task', id: taskId } })).success).toBe(true);
+}
+
+async function sendEmployeeDm(actor: Actor, employeeId: string, operationKey: string, content: string) {
+  const select = await turnWithTool(actor, 'Home', 'open_detail');
+  expect((await invoke(select, { target: { entity_type: 'employee', id: employeeId } })).success).toBe(true);
+  const openDm = await turnWithTool(actor, 'OrganizationDetail', 'open_dm');
+  expect((await invoke(openDm, {})).success).toBe(true);
+  const send = await turnWithTool(actor, 'Conversation', 'send_message');
+  expect((await invoke(send, { operation_key: operationKey, content, request_attention: false })).success).toBe(true);
+}
+
+async function startAdditionalExecutor(runtime: ReturnType<typeof createRuntime>, office: OfficeService, id: string, name: string) {
+  const employee = { employeeId: id, agentId: id, name, role: 'executor' as const, departmentId: company.department.departmentId, profile: '' };
+  await office.addExecutor('test', { operationKey: 'add-' + id, employee });
+  const route = routeFor(employee);
+  await office.configureInstallation(route);
+  return startActor(runtime, office, route);
+}
+
+it('drives three Office Workers through cold Chief review, long Markdown delivery and cross-turn replay',
+  () => withOfficeRuntime(async (runtime, office) => {
+    const ownerGoal = await office.sendChiefMessage('test', { operationKey: 'owner-goal', content: 'Review eight invoices and write a verification SOP.' });
+    const [coldRequest] = await office.listPendingAttentions();
+    expect(coldRequest?.employeeId).toBe('maya');
+    await office.acknowledgeAttention(coldRequest!.requestId);
+    const laterNote = await office.sendChiefMessage('test', { operationKey: 'later-note', content: 'A separate note for tomorrow.' });
+    let chief = await startActor(runtime, office, chiefRoute);
+    const original = await adopt(chief);
+    try {
+      expect(original.observation).toHaveProperty('vstatic.entries.0.key', 'my_role');
+      const published = await office.readPublishedAttention({ bindingId: chief.bindingId, runtimeInstanceId: chief.app.instanceId,
+        requestIds: [coldRequest!.requestId] });
+      expect(published?.requestIds).toEqual([coldRequest!.requestId]);
+      expect(published?.sourceEpoch).toBeTypeOf('number');
+      expect(original.observation).toHaveProperty('sample.sourceEpoch', published?.sourceEpoch);
+    } finally { original.turn.release(); }
+    await openFrom(chief, 'conversations[0]');
+    const acknowledge = await turnWithTool(chief, 'Conversation', 'send_message');
+    expect((await invoke(acknowledge, { operation_key: 'chief-note', content: 'I received the two messages.', request_attention: false }))
+      .success).toBe(true);
+    const findOriginal = await turnWithTool(chief, 'Home', 'search');
+    expect((await invoke(findOriginal, { query: 'Review eight invoices', entity_types: ['message'] })).success).toBe(true);
+    const chiefCreate = await nativeTool(chief, 'Home', 'create_task');
+    let rootTaskId: string;
+    try {
+      const conversation = chiefCreate.modelViews.find(view => view.content.includes('view_type="Conversation"'));
+      expect(conversation?.content).toContain('[Owner message 1](messages[0]:EntityRef)');
+      expect(conversation?.content).toContain('[Owner message 2](messages[1]:EntityRef)');
+      expect(conversation?.content).toContain('[Message 3](messages[2]:EntityRef) · Maya');
+      expect(chiefCreate.modelViews.find(view => view.viewId === 'search')?.content)
+        .toContain('[Owner message 1](results[0]:EntityRef)');
+      expect(chiefCreate.tool.inputSchema).toMatchObject({ properties: { args: { properties: {
+        origin_message: { description: expect.stringContaining('exact Owner message') },
+        internal_only: { description: expect.stringContaining('with no originating Owner request') },
+      } } } });
+      const assignee = address(chiefCreate.observation, 'Home', 'people[0]');
+      const origin = address(chiefCreate.observation, 'Conversation', 'messages[0]');
+      const source = { status: 'ready', value: { entity_type: 'message', id: ownerGoal.message.messageId } };
+      expect(chiefCreate.turn.inspectRef(origin, 'value')).toEqual(source);
+      expect(chiefCreate.turn.inspectRef(address(chiefCreate.observation, 'SearchResults', 'results[0]'), 'value')).toEqual(source);
+      const args = { title: 'Invoice review', brief: 'Review eight invoices and deliver a verification SOP.', assignee,
+        due_at: '2027-01-02T03:04:05Z' };
+      const invalidSource = { kind: 'invocation', result: { status: 'completed',
+        result: { success: false, error: { code: 'INVALID_INPUT' } } } };
+      expect(await chiefCreate.invoke({ args: { ...args, operation_key: 'missing-source' }, refSlots: ['assignee'] }))
+        .toMatchObject(invalidSource);
+      expect(await chiefCreate.invoke({
+        args: { ...args, operation_key: 'two-sources', origin_message: origin, internal_only: true },
+        refSlots: ['assignee', 'origin_message'],
+      })).toMatchObject(invalidSource);
+      expect(await chiefCreate.invoke({
+        args: { ...args, operation_key: 'chief-is-not-owner', origin_message: address(chiefCreate.observation, 'Conversation', 'messages[2]') },
+        refSlots: ['assignee', 'origin_message'],
+      })).toMatchObject({ kind: 'invocation', result: { status: 'completed',
+        result: { success: false, error: { code: 'NOT_FOUND' } } } });
+      expect((await office.listTasks('test')).items).toEqual([]);
+
+      const rootReceipt = await chiefCreate.invoke({
+        args: { ...args, operation_key: 'root', origin_message: origin }, refSlots: ['assignee', 'origin_message'],
+      });
+      if (rootReceipt.kind !== 'invocation' || rootReceipt.result.status !== 'completed' ||
+        !rootReceipt.result.result.success || typeof rootReceipt.result.result.data?.taskId !== 'string') {
+        throw new Error('Office did not create the Owner-origin root.');
+      }
+      rootTaskId = rootReceipt.result.result.data.taskId;
+    } finally { chiefCreate.turn.release(); }
+    expect((await office.readTask('test', rootTaskId)).task).toMatchObject({
+      internalOnly: false,
+      originMessageRef: { conversationId: ownerGoal.message.conversationId, messageId: ownerGoal.message.messageId },
+    });
+    const router = await startActor(runtime, office, routerRoute);
+    await openFrom(router, 'tasks[0]');
+    const wrongChild = await turnWithTool(router, 'Home', 'create_task');
+    expect(await invoke(wrongChild, {
+      operation_key: 'child-source-override', title: 'Change source', brief: 'Attempt to override the parent source.',
+      assignee: address(wrongChild.observation, 'Home', 'people[0]'),
+      parent_task: address(wrongChild.observation, 'Home', 'tasks[0]'),
+      origin_message: { entity_type: 'message', id: laterNote.message.messageId },
+    }, ['assignee', 'parent_task'])).toMatchObject({ success: false, error: { code: 'INVALID_INPUT' } });
+    const routerCreate = await turnWithTool(router, 'Home', 'create_task');
+    const childReceipt = await invoke(routerCreate, { operation_key: 'child', title: 'Check invoice evidence',
+      brief: 'Check invoice differences and include the source rows.',
+      assignee: address(routerCreate.observation, 'Home', 'people[0]'),
+      parent_task: address(routerCreate.observation, 'Home', 'tasks[0]'),
+    }, ['assignee', 'parent_task']);
+    expect(childReceipt.success).toBe(true);
+    const childId = (childReceipt.success && childReceipt.data?.taskId) as string;
+    const executor = await startActor(runtime, office, executorRoute);
+    const homeSelection = await nativeTool(executor, 'Home', 'open_detail');
+    try {
+      const taskRef = address(homeSelection.observation, 'Home', 'tasks[0]');
+      const example = { args: { target: taskRef }, refSlots: ['target'] };
+      expect(homeSelection.view.body).toContain('[Check invoice evidence](tasks[0]:EntityRef)');
+      expect(homeSelection.modelViews.find(view => view.viewId === 'root')?.content).toContain(JSON.stringify(example));
+      expect(homeSelection.turn.inspectRef(taskRef, 'value')).toEqual({ status: 'ready', value: { entity_type: 'task', id: childId } });
+      const unavailable = await homeSelection.invoke({ args: { target: { entity_type: 'task', id: 'tasks[0]' } }, refSlots: [] });
+      expect(unavailable).toMatchObject({ kind: 'invocation', result: { status: 'completed', admitted: true,
+        result: { success: false, error: { code: 'NOT_FOUND', message: expect.stringContaining('current Home or SearchResults') } } } });
+      const privateMessage = await homeSelection.invoke({
+        args: { target: { entity_type: 'message', id: ownerGoal.message.messageId } }, refSlots: [],
+      });
+      if (unavailable.kind !== 'invocation' || unavailable.result.status !== 'completed') throw new Error('Expected an Office rejection.');
+      expect(privateMessage).toMatchObject({ kind: 'invocation', result: { status: 'completed', result: unavailable.result.result } });
+      expect(await homeSelection.invoke(example)).toMatchObject({ kind: 'invocation',
+        result: { status: 'completed', result: { success: true, data: { opened: 'task', view_id: expect.any(String) } } } });
+    } finally { homeSelection.turn.release(); }
+
+    const search = await turnWithTool(executor, 'Home', 'search');
+    expect((await invoke(search, { query: 'Check invoice', entity_types: ['task'], scope: 'mine' })).success).toBe(true);
+    const searchSelection = await nativeTool(executor, 'Home', 'open_detail');
+    try {
+      const taskRef = address(searchSelection.observation, 'SearchResults', 'results[0]');
+      expect(searchSelection.turn.inspectRef(taskRef, 'value')).toEqual({ status: 'ready', value: { entity_type: 'task', id: childId } });
+      const taskView = searchSelection.observation.views.find(view => view.type === 'TaskDetail');
+      expect(taskView?.name).toBe('Check invoice evidence');
+      expect(await searchSelection.invoke({ args: { target: taskRef }, refSlots: ['target'] })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: true, data: { view_id: taskView?.id } } },
+      });
+    } finally { searchSelection.turn.release(); }
+    const openChild = await turnWithTool(router, 'Home', 'open_detail');
+    expect((await invoke(openChild, { target: address(openChild.observation, 'TaskDetail', 'related[2]', 'Invoice review') }, ['target'])).success)
+      .toBe(true);
+    const old = await nativeTool(executor, 'TaskDetail', 'submit_work');
+    try {
+      await taskAction(router, 'update_requirements', 'Check invoice evidence',
+        { operation_key: 'child-v2', reason: 'Separate freight.', brief: 'Check invoice differences and list freight separately.' });
+      expect(await old.invoke({ view_id: old.view.id, refSlots: [],
+        args: { operation_key: 'obsolete', result: 'Here is the original answer.' } })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: false, error: { code: 'REVISION_CONFLICT' } } },
+      });
+    } finally { old.turn.release(); }
+    const current = await nativeTool(executor, 'TaskDetail', 'submit_work');
+    try {
+      // The first observation after a rejected stale write already shows the current requirements.
+      expect(current.view.body).toContain('Requirements v2');
+      expect(current.view.body).toContain('list freight separately');
+      expect(current.tool.inputSchema).toMatchObject({
+        required: ['view_id', 'args', 'refSlots'],
+        properties: { args: { required: ['operation_key', 'result'], additionalProperties: false, properties: {
+          result: { description: expect.stringContaining('source names or record identifiers') },
+          links: { description: expect.stringContaining('sources supplied as text in the result') },
+        } } },
+      });
+      const parentRef = address(current.observation, 'TaskDetail', 'related[2]');
+      const submission = { operation_key: 'submit-first', result: 'Differences are 9,000 and 5,200.', links: [parentRef] };
+      expect(await current.invoke({ view_id: 'home', args: submission, refSlots: ['links[0]'] }))
+        .toMatchObject({ kind: 'rejected', issue: { code: 'TOOL_UNAVAILABLE', path: '$.view_id' } });
+      expect(await current.invoke({ view_id: current.view.id, args: submission, refSlots: [] })).toMatchObject({
+        kind: 'invocation', result: { status: 'rejected', admitted: false,
+          issue: { code: 'TOOL_INVALID_ARGS', path: '$.args.links[0]' } },
+      });
+      const tooLong = { ...submission, result: '核'.repeat(5462) };
+      expect(await current.invoke({ view_id: current.view.id, args: tooLong, refSlots: ['links[0]'] })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: false,
+          error: { code: 'INVALID_INPUT', message: 'Invalid submitted work. Use at most 16384 UTF-8 bytes.' } } },
+      });
+      expect(current.tool.inputSchema).toMatchObject({ properties: { args: { properties: {
+        result: { description: expect.stringContaining('16384 UTF-8 bytes') },
+      } } } });
+      expect(await current.invoke({ view_id: current.view.id, args: submission, refSlots: ['links[0]'] })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: true } },
+      });
+    } finally { current.turn.release(); }
+    expect((await office.readTask('test', childId)).submissions[0]?.evidenceLinks)
+      .toEqual([{ entity_type: 'task', id: rootTaskId }]);
+    const firstChildReview = await turnWithTool(router, 'TaskDetail', 'review_work', 'Check invoice evidence');
+    expect(firstChildReview.observation.views.find(view => view.type === 'Home')?.body).toContain(
+      'pending review · requirements v2 · Your review: submission v1 by David. Open with `Home.open_detail`.',
+    );
+    expect((await invoke(firstChildReview,
+      { operation_key: 'needs-freight', decision: 'revise', feedback: 'Add the separately listed freight.' })).success).toBe(true);
+    const returned = await nativeTool(router, 'Home', 'open_detail');
+    try {
+      expect(returned.view.body).toContain('[Check invoice evidence](delegated[0]:EntityRef) · revision requested');
+      expect(returned.view.body).not.toContain('Your review:');
+    } finally { returned.turn.release(); }
+    const revision = await turnWithTool(executor, 'TaskDetail', 'submit_work', 'Add the separately listed freight.');
+    expect((await invoke(revision, { operation_key: 'submit-current', result: 'Differences are 9,000 and 5,200. Freight is 680.' })).success).toBe(true);
+    const secondChildReview = await turnWithTool(router, 'TaskDetail', 'review_work', 'Check invoice evidence');
+    expect(secondChildReview.observation.views.find(view => view.type === 'Home')?.body).toContain(
+      'pending review · requirements v2 · Your review: submission v2 by David. Open with `Home.open_detail`.',
+    );
+    expect((await invoke(secondChildReview, { operation_key: 'accept-child', decision: 'accept' })).success).toBe(true);
+    expect((await office.readTask('test', rootTaskId)).task.status).toBe('assigned');
+    expect((await office.readTask('test', childId)).submissions.map(submission => submission.reqVersion)).toEqual([2, 2]);
+    const formerChief = chief.app.instanceId;
+    await releaseActor(office, chief);
+    const report = [
+      '### Findings\n\n- [x] Verified each purchase order and goods receipt.',
+      '| Invoice | PO | GRN | Difference |\n| --- | --- | --- | --- |\n| INV04 | PO04 | GRN04 | **9,000** |\n| INV07 | PO07 | GRN07 | **5,200** |',
+      '### SOP\n\n1. Reconcile.\n2. Verify.\n3. Audit.\n\n> 运费 680 元单列。',
+      '```json\n{"freight": 680, "note": "Reviewed & separate"}\n```',
+      '### Verification notes\n\n' + Array.from({ length: 100 }, (_, index) =>
+        '- Row ' + (index + 1) + ': compared signed originals and retained both record IDs and the difference calculation.').join('\n'),
+    ].join('\n\n');
+    expect(Buffer.byteLength(report)).toBeGreaterThan(8192);
+    expect(Buffer.byteLength(report)).toBeLessThan(16384);
+    await taskAction(router, 'submit_work', 'Invoice review', { operation_key: 'submit-root',
+      result: report });
+    const submitterHome = await nativeTool(router, 'Home', 'open_detail');
+    try {
+      const xml = submitterHome.modelViews.find(view => view.viewId === submitterHome.view.id)?.content;
+      expect(xml).toContain('# Office · Alex');
+      expect(xml).not.toContain('[Invoice review]');
+      expect(xml).not.toContain('Your review:');
+      const submitted = submitterHome.observation.views.find(view => view.type === 'TaskDetail' && view.name === 'Invoice review');
+      expect(submitted?.body).toContain('**Status:** pending review');
+      expect(submitted?.body).toContain('**Current submission:** v1 · requirements v1');
+      expect(locate(submitterHome.observation, 'TaskDetail', 'review_work', 'Invoice review')).toBeNull();
+    } finally { submitterHome.turn.release(); }
+    chief = await startActor(runtime, office, chiefRoute);
+    expect(chief.app.instanceId).not.toBe(formerChief);
+    const chiefTask = await nativeTool(chief, 'Home', 'open_detail');
+    try {
+      expect(chiefTask.observation.views.some(view => view.type === 'TaskDetail' || view.type === 'Conversation')).toBe(false);
+      expect(chiefTask.modelViews.find(view => view.viewId === chiefTask.view.id)?.content).toContain(
+        '[Invoice review](tasks[0]:EntityRef) · pending review · requirements v1 · Your review: submission v1 by Alex. Open with `Home.open_detail`.',
+      );
+      expect(await chiefTask.invoke({ args: { target: address(chiefTask.observation, 'Home', 'tasks[0]') }, refSlots: ['target'] }))
+        .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: true, data: { opened: 'task' } } } });
+    } finally { chiefTask.turn.release(); }
+    const review = await nativeTool(chief, 'TaskDetail', 'review_work');
+    try {
+      const summary = review.view.body.split('## Requirements v')[0];
+      expect(summary).toContain('**Status:** pending review');
+      expect(summary).toContain('**Assignee:** [Alex](related[0]:EntityRef)');
+      expect(summary).toContain('**Reviewer:** [Maya](related[1]:EntityRef)');
+      expect(summary).toContain('**Task revision:** 2');
+      expect(summary).toContain('**Current submission:** v1 · requirements v1');
+      expect(summary).toContain('**Due:** 2027-01-02T03:04:05.000Z');
+      expect(summary).toContain('**Formal delivery:** in execution');
+      expect(summary).toContain('**Next:** Review submission v1');
+      expect(review.view.body.includes(report)).toBe(true);
+      const xml = review.modelViews.find(view => view.viewId === review.view.id)?.content;
+      expect(xml?.includes('&gt; 运费 680 元单列。')).toBe(true);
+      expect(xml?.includes('Reviewed &amp; separate')).toBe(true);
+      expect(await review.invoke({ view_id: review.view.id, args: { decision: 'accept', operation_key: 'accept-root' }, refSlots: [] }))
+        .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: true } } });
+    } finally { review.turn.release(); }
+
+    const origin = await nativeTool(chief, 'Home', 'open_detail');
+    try {
+      const xml = origin.modelViews.find(view => view.viewId === origin.view.id)?.content;
+      expect(xml).toContain('[Invoice review](tasks[0]:EntityRef) · accepted');
+      expect(xml).toContain('formal delivery requires attention');
+      expect(xml).not.toContain('Your review:');
+      expect(locate(origin.observation, 'TaskDetail', 'review_work', 'Invoice review')).toBeNull();
+      const approved = origin.observation.views.find(view => view.type === 'TaskDetail')!;
+      const approvedSummary = approved.body.split('## Requirements v')[0];
+      expect(approvedSummary).toContain('**Status:** accepted');
+      expect(approvedSummary).toContain('**Formal delivery:** accepted awaiting chief delivery');
+      expect(approvedSummary).toContain('[this root task](delivery_task:EntityRef) as `delivery_for`');
+      expect(approvedSummary).toContain('## Review decision');
+      expect(approvedSummary).toContain('[Original Owner message](related[3]:EntityRef)');
+      expect(approved.body.includes(report)).toBe(true);
+      expect(await origin.invoke({ args: { target: address(origin.observation, 'TaskDetail', 'related[3]') }, refSlots: ['target'] }))
+        .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: true, data: { opened: 'dm' } } } });
+    } finally { origin.turn.release(); }
+
+    const deliver = await turnWithTool(chief, 'Conversation', 'send_message');
+    const formal = { content: report, request_attention: false };
+    const sent = await invoke(deliver, { ...formal, operation_key: 'delivery',
+      delivery_for: address(deliver.observation, 'TaskDetail', 'delivery_task') }, ['delivery_for']);
+    expect(sent).toMatchObject({ success: true, data: { receiptId: expect.any(String), messageId: expect.any(String) } });
+    if (!sent.success) throw new Error('The formal delivery was rejected.');
+    const replay = await nativeTool(chief, 'Conversation', 'send_message');
+    try {
+      const messageHeader = replay.view.body.split('## Messages')[0];
+      expect(messageHeader).toContain('## Formal deliveries in this window');
+      expect(messageHeader).toContain('[Message 4](messages[3]:EntityRef)');
+      expect(messageHeader).toContain('[Invoice review](delivery_tasks[0]:EntityRef)');
+      expect(messageHeader).toContain('receipt `' + sent.data?.receiptId + '`');
+      expect(replay.view.body.includes(report)).toBe(true);
+      const completed = replay.observation.views.find(view => view.type === 'TaskDetail');
+      expect(completed?.body.split('## Requirements v')[0]).toContain('**Formal delivery:** delivered');
+      expect(completed?.body).not.toContain('delivery_task:EntityRef');
+      const retry = { view_id: replay.view.id, args: { ...formal, operation_key: 'delivery',
+        delivery_for: address(replay.observation, 'Conversation', 'delivery_tasks[0]') }, refSlots: ['delivery_for'] };
+      expect(await replay.invoke(retry)).toMatchObject({ kind: 'invocation',
+        result: { status: 'completed', result: sent } });
+      expect(await replay.invoke({ ...retry, args: { ...retry.args, content: report + '\n\nCorrection.' } })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: false, error: { code: 'OPERATION_KEY_CONFLICT' } } },
+      });
+    } finally { replay.turn.release(); }
+    const dm = await office.listChiefMessages('test');
+    expect(dm.items).toHaveLength(4);
+    expect(dm.items[0]).toMatchObject({ messageId: ownerGoal.message.messageId, linkedRootTasks: [{ rootTaskId }] });
+    expect(dm.items[1]).toMatchObject({ messageId: laterNote.message.messageId, linkedRootTasks: [] });
+    const deliveryMessage = dm.items.at(-1);
+    expect(deliveryMessage).toMatchObject({ content: report, deliveredForRootTaskId: rootTaskId,
+      conversationId: ownerGoal.message.conversationId, messageId: sent.data?.messageId });
+    expect((await office.readTask('test', rootTaskId)).task.deliveryReceipt).toMatchObject({
+      status: 'delivered', deliveryMessageId: deliveryMessage?.messageId,
+    });
+    expect((await office.overviewTasks('test')).recentDeliveries).toHaveLength(1);
+
+    const internal = await turnWithTool(chief, 'Home', 'create_task');
+    const internalReceipt = await invoke(internal, { operation_key: 'internal-root', title: 'Team checklist',
+      brief: 'Refresh the internal checklist.', internal_only: true, assignee: address(internal.observation, 'Home', 'people[0]'),
+    }, ['assignee']);
+    expect(internalReceipt.success).toBe(true);
+    const internalId = (internalReceipt.success && internalReceipt.data?.taskId) as string;
+    expect((await office.readTask('test', internalId)).task).toMatchObject({ internalOnly: true, originMessageRef: null, deliveryReceipt: null });
+    const invalidDelivery = await turnWithTool(chief, 'Conversation', 'send_message');
+    expect(await invoke(invalidDelivery, {
+      ...formal, operation_key: 'internal-delivery', delivery_for: { entity_type: 'task', id: internalId },
+    })).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+
+    const closingView = await adopt(chief);
+    try {
+      const conversation = closingView.observation.views.find(view => view.type === 'Conversation');
+      expect(conversation?.canClose).toBe(true);
+      const closedView = await closingView.turn.invoke({ kind: 'closeView', invocationId: randomUUID(),
+        appId: chief.app.appId, viewId: conversation!.id });
+      expect(closedView).toMatchObject({ status: 'completed', result: { success: true } });
+    } finally { closingView.turn.release(); }
+    const afterClose = await chief.app.preview();
+    expect(afterClose.status).toBe('previewed');
+    expect(afterClose.status === 'previewed' && afterClose.views.some(view => view.type === 'Conversation')).toBe(false);
+    expect((await office.listChiefMessages('test')).items.at(-1)?.messageId).toBe(deliveryMessage?.messageId);
+    await releaseActor(office, executor);
+    const reopened = await startActor(runtime, office, executorRoute);
+    expect(reopened.app.instanceId).not.toBe(executor.app.instanceId);
+    expect((await office.getEmployeeWork('test', 'david')).tasks.asAssignee[0]?.taskId).toBe(childId);
+  }), 25_000);
+
+it('opens and reviews the sixth pending task through actionable SearchResults',
+  () => withOfficeRuntime(async (runtime, office) => {
+    const chief = await startActor(runtime, office, chiefRoute);
+    const router = await startActor(runtime, office, routerRoute);
+    const submit = async (title: string) => {
+      const id = await createTask(chief, title, { internal_only: true, assignee: { entity_type: 'employee', id: 'alex' } });
+      await openTask(router, id);
+      await taskAction(router, 'submit_work', title, { operation_key: 'submit-' + title, result: 'Draft for ' + title + '.' });
+      return id;
+    };
+    const title = 'Overflow invoice review';
+    const taskId = await submit(title);
+    for (let number = 1; number <= 5; number++) await submit('Later review ' + number);
+
+    await releaseActor(office, chief);
+    const reviewer = await startActor(runtime, office, chiefRoute);
+    const search = await nativeTool(reviewer, 'Home', 'search');
+    try {
+      expect(search.view.body).toContain('## Tasks requiring action (5/6)');
+      expect(search.view.body).toContain('1 more. Use search with scope=actionable and entity_types=[task].');
+      expect(search.view.body).not.toContain(title);
+      expect(await search.invoke({ args: { scope: 'actionable', entity_types: ['task'] }, refSlots: [] }))
+        .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: true } } });
+    } finally { search.turn.release(); }
+
+    const selection = await nativeTool(reviewer, 'Home', 'open_detail');
+    try {
+      const results = selection.observation.views.find(view => view.type === 'SearchResults');
+      expect(selection.modelViews.find(view => view.viewId === results?.id)?.content).toContain(
+        '[Overflow invoice review](results[5]:EntityRef) · pending review · requirements v1 · ' +
+        'Your review: submission v1 by Alex. Open with `Home.open_detail`.',
+      );
+      const target = address(selection.observation, 'SearchResults', 'results[5]');
+      expect(await selection.invoke({ args: { target }, refSlots: ['target'] }))
+        .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: true, data: { opened: 'task' } } } });
+    } finally { selection.turn.release(); }
+
+    const review = await nativeTool(reviewer, 'TaskDetail', 'review_work');
+    try {
+      expect(review.view.name).toBe(title);
+      expect(review.view.body).toContain('Draft for ' + title + '.');
+      expect(await review.invoke({ view_id: review.view.id, args: { operation_key: 'accept-overflow', decision: 'accept' }, refSlots: [] }))
+        .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: true } } });
+    } finally { review.turn.release(); }
+    expect(await office.readTask('test', taskId)).toMatchObject({
+      task: { taskId, status: 'accepted' },
+      reviewsAndChanges: [{ kind: 'accept', subVersion: 1, actor: { employeeId: 'maya' } }],
+    });
+  }), 25_000);
+
+it('hands off approved source rows through two tasks and keeps the original DM private',
+  () => withOfficeRuntime(async (runtime, office) => {
+    const sourceRecords = [
+      '| Source record | Invoice | Quantity | Unit price |',
+      '| --- | --- | ---: | ---: |',
+      '| PO-104 line 2 | INV-104 | 12 | 24.50 |',
+      '| GR-104 line 1 | INV-104 | 10 | 24.50 |',
+    ].join('\n');
+    const privateNote = 'Private compensation note PVT-534';
+    const privateFollowup = 'Private compensation follow-up PVT-535';
+    const original = await office.sendChiefMessage('test', { operationKey: 'source-request', content: [
+      'Reconcile INV-104. You may share the two source rows below in company task briefs for this work.', sourceRecords, privateNote,
+    ].join('\n\n') });
+    const followup = await office.sendChiefMessage('test', { operationKey: 'private-followup', content: privateFollowup });
+    const chief = await startActor(runtime, office, chiefRoute);
+    await openFrom(chief, 'conversations[0]');
+    const chiefCreate = await nativeTool(chief, 'Home', 'create_task');
+    const sourceHeading = '\n\n### Approved source records\n\n';
+    const rootTitle = 'Reconcile INV-104';
+    let rootId: string;
+    try {
+      const ownerView = chiefCreate.modelViews.find(view => view.content.includes('view_type="Conversation"'))?.content;
+      for (const text of [sourceRecords, privateNote, privateFollowup]) expect(ownerView).toContain(text);
+      expect(chiefCreate.tool.inputSchema).toMatchObject({ properties: { args: { properties: {
+        brief: { description: expect.stringMatching(/acceptance criteria.*active employees.*approved.*record IDs and exact/i) },
+        parent_task: { description: expect.stringMatching(/delivery source.*conversation.*membership/i) },
+        origin_message: { description: expect.stringMatching(/exact Owner message.*formal delivery.*membership/i) },
+      } } } });
+      const created = await chiefCreate.invoke({ args: {
+        title: rootTitle, operation_key: 'root-handoff',
+        assignee: address(chiefCreate.observation, 'Home', 'people[0]'),
+        origin_message: address(chiefCreate.observation, 'Conversation', 'messages[0]'),
+        brief: 'Report the ordered and received quantities for INV-104 with both source line IDs.' + sourceHeading + sourceRecords,
+      }, refSlots: ['assignee', 'origin_message'] });
+      if (created.kind !== 'invocation' || created.result.status !== 'completed' ||
+        !created.result.result.success || typeof created.result.result.data?.taskId !== 'string') {
+        throw new Error('Office did not create the Owner-origin root.');
+      }
+      rootId = created.result.result.data.taskId;
+    } finally { chiefCreate.turn.release(); }
+    expect((await office.readTask('test', rootId)).task.originMessageRef).toEqual({
+      messageId: original.message.messageId, conversationId: original.message.conversationId,
+    });
+
+    const router = await startActor(runtime, office, routerRoute);
+    await openFrom(router, 'tasks[0]');
+    const rootPage = await router.app.preview();
+    if (rootPage.status !== 'previewed') throw new Error(rootPage.issue.code);
+    const routedRecords = rootPage.views.find(view => view.type === 'TaskDetail' && view.name === rootTitle)
+      ?.body.split(sourceHeading)[1];
+    expect(routedRecords).toBe(sourceRecords);
+    const childTitle = 'Check the receiving variance';
+    const childId = await createTask(router, childTitle, {
+      parent_task: { entity_type: 'task', id: rootId }, assignee: { entity_type: 'employee', id: executorRoute.employeeId },
+      brief: 'Compare both quantities and cite the original PO and GR lines.' + sourceHeading + routedRecords,
+    });
+    expect((await office.readTask('test', childId)).task).toMatchObject({ parentId: rootId, originMessageRef: null });
+
+    const executor = await startActor(runtime, office, executorRoute);
+    await openFrom(executor, 'tasks[0]');
+    for (const actor of [router, executor]) {
+      const search = await turnWithTool(actor, 'Home', 'search');
+      expect((await invoke(search, { entity_types: ['dm', 'message'] })).success).toBe(true);
+      const open = await nativeTool(actor, 'Home', 'open_detail');
+      try {
+        expect(open.modelViews.find(view => view.viewId === 'search')?.content).toContain('Search results (0/0)');
+        const title = actor === router ? rootTitle : childTitle;
+        const detail = open.observation.views.find(view => view.type === 'TaskDetail' && view.name === title);
+        expect(open.modelViews.find(view => view.viewId === detail?.id)?.content).toContain(sourceRecords);
+        for (const view of open.modelViews) {
+          for (const text of [privateNote, privateFollowup, 'Original Owner message']) expect(view.content).not.toContain(text);
+          expect(view.content).not.toContain('view_type="Conversation"');
+        }
+        const missing = await open.invoke({ args: { target: { entity_type: 'message', id: 'missing-message' } } });
+        expect(missing).toMatchObject({ kind: 'invocation', result: { status: 'completed',
+          result: { success: false, error: { code: 'NOT_FOUND' } } } });
+        if (missing.kind !== 'invocation' || missing.result.status !== 'completed') throw new Error('Expected an Office rejection.');
+        for (const target of [
+          { entity_type: 'dm', id: original.message.conversationId },
+          { entity_type: 'message', id: original.message.messageId },
+          { entity_type: 'message', id: followup.message.messageId },
+        ]) {
+          expect(await open.invoke({ args: { target } })).toMatchObject({ kind: 'invocation',
+            result: { status: 'completed', result: missing.result.result } });
+        }
+      } finally { open.turn.release(); }
+    }
+    const checked = 'INV-104 is short by 2 units. PO-104 line 2 orders 12 and GR-104 line 1 records 10.';
+    await taskAction(executor, 'submit_work', childTitle, { operation_key: 'checked-variance', result: checked });
+    expect((await office.readTask('test', childId)).submissions).toMatchObject([{ resultMarkdown: checked }]);
+  }), 25_000);
+
+it('B01 delegates and reviews entirely in Task, and a later DM creates no task', () => withOfficeRuntime(async (runtime, office) => {
+  const chief = await startActor(runtime, office, chiefRoute);
+  const rootId = await createTask(chief, 'Internal checks', { internal_only: true,
+    assignee: { entity_type: 'employee', id: routerRoute.employeeId } });
+  await releaseActor(office, chief);
+
+  const router = await startActor(runtime, office, routerRoute);
+  const executor = await startActor(runtime, office, executorRoute);
+  const title = 'Verify inventory counts';
+  const childId = await createTask(router, title, { parent_task: { entity_type: 'task', id: rootId },
+    assignee: { entity_type: 'employee', id: executorRoute.employeeId } });
+  await openTask(executor, childId);
+  await taskAction(executor, 'submit_work', title, { operation_key: 'counts-result', result: 'The counts reconcile.' });
+  await openTask(router, childId);
+  await taskAction(router, 'review_work', title, { operation_key: 'accept-counts', decision: 'accept' });
+
+  const decision = await office.readTask('test', childId);
+  expect(decision.reviewsAndChanges).toMatchObject([{ kind: 'accept', subVersion: 1, taskRevision: decision.task.revision,
+    actor: { employeeId: routerRoute.employeeId } }]);
+  expect((await office.listAuditConversations('test')).items).toEqual([]);
+  for (const actor of [router, executor]) {
+    const search = await turnWithTool(actor, 'Home', 'search');
+    expect((await invoke(search, { query: title, entity_types: ['task'] })).success).toBe(true);
+    const result = await nativeTool(actor, 'Home', 'open_detail');
+    try {
+      const taskRef = address(result.observation, 'SearchResults', 'results[0]');
+      expect(result.turn.inspectRef(taskRef, 'value')).toEqual({ status: 'ready', value: { entity_type: 'task', id: childId } });
+      expect(await result.invoke({ args: { target: taskRef }, refSlots: ['target'] })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: true } },
+      });
+    } finally { result.turn.release(); }
+    const snapshot = await actor.app.preview();
+    if (snapshot.status !== 'previewed') throw new Error(snapshot.issue.code);
+    const page = snapshot.views.find(view => view.type === 'TaskDetail' && view.name === title);
+    expect(page?.body).toContain('Accepted · task revision ' + decision.task.revision + ' · submission v1 · Alex');
+    expect(snapshot.views.some(view => view.type === 'Conversation')).toBe(false);
+  }
+
+  const before = (await office.listTasks('test')).items;
+  await sendEmployeeDm(router, executorRoute.employeeId, 'inventory-dm', 'The office closes at five.');
+  const conversations = (await office.listAuditConversations('test')).items;
+  expect(conversations).toHaveLength(1);
+  const dm = await office.readAuditMessages('test', conversations[0]!.conversationId);
+  expect(dm.items).toMatchObject([{ content: 'The office closes at five.' }]);
+  expect((await office.listTasks('test')).items).toEqual(before);
+}), 25_000);
+
+it('offers the parent submission after child acceptance only to the current assignee when a result is due',
+  () => withOfficeRuntime(async (runtime, office) => {
+    const chief = await startActor(runtime, office, chiefRoute);
+    const router = await startActor(runtime, office, routerRoute);
+    const executor = await startActor(runtime, office, executorRoute);
+    const rootTitle = 'Inventory review';
+    const childTitle = 'Check warehouse counts';
+    const rootId = await createTask(chief, rootTitle, { internal_only: true,
+      assignee: { entity_type: 'employee', id: routerRoute.employeeId } });
+    const childId = await createTask(router, childTitle, { parent_task: { entity_type: 'task', id: rootId },
+      assignee: { entity_type: 'employee', id: executorRoute.employeeId } });
+    await openTask(executor, childId);
+    await taskAction(executor, 'submit_work', childTitle, { operation_key: 'warehouse-counts', result: 'The counts reconcile.' });
+    await openTask(router, childId);
+    const pendingBeforeReview = await office.listPendingAttentions();
+    await taskAction(router, 'review_work', childTitle, { operation_key: 'accept-warehouse-counts', decision: 'accept' });
+
+    const parentLink = '- [Parent · Inventory review](related[2]:EntityRef)';
+    const handoff = parentLink + ' · Your own result is still required. Open it with `open_detail` and use `submit_work` there.';
+    const next = await nativeTool(router, 'Home', 'open_detail');
+    try {
+      const child = next.observation.views.find(view => view.type === 'TaskDetail' && view.name === childTitle);
+      const xml = next.modelViews.find(view => view.viewId === child?.id)?.content;
+      expect(xml?.split('\n## ')[0]).toContain(handoff);
+      expect(child?.toolIds).toEqual([]);
+      const target = address(next.observation, 'TaskDetail', 'related[2]', childTitle);
+      expect(next.turn.inspectRef(target, 'value')).toEqual({ status: 'ready', value: { entity_type: 'task', id: rootId } });
+      expect(await next.invoke({ args: { target }, refSlots: ['target'] })).toMatchObject({ kind: 'invocation',
+        result: { status: 'completed', result: { success: true } } });
+    } finally { next.turn.release(); }
+    expect((await office.readTask('test', rootId)).task.status).toBe('assigned');
+    expect(await office.listPendingAttentions()).toEqual(pendingBeforeReview);
+
+    async function parentLine(actor: Actor) {
+      await openTask(actor, childId);
+      const snapshot = await actor.app.preview();
+      if (snapshot.status !== 'previewed') throw new Error(snapshot.issue.code);
+      const child = snapshot.views.find(view => view.type === 'TaskDetail' && view.name === childTitle);
+      return child?.body.split('\n## ')[0]?.split('\n').find(line => line.startsWith(parentLink));
+    }
+
+    const peer = await startAdditionalExecutor(runtime, office, 'riley', 'Riley');
+    for (const actor of [executor, peer, chief]) expect(await parentLine(actor)).toBe(parentLink);
+    await taskAction(router, 'submit_work', rootTitle, { operation_key: 'submit-inventory', result: 'Finance checked the counts.' });
+    expect(await parentLine(router)).toBe(parentLink);
+    await openTask(chief, rootId);
+    await taskAction(chief, 'review_work', rootTitle, { operation_key: 'revise-inventory', decision: 'revise', feedback: 'Cite the ledger.' });
+    expect(await parentLine(router)).toBe(handoff);
+    await taskAction(router, 'submit_work', rootTitle, { operation_key: 'resubmit-inventory', result: 'Ledger L-4 reconciles.' });
+    await openTask(chief, rootId);
+    await taskAction(chief, 'review_work', rootTitle, { operation_key: 'accept-inventory', decision: 'accept' });
+    expect(await parentLine(router)).toBe(parentLink);
+  }), 25_000);
+
+it('V10-EXT-02 replaces the departed Router’s root reporting and child confirmation separately',
+  () => withOfficeRuntime(async (runtime, office) => {
+    const owner = await office.sendChiefMessage('test', { operationKey: 'source', content: 'Review the expense report.' });
+    const chief = await startActor(runtime, office, chiefRoute);
+    const router = await startActor(runtime, office, routerRoute);
+    const executor = await startActor(runtime, office, executorRoute);
+    const chiefToRouter = { entity_type: 'employee', id: routerRoute.employeeId };
+    const rootTitle = 'Expense report';
+    const rootId = await createTask(chief, rootTitle, {
+      assignee: chiefToRouter, origin_message: { entity_type: 'message', id: owner.message.messageId },
+    });
+    const childTitle = 'Match expense records';
+    const childId = await createTask(router, childTitle, { parent_task: { entity_type: 'task', id: rootId },
+      assignee: { entity_type: 'employee', id: executorRoute.employeeId } });
+    const otherTitle = 'Other assigned task';
+    const otherId = await createTask(chief, otherTitle, { assignee: chiefToRouter, internal_only: true });
+    const otherBefore = await office.readTask('test', otherId);
+    await sendEmployeeDm(router, executorRoute.employeeId, 'private-dm', 'Private departmental follow-up.');
+    const privateConversation = (await office.listAuditConversations('test')).items
+      .find(conversation => conversation.conversationId !== owner.message.conversationId);
+    if (!privateConversation) throw new Error('The Router’s private DM was not saved.');
+
+    await openTask(router, rootId);
+    const formerRouter = await nativeTool(router, 'TaskDetail', 'submit_work');
+    try {
+      await office.revokeInstallation(routerRoute);
+      expect(await formerRouter.invoke({ view_id: formerRouter.view.id, refSlots: [],
+        args: { operation_key: 'former-router-write', result: 'Attempt after revocation.' } })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: false,
+          error: { code: expect.stringMatching(/^(OFFICE_WORKER_UNAUTHORIZED|LEASE_EXPIRED)$/) } } },
+      });
+    } finally { formerRouter.turn.release(); }
+    await releaseActor(office, router);
+    await expect(office.prepareWorker(routerRoute)).rejects.toMatchObject({ code: 'INSTALLATION_UNAVAILABLE' });
+
+    await openTask(chief, rootId);
+    await taskAction(chief, 'cancel_task', rootTitle, {
+      operation_key: 'cancel-expense-root', reason: 'The Owner withdrew the expense review.', external_effects: 'unknown',
+    });
+    const root = await office.readTask('test', rootId);
+    const child = await office.readTask('test', childId);
+    expect(root.task).toMatchObject({ status: 'cancelled', cancellationCleanupStatus: 'cleanup_pending' });
+    expect(child.task).toMatchObject({ status: 'assigned', cancellationCleanupStatus: null });
+
+    const reporter = await startAdditionalExecutor(runtime, office, 'nina', 'Nina');
+    const confirmer = await startAdditionalExecutor(runtime, office, 'omar', 'Omar');
+    const rootGrant = await office.grantCleanupRole('test', rootId, {
+      operationKey: 'root-report-grant', expectedTaskRevision: root.task.revision, role: 'report',
+      substituteActor: { kind: 'agent', employeeId: reporter.route.employeeId },
+      reason: 'Cover the root stop report.', incapacityEvidence: 'The Router’s installation was revoked and its Worker released.',
+    });
+    const childGrant = await office.grantCleanupRole('test', childId, {
+      operationKey: 'child-confirm-grant', expectedTaskRevision: child.task.revision, role: 'confirm',
+      substituteActor: { kind: 'agent', employeeId: confirmer.route.employeeId },
+      reason: 'Independently confirm the child stop.', incapacityEvidence: 'The Router’s installation was revoked and its Worker released.',
+    });
+    expect(rootGrant.cancellationRecord?.activeGrants).toMatchObject([{ taskId: rootId, role: 'report',
+      originalActor: { employeeId: routerRoute.employeeId }, substituteActor: { employeeId: reporter.route.employeeId } }]);
+    expect(childGrant.cancellationRecord?.activeGrants).toMatchObject([{ taskId: childId, role: 'confirm',
+      originalActor: { employeeId: routerRoute.employeeId }, substituteActor: { employeeId: confirmer.route.employeeId } }]);
+
+    for (const [actor, taskId] of [[reporter, rootId], [confirmer, childId]] as const) {
+      expect((await office.getEmployeeWork('test', actor.route.employeeId)).tasks.cleanupResponsibilities.map(task => task.taskId))
+        .toEqual([taskId]);
+      await openTask(actor, taskId);
+      await openTask(actor, otherId);
+      const cleanup = await nativeTool(actor, 'TaskDetail', 'cancel_task');
+      try {
+        expect(cleanup.view.toolIds).toHaveLength(1);
+        const other = cleanup.observation.views.find(view => view.type === 'TaskDetail' && view.name === otherTitle);
+        expect(other?.toolIds).toEqual([]);
+        expect(await cleanup.invoke({ view_id: other!.id, refSlots: [],
+          args: { operation_key: 'foreign-cleanup', reason: 'Attempt on another task.', external_effects: 'unknown' } }))
+          .toMatchObject({ kind: 'rejected', issue: { code: 'TOOL_UNAVAILABLE' } });
+      } finally { cleanup.turn.release(); }
+      const read = await nativeTool(actor, 'Home', 'open_detail');
+      try {
+        for (const target of [
+          { entity_type: 'dm', id: privateConversation.conversationId },
+          { entity_type: 'message', id: owner.message.messageId },
+        ]) {
+          expect(await read.invoke({ args: { target }, refSlots: [] })).toMatchObject({
+            kind: 'invocation', result: { status: 'completed', result: { success: false, error: { code: 'NOT_FOUND' } } },
+          });
+        }
+      } finally { read.turn.release(); }
+      expect(actor.desktop.listApps().map(app => app.installationId)).toEqual([actor.route.installationId]);
+    }
+
+    await taskAction(reporter, 'cancel_task', rootTitle, {
+      operation_key: 'root-stop-report', reason: 'Root work stopped. External effects await a check.', external_effects: 'unknown',
+    });
+    const rootReport = await office.readTask('test', rootId);
+    await office.recordHumanVerification('test', rootId, { expectedTaskRevision: rootReport.task.revision,
+      operationKey: 'root-external-check', externalEffects: 'none', conclusion: 'The independent fixture log shows no root external effects.' });
+    await openTask(chief, rootId);
+    await taskAction(chief, 'cancel_task', rootTitle, {
+      operation_key: 'confirm-root-stop', reason: 'Checked the root report and the verification record.', external_effects: 'none',
+    });
+    expect(await office.readTask('test', rootId)).toMatchObject({ task: { cancellationCleanupStatus: 'cleanup_pending' },
+      cancellationRecord: { ownCleanupConfirmed: true, waitingOnChildren: true } });
+
+    await taskAction(confirmer, 'cancel_task', childTitle, {
+      operation_key: 'cancel-expense-child', reason: 'Stop the child after the root was cancelled.', external_effects: 'unknown',
+    });
+    await openTask(executor, childId);
+    await taskAction(executor, 'cancel_task', childTitle, {
+      operation_key: 'child-stop-report', reason: 'Child work stopped. External effects await a check.', external_effects: 'unknown',
+    });
+    const childReport = await office.readTask('test', childId);
+    await openTask(confirmer, childId);
+    const unverified = await turnWithTool(confirmer, 'TaskDetail', 'cancel_task', childTitle);
+    expect(await invoke(unverified, { operation_key: 'unverified-child-stop',
+      reason: 'Attempt before independent verification.', external_effects: 'none' }))
+      .toMatchObject({ success: false, error: { code: 'CLEANUP_EVIDENCE_REQUIRED' } });
+    await office.recordHumanVerification('test', childId, { expectedTaskRevision: childReport.task.revision,
+      operationKey: 'child-external-check', externalEffects: 'none', conclusion: 'The independent fixture log shows no child external effects.' });
+    await openTask(confirmer, childId);
+    await taskAction(confirmer, 'cancel_task', childTitle, {
+      operation_key: 'confirm-child-stop', reason: 'Checked the separate child report and verification.', external_effects: 'none',
+    });
+    expect(await office.readTask('test', rootId)).toMatchObject({ task: { cancellationCleanupStatus: 'settled',
+      assignee: { employeeId: routerRoute.employeeId }, reviewer: { employeeId: chiefRoute.employeeId } },
+      cancellationRecord: { ownCleanupConfirmed: true, waitingOnChildren: false, entries: expect.arrayContaining([
+        expect.objectContaining({ phase: 'assignee_report', actor: { kind: 'agent', employeeId: reporter.route.employeeId },
+          grantId: rootGrant.cancellationRecord?.activeGrants[0]?.grantId }),
+      ]) } });
+    expect(await office.readTask('test', childId)).toMatchObject({ task: { cancellationCleanupStatus: 'settled',
+      assignee: { employeeId: executorRoute.employeeId }, reviewer: { employeeId: routerRoute.employeeId } },
+      cancellationRecord: { entries: expect.arrayContaining([
+        expect.objectContaining({ phase: 'reviewer_confirmation', actor: { kind: 'agent', employeeId: confirmer.route.employeeId },
+          grantId: childGrant.cancellationRecord?.activeGrants[0]?.grantId,
+          boundReportEntryId: childReport.cancellationRecord?.currentReportEntryId, verificationRecordId: expect.any(String) }),
+      ]) } });
+    expect(await office.readTask('test', otherId)).toMatchObject({ task: otherBefore.task, cancellationRecord: null });
+    expect((await office.readAuditMessages('test', privateConversation.conversationId)).items)
+      .toMatchObject([{ content: 'Private departmental follow-up.' }]);
+  }), 25_000);

@@ -1,0 +1,178 @@
+import type { AddExecutorInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
+import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
+
+type Tenant = OfficeOrganization['tenant'];
+type Department = OfficeOrganization['departments'][number];
+
+export function employeeView(row: EmployeeRow): OfficeEmployee {
+  return {
+    employeeId: row.employee_id,
+    agentId: row.agent_id,
+    name: row.name,
+    role: row.role,
+    departmentId: row.department_id,
+    profile: row.profile,
+    active: row.active === 1,
+    revision: row.revision,
+    createdAt: iso(row.created_at),
+  };
+}
+
+export function getTenant(db: OfficeDb, tenantId: string): Tenant {
+  const tenant = db.get<Tenant>('SELECT tenant_id AS tenantId, name, overview FROM tenants WHERE tenant_id = ?', tenantId);
+  requireOffice(tenant, 'NOT_FOUND', 'The company is unavailable.');
+  return tenant;
+}
+
+export function getDepartment(db: OfficeDb, tenantId: string, departmentId: string): Department {
+  const department = db.get<Department>(`SELECT department_id AS departmentId, name, overview, revision
+    FROM departments WHERE tenant_id = ? AND department_id = ?`, tenantId, departmentId);
+  requireOffice(department, 'NOT_FOUND', 'The requested object is unavailable.');
+  return department;
+}
+
+export function getOrganization(db: OfficeDb, tenantId: string): OfficeOrganization {
+  return {
+    tenant: getTenant(db, tenantId),
+    departments: db.all<Department>(`SELECT department_id AS departmentId, name, overview, revision
+      FROM departments WHERE tenant_id = ? ORDER BY name, department_id`, tenantId),
+    employees: db.all<EmployeeRow>('SELECT * FROM employees WHERE tenant_id = ? ORDER BY name, employee_id', tenantId).map(employeeView),
+    asOf: iso(db.now()),
+  };
+}
+
+export function provisionTenant(db: OfficeDb, spaceId: string, input: ProvisionTenantInput): OfficeOrganization {
+  const { tenant, department } = input;
+  text(tenant.tenantId, 'company ID');
+  text(tenant.name, 'company name', 240);
+  text(tenant.overview, 'company overview', 8192, true);
+  text(department.departmentId, 'department ID');
+  text(department.name, 'department name', 240);
+  text(department.overview, 'department overview', 8192, true);
+  requireOffice(Array.isArray(input.employees) && input.employees.length === 3, 'INVALID_ORGANIZATION',
+    'Provision one Chief, one department supervisor, and one executor.');
+  const employees = [...input.employees].sort((left, right) => left.role.localeCompare(right.role));
+  requireOffice(employees[0]?.role === 'chief' && employees[1]?.role === 'department_router' && employees[2]?.role === 'executor',
+    'INVALID_ORGANIZATION', 'Provision one Chief, one department supervisor, and one executor.');
+  for (const employee of employees) {
+    text(employee.employeeId, 'employee ID');
+    text(employee.agentId, 'Agent ID');
+    text(employee.name, 'employee name', 240);
+    text(employee.profile, 'employee profile', 8192, true);
+    requireOffice(employee.departmentId === (employee.role === 'chief' ? null : department.departmentId),
+      'INVALID_ORGANIZATION', 'The employee department does not match the provisioned company.');
+  }
+  requireOffice(new Set(employees.map(employee => employee.employeeId)).size === 3 &&
+    new Set(employees.map(employee => employee.agentId)).size === 3, 'INVALID_ORGANIZATION', 'The employee and Agent IDs must be unique.');
+  return db.operation(tenant.tenantId, HUMAN, input.operationKey, { kind: 'provision_tenant', tenant, department, employees }, () => {
+    requireOffice(!db.get('SELECT 1 FROM tenants WHERE tenant_id = ?', tenant.tenantId),
+      'TENANT_ALREADY_EXISTS', 'That company ID was already provisioned with a different operation key.');
+    for (const employee of employees) {
+      requireOffice(!db.get('SELECT 1 FROM employees WHERE space_id = ? AND agent_id = ?', spaceId, employee.agentId),
+        'AGENT_ALREADY_BOUND', 'One of the Agents is already bound to a company in this Host space.');
+    }
+    db.run('INSERT INTO tenants (tenant_id, name, overview) VALUES (?, ?, ?)', tenant.tenantId, tenant.name, tenant.overview);
+    db.run('INSERT INTO departments (tenant_id, department_id, name, overview) VALUES (?, ?, ?, ?)',
+      tenant.tenantId, department.departmentId, department.name, department.overview);
+    for (const employee of employees) {
+      db.run(`INSERT INTO employees
+        (tenant_id, employee_id, space_id, agent_id, name, role, department_id, profile, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, tenant.tenantId, employee.employeeId, spaceId, employee.agentId,
+      employee.name, employee.role, employee.departmentId, employee.profile, db.now());
+    }
+    return getOrganization(db, tenant.tenantId);
+  });
+}
+
+export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, input: AddExecutorInput): OfficeEmployee {
+  const { employee } = input;
+  requireOffice(employee.role === 'executor' && db.chief(tenantId).space_id === spaceId,
+    'INVALID_ORGANIZATION', 'Add an executor in a company owned by this Host space.');
+  text(employee.employeeId, 'employee ID');
+  text(employee.agentId, 'Agent ID');
+  text(employee.name, 'employee name', 240);
+  text(employee.profile, 'employee profile', 8192, true);
+  text(employee.departmentId, 'department ID');
+  getDepartment(db, tenantId, employee.departmentId);
+  return db.operation(tenantId, HUMAN, input.operationKey, { kind: 'add_executor', employee }, () => {
+    requireOffice(!db.get('SELECT 1 FROM employees WHERE (tenant_id = ? AND employee_id = ?) OR (space_id = ? AND agent_id = ?)',
+      tenantId, employee.employeeId, spaceId, employee.agentId), 'AGENT_ALREADY_BOUND', 'The employee or Agent identity is already bound.');
+    db.run(`INSERT INTO employees (tenant_id, employee_id, space_id, agent_id, name, role, department_id, profile, created_at)
+      VALUES (?, ?, ?, ?, ?, 'executor', ?, ?, ?)`, tenantId, employee.employeeId, spaceId, employee.agentId, employee.name,
+    employee.departmentId, employee.profile, db.now());
+    db.bumpHome(tenantId, db.all<{ employee_id: string }>(`SELECT employee_id FROM employees WHERE tenant_id = ?
+      AND role = 'department_router' AND department_id = ? AND active = 1`, tenantId, employee.departmentId).map(row => row.employee_id));
+    return employeeView(db.employee(tenantId, employee.employeeId));
+  });
+}
+
+export interface OrganizationDetail {
+  target: EntityRef;
+  name: string;
+  body: string;
+  revision: number;
+  canEdit: boolean;
+  canOpenDm: boolean;
+  role?: OfficeEmployee['role'];
+  departmentId?: string | null;
+}
+
+export function organizationDetail(db: OfficeDb, actor: EmployeeRow, target: EntityRef): OrganizationDetail {
+  const tenantId = actor.tenant_id;
+  if (target.entity_type === 'department') {
+    const department = getDepartment(db, tenantId, target.id);
+    return { target, name: department.name, body: department.overview, revision: department.revision,
+      canEdit: actor.role === 'chief', canOpenDm: false };
+  }
+  requireOffice(target.entity_type === 'employee', 'NOT_FOUND', 'The requested object is unavailable.');
+  const employee = db.employee(tenantId, target.id);
+  const canEdit = actor.role === 'chief' || actor.role === 'department_router' && employee.role === 'executor' &&
+    actor.department_id === employee.department_id;
+  return { target, name: employee.name, body: employee.profile, revision: employee.revision, canEdit,
+    canOpenDm: employee.employee_id !== actor.employee_id, role: employee.role, departmentId: employee.department_id };
+}
+
+export function editOrganization(db: OfficeDb, actor: EmployeeRow, target: EntityRef, revision: number,
+  input: { oldText: string; newText: string; operationKey: string }): { revision: number } {
+  text(input.oldText, 'old text', 8192, true);
+  text(input.newText, 'new text', 8192, true);
+  const current = organizationDetail(db, actor, target);
+  requireOffice(current.canEdit, 'FORBIDDEN', 'The profile or overview is not writable by this employee.');
+  return db.operation(actor.tenant_id, employeePrincipal(actor.employee_id), input.operationKey,
+    { kind: 'edit_organization', target, revision, oldText: input.oldText, newText: input.newText }, () => {
+      requireOffice(current.revision === revision, 'REVISION_CONFLICT', 'Inspect the latest profile or overview and try again.');
+      const first = current.body.indexOf(input.oldText);
+      const unique = input.oldText === '' ? current.body === '' : first >= 0 && current.body.indexOf(input.oldText, first + 1) === -1;
+      requireOffice(unique, 'EDIT_MATCH_NOT_UNIQUE', 'Select one exact occurrence in the current text.');
+      const body = current.body.slice(0, first) + input.newText + current.body.slice(first + input.oldText.length);
+      text(body, 'edited text', 8192, true);
+      if (body === current.body) return { revision };
+      if (target.entity_type === 'department') {
+        db.run('UPDATE departments SET overview = ?, revision = revision + 1 WHERE tenant_id = ? AND department_id = ?',
+          body, actor.tenant_id, target.id);
+        db.run(`UPDATE employees SET my_role_revision = my_role_revision + 1
+          WHERE tenant_id = ? AND department_id = ? AND active = 1`, actor.tenant_id, target.id);
+      } else {
+        db.run(`UPDATE employees SET profile = ?, revision = revision + 1, my_role_revision = my_role_revision + 1
+          WHERE tenant_id = ? AND employee_id = ?`, body, actor.tenant_id, target.id);
+      }
+      db.run('UPDATE employees SET home_projection_seq = home_projection_seq + 1 WHERE tenant_id = ? AND active = 1', actor.tenant_id);
+      return { revision: revision + 1 };
+    });
+}
+
+export function myRole(db: OfficeDb, actor: EmployeeRow): { snapshotRevision: number; entries: [{ key: 'my_role'; version: number; content: string }] } {
+  const tenant = getTenant(db, actor.tenant_id);
+  const sections = ['# My role', actor.name + ' · ' + actor.role.replaceAll('_', ' '), actor.profile,
+    '## Company · ' + tenant.name, tenant.overview];
+  if (actor.department_id !== null) {
+    const department = getDepartment(db, actor.tenant_id, actor.department_id);
+    const supervisor = actor.role === 'department_router' ? db.chief(actor.tenant_id) : db.get<EmployeeRow>(
+      "SELECT * FROM employees WHERE tenant_id = ? AND department_id = ? AND role = 'department_router' AND active = 1",
+      actor.tenant_id, actor.department_id);
+    requireOffice(supervisor, 'ORGANIZATION_UNAVAILABLE', 'The employee has no active supervisor.');
+    sections.push('## Department · ' + department.name, department.overview, 'Supervisor: ' + supervisor.name);
+  }
+  const version = actor.my_role_revision;
+  return { snapshotRevision: version, entries: [{ key: 'my_role', version, content: sections.join('\n\n') }] };
+}

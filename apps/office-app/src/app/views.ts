@@ -1,0 +1,363 @@
+import { defineViewType, type ToolResult, type ViewFrame } from '@aotui/sdk';
+import type { EntityRef } from '../contracts.js';
+import type { EmployeeOperation } from '../service/employee-operations.js';
+import type { OfficeSnapshot, ResultItem, SearchInput } from '../service/projections.js';
+import type { TaskCommand, TaskObservation } from '../service/tasks.js';
+import { cancelSchema, createTaskSchema, detailSchema, editSchema, entityRef, entityRefs, messagesSchema, reassignSchema, requirementsSchema,
+  reviewSchema, searchSchema, sendSchema, submitSchema } from './schemas.js';
+
+type DetailContext = { target: EntityRef; revision: number; canEdit: boolean; canOpenDm: boolean };
+type TaskContext = TaskObservation & { commands: readonly TaskCommand['kind'][]; canCancel: boolean };
+type ConversationContext = { conversationId: string; observed: number; canSend: boolean; canMark: boolean; canPage: boolean };
+
+interface Actions {
+  search(input: SearchInput): Promise<ToolResult>;
+  loadSearch(generation: string): Promise<ToolResult>;
+  closeSearch(generation: string): Promise<ToolResult>;
+  open(target: EntityRef): Promise<ToolResult>;
+  openDm(employeeId: string): Promise<ToolResult>;
+  close(target: EntityRef): Promise<ToolResult>;
+  loadMessages(conversationId: string, anchor: EntityRef, direction: 'before' | 'after', count?: number): Promise<ToolResult>;
+  execute(input: EmployeeOperation): Promise<ToolResult>;
+}
+
+function label(value: string): string {
+  return value.replace(/[\n\r]+/g, ' ').replace(/[\\\[\]]/g, '\\$&');
+}
+
+function renderItems(items: readonly ResultItem[], link: (label: string, position: number) => string): string[] {
+  return items.map((item, index) => '- ' + link(label(item.label), index) + (item.summary ? ' · ' + item.summary : ''));
+}
+
+function renderSection(title: string, group: { items: ResultItem[]; total: number },
+  link: (label: string, position: number) => string, next: string): string[] {
+  const hidden = group.total - group.items.length;
+  return ['## ' + title + ' (' + group.items.length + '/' + group.total + ')',
+    ...(group.items.length ? renderItems(group.items, link) : ['None.']),
+    ...(hidden > 0 ? [hidden + ' more. ' + next] : []), ''];
+}
+
+function observeTask(context: TaskContext): TaskObservation {
+  return { taskId: context.taskId, revision: context.revision, reqVersion: context.reqVersion, submissionId: context.submissionId };
+}
+
+export function officeViews(appId: string, actions: Actions) {
+  const homeId = 'home';
+  const openTaskExample = JSON.stringify({ args: { target: appId + '.' + homeId + '.tasks[0]' }, refSlots: ['target'] });
+  const Root = defineViewType({
+    name: 'Root', id: 'root', staticText: [
+      '# Office',
+      'Use Home to see your current responsibilities and choose employees and work items. Search lists additional accessible items.',
+      'Open an Office link by selecting the whole EntityRef as target. For Home’s tasks[0] link, the native open_detail call is `' + openTaskExample + '`.',
+      'Open a task to review its current requirements, submissions, and evidence. Delegate through create_task. The Chief assigns a root to a department supervisor, who can assign a child to a team member.',
+      'When the Chief delegates work requested by the Owner, select that specific Owner message link as origin_message. Use internal_only for work initiated within the company.',
+      'At each delegation, put the approved records needed for the assigned work in its brief. Ask the delegator for an approved extract when a required record is unavailable.',
+      'Submit a result with evidence using submit_work. A reviewer accepts it or sends it back with feedback. A child acceptance leaves the parent with its own results and reviewer.',
+      'When a Human-origin root is ready, the Chief sends its formal outcome in the original Owner conversation using delivery_for. Use a normal message for progress.',
+      'Resolve requests to stop work in TaskDetail. Record unknown external effects explicitly and wait for independent confirmation with evidence.',
+      'Use search with an operation key to check a previous write. If the service reports a conflict, inspect the current task or conversation.',
+    ].join('\n\n'),
+  });
+  const Home = defineViewType<{ canCreateTask: boolean }>()({
+    name: 'Home', id: homeId, multiplicity: 'single',
+    tools: {
+      search: {
+        description: 'Find authorized employees, departments, tasks, conversations, or messages. Use the actionable or unread scopes for more items, or an operation key by itself to check your earlier write.',
+        inputSchema: searchSchema,
+        execute: ({ input }) => actions.search({
+          ...(input.query === undefined ? {} : { query: input.query }),
+          ...(input.entity_types === undefined ? {} : { entityTypes: input.entity_types }),
+          ...(input.scope === undefined ? {} : { scope: input.scope }),
+          ...(input.within === undefined ? {} : { within: input.within }),
+          ...(input.operation_key === undefined ? {} : { operationKey: input.operation_key }),
+        }),
+      },
+      open_detail: {
+        description: 'Open an Office task, conversation, employee, or department using its complete EntityRef. A message opens its original conversation around that message.',
+        inputSchema: detailSchema, execute: ({ input }) => actions.open(input.target),
+      },
+      create_task: {
+        description: 'Delegate with a self-contained brief for the assignee. For a Chief root, use origin_message for Owner-requested work or internal_only for company-initiated work. ' +
+          'For a supervisor’s child, select parent_task and carry forward the approved records needed for that child’s work in brief.',
+        enabled: ({ context }) => context.canCreateTask, inputSchema: createTaskSchema,
+        execute: ({ input }) => actions.execute({ kind: 'create_task', input: {
+          title: input.title, brief: input.brief, assignee: input.assignee, operationKey: input.operation_key,
+          ...(input.parent_task === undefined ? {} : { parentTask: input.parent_task }),
+          ...(input.origin_message === undefined ? {} : { originMessage: input.origin_message }),
+          ...(input.internal_only === undefined ? {} : { internalOnly: input.internal_only }),
+          ...(input.due_at === undefined ? {} : { dueAt: input.due_at }),
+        } }),
+      },
+    },
+  });
+  const Search = defineViewType<{ generation: string; hasMore: boolean }>()({
+    name: 'SearchResults', id: 'search', multiplicity: 'single',
+    onClose: { execute: ({ context }) => actions.closeSearch(context.generation) },
+    tools: {
+      load_more: {
+        description: 'Append the next results to this search and keep the selected items available.',
+        enabled: ({ context }) => context.hasMore, execute: ({ context }) => actions.loadSearch(context.generation),
+      },
+    },
+  });
+  const Organization = defineViewType<DetailContext>()({
+    name: 'OrganizationDetail', idPrefix: 'org', multiplicity: 'multiple',
+    onClose: { execute: ({ context }) => actions.close(context.target) },
+    tools: {
+      open_dm: {
+        description: 'Open your direct conversation with this employee.',
+        enabled: ({ context }) => context.canOpenDm, execute: ({ context }) => actions.openDm(context.target.id),
+      },
+      edit: {
+        description: 'Replace one exact occurrence in this employee profile or department overview. For an empty document use an empty old_text.',
+        enabled: ({ context }) => context.canEdit, inputSchema: editSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'edit_organization', target: context.target, revision: context.revision,
+          input: { oldText: input.old_text, newText: input.new_text, operationKey: input.operation_key } }),
+      },
+    },
+  });
+  const Task = defineViewType<TaskContext>()({
+    name: 'TaskDetail', idPrefix: 'task', multiplicity: 'multiple',
+    onClose: { execute: ({ context }) => actions.close({ entity_type: 'task', id: context.taskId }) },
+    tools: {
+      submit_work: {
+        description: 'Send the completed result to the reviewer for this task. Office uses the requirement version shown on the selected page.',
+        enabled: ({ context }) => context.commands.includes('submit_work'), inputSchema: submitSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
+          kind: 'submit_work', result: input.result, operationKey: input.operation_key,
+          ...(input.links === undefined ? {} : { links: input.links }),
+        } }),
+      },
+      review_work: {
+        description: 'Accept the currently displayed submission or request a revised result with concrete feedback.',
+        enabled: ({ context }) => context.commands.includes('review_work'), inputSchema: reviewSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
+          kind: 'review_work', decision: input.decision, operationKey: input.operation_key,
+          ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
+        } }),
+      },
+      update_requirements: {
+        description: 'Replace current requirements, give the reason, and notify the assignee. Previous versions remain in the task history.',
+        enabled: ({ context }) => context.commands.includes('update_requirements'), inputSchema: requirementsSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
+          kind: 'update_requirements', brief: input.brief, reason: input.reason, operationKey: input.operation_key,
+          ...(input.links === undefined ? {} : { links: input.links }),
+        } }),
+      },
+      reassign: {
+        description: 'Give this task to a different eligible employee. Keep its requirements and previously submitted history.',
+        enabled: ({ context }) => context.commands.includes('reassign'), inputSchema: reassignSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
+          kind: 'reassign', assignee: input.assignee, reason: input.reason, operationKey: input.operation_key,
+        } }),
+      },
+      cancel_task: {
+        description: 'Request cancellation or record your current cleanup report or confirmation. Report unknown effects when evidence is missing. Confirmation needs independent verified evidence.',
+        enabled: ({ context }) => context.canCancel, inputSchema: cancelSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'cancel_task', observed: observeTask(context), input: {
+          reason: input.reason, externalEffects: input.external_effects, operationKey: input.operation_key,
+          ...(input.partial_result === undefined ? {} : { partialResult: input.partial_result }),
+          ...(input.links === undefined ? {} : { links: input.links }),
+        } }),
+      },
+    },
+  });
+  const Conversation = defineViewType<ConversationContext>()({
+    name: 'Conversation', idPrefix: 'dm', multiplicity: 'multiple',
+    onClose: { execute: ({ context }) => actions.close({ entity_type: 'dm', id: context.conversationId }) },
+    tools: {
+      send_message: {
+        description: 'Send a message in this conversation. Request attention when the recipient should act. In the original Owner DM, select an eligible root task for a formal delivery.',
+        enabled: ({ context }) => context.canSend, inputSchema: sendSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'send_message', conversationId: context.conversationId,
+          observed: context.observed, input: {
+            content: input.content, requestAttention: input.request_attention, operationKey: input.operation_key,
+            ...(input.mentions === undefined ? {} : { mentions: input.mentions }),
+            ...(input.links === undefined ? {} : { links: input.links }),
+            ...(input.delivery_for === undefined ? {} : { deliveryFor: input.delivery_for }),
+          } }),
+      },
+      mark_read: {
+        description: 'Mark the observed, contiguous messages as read. Older unread gaps remain open.',
+        enabled: ({ context }) => context.canMark,
+        execute: ({ context }) => actions.execute({ kind: 'mark_read', conversationId: context.conversationId, observed: context.observed }),
+      },
+      load_more: {
+        description: 'Expand authorized messages before or after the selected anchor in this conversation.',
+        enabled: ({ context }) => context.canPage, inputSchema: messagesSchema,
+        execute: ({ input, context }) => actions.loadMessages(context.conversationId, input.anchor, input.direction, input.count),
+      },
+    },
+  });
+
+  function render(snapshot: OfficeSnapshot): ViewFrame[] {
+    const home = snapshot.home;
+    const frames: ViewFrame[] = [Root.frame(), Home.frame(({ ref }) => {
+      const conversations = ref('conversations', home.conversations.items.map(item => item.ref), { schema: entityRefs });
+      const tasks = ref('tasks', home.tasks.items.map(item => item.ref), { schema: entityRefs });
+      const delegated = ref('delegated', home.delegated.items.map(item => item.ref), { schema: entityRefs });
+      const directory = ref('people', home.directory.items.map(item => item.ref), { schema: entityRefs });
+      return { context: { canCreateTask: home.canCreateTask }, body: [
+        '# Office · ' + label(home.actorName), '',
+        ...renderSection('Conversations requiring attention', home.conversations, conversations.link,
+          'Use search with scope=actionable and entity_types=[dm].'),
+        ...renderSection('Tasks requiring action', home.tasks, tasks.link, 'Use search with scope=actionable and entity_types=[task].'),
+        ...renderSection('My delegated work', home.delegated, delegated.link, 'Use search with scope=mine and entity_types=[task].'),
+        ...renderSection('People', home.directory, directory.link, 'Use search with entity_types=[employee, department].'),
+      ].join('\n') };
+    })];
+    if (snapshot.search) {
+      const result = snapshot.search;
+      frames.push(Search.frame(({ ref }) => {
+        const results = ref('results', result.items.map(item => item.ref), { schema: entityRefs });
+        const hasMore = result.items.length < result.total;
+        const body = result.receipt ? ['# Operation receipt', result.receipt.state,
+          ...(result.receipt.state === 'not_recorded' ? ['The service has no committed receipt for this key. Check the current state before retrying.'] : []),
+          ...(result.receipt.state === 'committed' && 'target' in result.receipt && result.receipt.target ?
+            [ref('target', [result.receipt.target], { schema: entityRefs }).link('Open verified target', 0)] : []),
+        ] : ['# Search results (' + result.items.length + '/' + result.total + ')',
+          ...(result.items.length ? renderItems(result.items, results.link) : ['No matches.']),
+          ...(hasMore ? ['More results are available through load_more.'] : [])];
+        return { key: result.generation, context: { generation: result.generation, hasMore }, body: body.join('\n') };
+      }));
+    }
+    for (const detail of snapshot.details) {
+      if (detail.kind === 'organization') {
+        const { view, target } = detail;
+        frames.push(Organization.frame({ key: target.entity_type + '_' + target.id, name: view.name,
+          context: { target, revision: view.revision, canEdit: view.canEdit, canOpenDm: view.canOpenDm },
+          body: ['# ' + label(view.name), view.role?.replaceAll('_', ' ') ?? 'Department overview', view.body].join('\n\n') }));
+      } else if (detail.kind === 'task') {
+        const { view, target, observation, commands, canDeliver, canSubmitParent, cleanupAction, cancellation } = detail;
+        frames.push(Task.frame(({ ref }) => {
+          const task = view.task;
+          const parent = view.parentSummary;
+          const parentItem: ResultItem | null = parent ? {
+            ref: { entity_type: 'task', id: parent.taskId }, label: 'Parent · ' + parent.title,
+          } : null;
+          const parentInHeader = task.status === 'accepted' ? parentItem : null;
+          const currentSubmission = view.submissions[0];
+          const related: ResultItem[] = [
+            ...(parentItem ? [parentItem] : []),
+            ...view.children.map(child => ({ ref: { entity_type: 'task' as const, id: child.taskId },
+              label: child.title, summary: child.status.replaceAll('_', ' ') })),
+            ...(task.originMessageRef ? [{ ref: { entity_type: 'message' as const, id: task.originMessageRef.messageId }, label: 'Original Owner message' }] : []),
+          ];
+          const evidence = [...view.requirements.flatMap(requirement => requirement.links),
+            ...view.submissions.flatMap(submission => submission.evidenceLinks)];
+          const links = ref('related', [
+            { entity_type: 'employee', id: task.assignee.employeeId },
+            { entity_type: 'employee', id: task.reviewer.employeeId },
+            ...related.map(item => item.ref), ...evidence,
+          ], { schema: entityRefs });
+          const deliveryTask = canDeliver ? ref('delivery_task', target, { schema: entityRef }) : undefined;
+          const header = ['# ' + label(task.title), '',
+            '- **Status:** ' + task.status.replaceAll('_', ' '),
+            '- **Assignee:** ' + links.link(label(task.assignee.displayName), 0),
+            '- **Reviewer:** ' + links.link(label(task.reviewer.displayName), 1),
+            '- **Task revision:** ' + task.revision + ' · **Requirements:** v' + task.currentReqVersion,
+            ...(currentSubmission ? ['- **Current submission:** v' + currentSubmission.subVersion +
+              ' · requirements v' + currentSubmission.reqVersion] : []),
+            ...(task.dueAt ? ['- **Due:** ' + task.dueAt] : []),
+            ...(task.originMessageRef && task.deliveryStage ? ['- **Formal delivery:** ' + task.deliveryStage.replaceAll('_', ' ')] : []),
+            ...(parentInHeader ? ['- ' + links.link(label(parentInHeader.label), 2) +
+              (canSubmitParent ? ' · Your own result is still required. Open it with `open_detail` and use `submit_work` there.' : '')] : []),
+          ];
+          if (commands.includes('review_work') && currentSubmission) {
+            header.push('- **Next:** Review submission v' + currentSubmission.subVersion + ' with `review_work`.');
+          } else if (deliveryTask) {
+            header.push('- **Next:** Open the original Owner message below. In that conversation, use `send_message` with ' +
+              deliveryTask.link('this root task') + ' as `delivery_for`.');
+          } else if (commands.includes('submit_work')) {
+            header.push('- **Next:** Submit work against requirements v' + task.currentReqVersion + ' with `submit_work`.');
+          }
+          let evidenceIndex = 2 + related.length;
+          const evidenceLinks = (items: readonly EntityRef[]) => items.map((_target, index) =>
+            '- ' + links.link('Evidence ' + (index + 1), evidenceIndex++)).join('\n');
+          const relatedOffset = parentInHeader ? 1 : 0;
+          const remainingRelated = related.slice(relatedOffset);
+          const lines = [header.join('\n'),
+            ...(remainingRelated.length ? ['## Related records',
+              renderItems(remainingRelated, (name, index) => links.link(name, index + 2 + relatedOffset)).join('\n')] : []),
+            ...(task.childCounts.total > view.children.length ? [task.childCounts.total + ' child tasks. Search tasks for further details.'] : []),
+            ...view.reviewsAndChanges.flatMap(change => {
+              if (change.kind === 'accept' || change.kind === 'revise') {
+                const decision = change.kind === 'accept' ? 'Accepted' : 'Revision requested';
+                const details = [decision, 'task revision ' + change.taskRevision,
+                  ...(change.subVersion === null ? [] : ['submission v' + change.subVersion]), label(change.actor.displayName)];
+                return ['## Review decision', details.join(' · '), ...(change.feedbackOrReason ? [change.feedbackOrReason] : [])];
+              }
+              return change.feedbackOrReason ? ['## Latest change', change.feedbackOrReason] : [];
+            }),
+            ...(cancellation ? ['## Cancellation and cleanup',
+              ...(cancellation.reason ? [cancellation.reason] : []),
+              cancellation.ownCleanupConfirmed ? 'Own cleanup confirmed.' : 'Own cleanup awaits a verified confirmation.',
+              ...(cancellation.waitingOnChildren ? ['Some child responsibilities remain unresolved.'] : []),
+              ...(cleanupAction ? ['Current action: ' + cleanupAction.replaceAll('_', ' ') + '.'] : []),
+              ...cancellation.entries.slice(-3).map(entry => '- ' + entry.phase.replaceAll('_', ' ') + ' · ' +
+                (entry.externalEffects ?? '') + ' · ' + entry.reason),
+              ...cancellation.humanVerifications.slice(-2).map(item => '- Recorded human verification: ' + item.externalEffects),
+            ] : []),
+            ...view.requirements.flatMap(requirement => ['## Requirements v' + requirement.reqVersion,
+              ...(requirement.links.length ? [evidenceLinks(requirement.links)] : []), requirement.briefMarkdown]),
+            ...view.submissions.flatMap(submission => ['## Submission v' + submission.subVersion,
+              ...(submission.evidenceLinks.length ? [evidenceLinks(submission.evidenceLinks)] : []), submission.resultMarkdown]),
+          ];
+          return { key: target.id, name: task.title, context: { ...observation, commands, canCancel: cleanupAction !== null }, body: lines.join('\n\n') };
+        }));
+      } else if (detail.kind === 'dm') {
+        const view = detail.view;
+        frames.push(Conversation.frame(({ ref }) => {
+          const messages = ref('messages', view.messages.map(message => message.target), { schema: entityRefs });
+          const linked = view.messages.flatMap(message => message.links);
+          const links = ref('links', linked, { schema: entityRefs });
+          const deliveries = view.messages.flatMap((message, index) => message.delivery ?
+            [{ ...message.delivery, seq: message.seq, messageIndex: index }] : []);
+          const deliveryTasks = deliveries.length ?
+            ref('delivery_tasks', deliveries.map(delivery => ({ entity_type: 'task' as const, id: delivery.taskId })), { schema: entityRefs }) : null;
+          const deliverySummary = deliveryTasks ? deliveries.map((delivery, index) =>
+            '- ' + messages.link('Message ' + delivery.seq, delivery.messageIndex) + ' · ' +
+            deliveryTasks.link(label(delivery.title), index) + ' · task revision ' + delivery.terminalRevision +
+            ' · receipt `' + delivery.receiptId + '`').join('\n') : '';
+          let previous = 0;
+          let linkedIndex = 0;
+          const lines = view.messages.flatMap((message, index) => {
+            const gap = message.seq > previous + 1 ? ['Messages ' + (previous + 1) + '–' + (message.seq - 1) + ' are outside this window.'] : [];
+            previous = message.seq;
+            const heading = message.rootSource ? messages.link('Owner message ' + message.seq, index) :
+              messages.link('Message ' + message.seq, index) + ' · ' + label(message.author);
+            return [...gap,
+              '### ' + (message.delivery ? 'Formal delivery · ' : '') + heading + ' · ' + message.read,
+              message.content,
+              ...(message.share ? ['Owner shared an excerpt from ' + label(message.share.sourceLabel) + ':', message.share.excerpt] : []),
+              ...message.links.map(() => links.link('Evidence link ' + (linkedIndex + 1), linkedIndex++)),
+            ];
+          });
+          return { key: view.conversationId, name: view.name, body: [
+            '# Direct conversation · ' + label(view.name), view.messages.length + '/' + view.total + ' messages shown · ' + view.unread + ' unread',
+            ...(deliverySummary ? ['## Formal deliveries in this window', deliverySummary] : []),
+            ...(view.messages.some(message => message.rootSource) ?
+              ['To route formal delivery here, select the corresponding Owner message as origin_message in Home.create_task. ' +
+                'Put the materials approved for the task’s readers in the brief.'] : []),
+            '## Messages', ...lines, ...(previous < view.total ? ['Later messages are available.'] : []),
+            ...(view.messages.length < view.total ? ['Expand around a shown message or use Home search to locate an unread gap.'] : []),
+          ].join('\n\n'), context: { conversationId: view.conversationId, observed: view.observedContiguousSeq,
+            canSend: view.canSend, canMark: view.observedContiguousSeq > view.lastReadSeq, canPage: view.messages.length < view.total } };
+        }));
+      } else {
+        const target = detail.target;
+        const body = 'This previously opened object is unavailable. Use Home to find current authorized work.';
+        if (target.entity_type === 'task') frames.push(Task.frame({
+          key: target.id, body, context: { taskId: target.id, revision: 0, reqVersion: 0, submissionId: null, commands: [], canCancel: false },
+        }));
+        else if (target.entity_type === 'dm') frames.push(Conversation.frame({
+          key: target.id, body, context: { conversationId: target.id, observed: 0, canSend: false, canPage: false, canMark: false },
+        }));
+        else frames.push(Organization.frame({ key: target.entity_type + '_' + target.id, body,
+          context: { target, revision: 0, canEdit: false, canOpenDm: false } }));
+      }
+    }
+    return frames;
+  }
+  return { types: [Root, Home, Search, Organization, Task, Conversation], Organization, Task, Conversation, render };
+}

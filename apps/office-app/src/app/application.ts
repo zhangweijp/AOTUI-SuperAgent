@@ -1,0 +1,273 @@
+import { createApp, type AppAuthorContext, type PublishResult, type ToolResult, type ViewFrame } from '@aotui/sdk';
+import type { EntityRef } from '../contracts.js';
+import type { EmployeeOperation } from '../service/employee-operations.js';
+import type { DetailNavigation, Navigation, OfficeSnapshot } from '../service/projections.js';
+import { OfficeClientError, connectOffice } from './client.js';
+import { officeViews } from './views.js';
+
+const PAGE_SIZE = 10;
+const TICK_MS = 750;
+const LEASE_MARGIN_MS = 250;
+const RENEW_BEFORE_MS = 5000;
+
+type PublishOutcome = { ok: true } | { ok: false; code: string; message: string };
+type ProjectionAttempt = { attemptNo: number; asOfSeq: number; healthy: boolean; sourceEpoch?: number };
+
+function wait(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new OfficeClientError('OFFICE_CLOSED', 'The Office instance is stopping.'));
+      return;
+    }
+    const stop = () => {
+      clearTimeout(timer);
+      reject(new OfficeClientError('OFFICE_CLOSED', 'The Office instance is stopping.'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    }, delay);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+}
+
+function failure(error: unknown): Extract<PublishOutcome, { ok: false }> {
+  return error instanceof OfficeClientError ? { ok: false, code: error.code, message: error.message } :
+    { ok: false, code: 'OFFICE_PROJECTION_FAILED', message: 'Office could not publish a current complete view.' };
+}
+
+function toolError(issue: Extract<PublishOutcome, { ok: false }>): ToolResult {
+  return { success: false, error: { code: issue.code, message: issue.message } };
+}
+
+const sameTarget = (left: EntityRef, right: EntityRef): boolean => left.entity_type === right.entity_type && left.id === right.id;
+
+export function createOfficeApp() {
+  async function initialize(app: AppAuthorContext): Promise<void> {
+    if (!('capabilities' in app) || !Array.isArray(app.capabilities) || !app.capabilities.includes('versioned-static-view')) {
+      throw new OfficeClientError('OFFICE_P01_REQUIRED', 'Office requires the negotiated versioned static view capability.');
+    }
+    const call = connectOffice(app.launchConfig, app.signal);
+    let registrationId: string | undefined;
+    let leaseDeadline = 0;
+    let attemptNo = 0;
+    let ack: ProjectionAttempt | undefined;
+    let lastSeq = 0;
+    let signature: string | undefined;
+    let navigation: Navigation = { details: [] };
+    let searchGeneration = 0;
+    let queue = Promise.resolve();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopping = false;
+
+    function serialize<T>(work: () => Promise<T>): Promise<T> {
+      const result = queue.then(work);
+      queue = result.then(() => undefined, () => undefined);
+      return result;
+    }
+
+    async function register(): Promise<void> {
+      const deadline = performance.now() + 4000;
+      for (;;) {
+        const started = performance.now();
+        try {
+          const registration = await call('register');
+          registrationId = registration.registrationId;
+          attemptNo = registration.lastAttemptNo;
+          leaseDeadline = started + registration.leaseMs - LEASE_MARGIN_MS;
+          ack = undefined;
+          signature = undefined;
+          return;
+        } catch (error) {
+          if (!(error instanceof OfficeClientError) || error.code !== 'WORKER_BINDING_PENDING' || performance.now() >= deadline) throw error;
+          await wait(30, app.signal);
+        }
+      }
+    }
+
+    function activeRegistration(): string {
+      if (registrationId && !stopping && !app.signal.aborted && performance.now() < leaseDeadline) return registrationId;
+      throw new OfficeClientError('LEASE_EXPIRED', 'The Office Worker requires a current lease.');
+    }
+
+    async function flushAck(): Promise<void> {
+      if (!ack) return;
+      const sent = ack;
+      try {
+        await call('projection', activeRegistration(), sent);
+        if (ack === sent) ack = undefined;
+      } catch (error) {
+        if (error instanceof OfficeClientError && ['LEASE_EXPIRED', 'OFFICE_WORKER_UNAUTHORIZED'].includes(error.code)) throw error;
+        // A lost acknowledgment keeps the exact attempt eligible for the next tick.
+      }
+    }
+
+    async function fault(issue: Extract<PublishOutcome, { ok: false }>, alreadyRecorded = false): Promise<typeof issue> {
+      if (!alreadyRecorded && signature !== undefined && !stopping && !app.signal.aborted) {
+        app.publish(() => { throw new Error(issue.message); });
+      }
+      signature = undefined;
+      if (issue.code === 'OFFICE_WORKER_UNAUTHORIZED') {
+        stop();
+        return issue;
+      }
+      if (issue.code === 'LEASE_EXPIRED') leaseDeadline = 0;
+      if (registrationId && performance.now() < leaseDeadline && !app.signal.aborted) {
+        ack = { attemptNo: ++attemptNo, asOfSeq: lastSeq, healthy: false };
+        try { await flushAck(); } catch { /* Lease loss already fences the registration at the service. */ }
+      }
+      return issue;
+    }
+
+    async function publish(next: Navigation): Promise<PublishOutcome> {
+      try {
+        const snapshot = await call('snapshot', activeRegistration(), next);
+        activeRegistration();
+        if (snapshot.asOfSeq < lastSeq) throw new OfficeClientError('OFFICE_PROJECTION_STALE', 'Office received an older snapshot.');
+        const currentSignature = JSON.stringify(snapshot);
+        if (currentSignature !== signature) {
+          const publishStatic = app.publish as unknown as (build: () => { views: readonly ViewFrame[]; vstatic: OfficeSnapshot['vstatic'] }) =>
+            PublishResult & { sourceEpoch?: number };
+          const result = publishStatic.call(app, () => ({ views: views.render(snapshot), vstatic: snapshot.vstatic }));
+          if (!result.ok) return fault({ ok: false, code: result.issue.code, message: result.issue.message }, true);
+          const sourceEpoch = 'sourceEpoch' in result && typeof result.sourceEpoch === 'number' ? result.sourceEpoch : undefined;
+          if (sourceEpoch === undefined) {
+            app.publish(() => { throw new Error('Office requires the source revision from its successful Runtime publication.'); });
+            return fault({ ok: false, code: 'OFFICE_SOURCE_EPOCH_REQUIRED',
+              message: 'Office requires a compatible SDK with publication evidence.' }, true);
+          }
+          lastSeq = snapshot.asOfSeq;
+          signature = currentSignature;
+          ack = { attemptNo: ++attemptNo, asOfSeq: lastSeq, healthy: true, ...(sourceEpoch === undefined ? {} : { sourceEpoch }) };
+        }
+        navigation = next;
+        await flushAck();
+        return { ok: true };
+      } catch (error) {
+        return fault(failure(error));
+      }
+    }
+
+    async function openDetail(target: EntityRef): Promise<ToolResult> {
+      const selected = await call('open_detail', activeRegistration(), target, navigation.details).catch((error: unknown) => {
+        if (error instanceof OfficeClientError && error.code === 'NOT_FOUND') {
+          throw new OfficeClientError(error.code,
+            'This Office item is unavailable. Choose a link from the current Home or SearchResults and pass the whole EntityRef as target.');
+        }
+        throw error;
+      });
+      const result = await publish(withDetail(selected));
+      if (!result.ok) return toolError(result);
+      const { Organization, Task, Conversation } = views;
+      const viewId = selected.ref.entity_type === 'dm' ? app.readViewId(Conversation, selected.ref.id) :
+        selected.ref.entity_type === 'task' ? app.readViewId(Task, selected.ref.id) :
+          app.readViewId(Organization, selected.ref.entity_type + '_' + selected.ref.id);
+      return { success: true, data: { opened: selected.ref.entity_type, ...(viewId ? { view_id: viewId } : {}) } };
+    }
+
+    function withDetail(selected: DetailNavigation): Navigation {
+      const exists = navigation.details.some(item => sameTarget(item.ref, selected.ref));
+      return { ...navigation, details: exists ?
+        navigation.details.map(item => sameTarget(item.ref, selected.ref) ? selected : item) : [...navigation.details, selected] };
+    }
+
+    function run(work: () => Promise<ToolResult>): Promise<ToolResult> {
+      return serialize(async () => {
+        try { return await work(); } catch (error) { return toolError(failure(error)); }
+      });
+    }
+
+    const views = officeViews(app.appId, {
+      search: input => run(async () => {
+        if (input.operationKey !== undefined && (input.query !== undefined || input.entityTypes !== undefined ||
+          input.scope !== undefined || input.within !== undefined)) {
+          throw new OfficeClientError('INVALID_INPUT', 'Use the operation key on its own when looking up a receipt.');
+        }
+        const generation = String(++searchGeneration);
+        const result = await publish({ ...navigation, search: { generation, visible: PAGE_SIZE, input } });
+        return result.ok ? { success: true } : toolError(result);
+      }),
+      loadSearch: generation => run(async () => {
+        const current = navigation.search;
+        if (!current || current.generation !== generation) throw new OfficeClientError('SEARCH_REPLACED', 'Use the current search results.');
+        const result = await publish({ ...navigation, search: { ...current, visible: current.visible + PAGE_SIZE } });
+        return result.ok ? { success: true } : toolError(result);
+      }),
+      closeSearch: generation => run(async () => {
+        if (navigation.search?.generation !== generation) throw new OfficeClientError('SEARCH_REPLACED', 'Use the current search results.');
+        const result = await publish({ details: navigation.details });
+        return result.ok ? { success: true } : toolError(result);
+      }),
+      open: target => run(() => openDetail(target)),
+      openDm: employeeId => run(async () => {
+        const opened = await call('execute', activeRegistration(), { kind: 'open_dm', employeeId });
+        if (!('conversationId' in opened) || typeof opened.conversationId !== 'string') {
+          throw new OfficeClientError('OFFICE_SERVICE_UNAVAILABLE', 'The Office service did not identify the conversation.');
+        }
+        return openDetail({ entity_type: 'dm', id: opened.conversationId });
+      }),
+      close: target => run(async () => {
+        const result = await publish({ ...navigation, details: navigation.details.filter(item => !sameTarget(item.ref, target)) });
+        return result.ok ? { success: true } : toolError(result);
+      }),
+      loadMessages: (conversationId, anchor, direction, count) => run(async () => {
+        const target = { entity_type: 'dm' as const, id: conversationId };
+        const current = navigation.details.find(item => sameTarget(item.ref, target));
+        if (!current) throw new OfficeClientError('NOT_FOUND', 'The conversation is no longer open.');
+        const window = await call('conversation_window', activeRegistration(), conversationId, current.window, anchor, direction, count);
+        const { capacityLimited, ...nextWindow } = window;
+        const result = await publish(withDetail({ ref: target, window: nextWindow }));
+        return result.ok ? { success: true, ...(capacityLimited ? { data: { capacity_limited: true } } : {}) } : toolError(result);
+      }),
+      execute: (operation: EmployeeOperation) => run(async () => {
+        const receipt = await call('execute', activeRegistration(), operation).catch(async (error: unknown) => {
+          if (error instanceof OfficeClientError && error.code === 'REVISION_CONFLICT') {
+            // Give the caller the current view along with the rejection, before the periodic refresh.
+            await publish(navigation);
+          }
+          throw error;
+        });
+        const result = await publish(navigation);
+        return { success: true, data: { ...receipt,
+          ...(result.ok ? {} : { projection: 'failed', issue: result.code }) } };
+      }),
+    });
+    app.defineViewTypes(views.types);
+
+    async function tick(): Promise<void> {
+      if (stopping) return;
+      try {
+        if (!registrationId || performance.now() >= leaseDeadline) {
+          await fault({ ok: false, code: 'LEASE_EXPIRED', message: 'Office is obtaining a current Worker registration.' });
+          await register();
+        } else if (leaseDeadline - performance.now() < RENEW_BEFORE_MS) {
+          const started = performance.now();
+          const renewal = await call('renew', activeRegistration());
+          leaseDeadline = started + renewal.leaseMs - LEASE_MARGIN_MS;
+        }
+        await publish(navigation);
+      } catch (error) {
+        if (error instanceof OfficeClientError && error.code === 'LEASE_EXPIRED') leaseDeadline = 0;
+        await fault(failure(error));
+      } finally {
+        if (!stopping && !app.signal.aborted) timer = setTimeout(() => { void serialize(tick); }, TICK_MS);
+      }
+    }
+
+    function stop(): void {
+      stopping = true;
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    app.signal.addEventListener('abort', stop, { once: true });
+    app.registerLifecycle({ async close() { stop(); await queue; } });
+
+    await register();
+    const initial = await publish(navigation);
+    if (!initial.ok) throw new OfficeClientError(initial.code, initial.message);
+    timer = setTimeout(() => { void serialize(tick); }, TICK_MS);
+  }
+
+  const config = { app_name: 'office', initialize, capabilities: ['versioned-static-view'] as const,
+    requires: ['versioned-static-view'] as const };
+  return createApp(config);
+}

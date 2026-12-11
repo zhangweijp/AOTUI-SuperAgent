@@ -1,0 +1,168 @@
+import { createServer, type IncomingMessage } from 'node:http';
+import { Worker } from 'node:worker_threads';
+import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
+  OfficeWorkerLaunch, ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
+import { OfficeError, requireOffice } from './database.js';
+import { type OfficeMethod, type OfficeOperations, type Reply, type Request, workerMethods } from './operations.js';
+import type { PublishedAttentionFilter } from './workers.js';
+import type { AuditConversationsQuery, AuditMessagesQuery, HumanCancellationInput, TaskListQuery } from './human.js';
+import type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
+
+export type * from '../contracts.js';
+export type { PublishedAttention, PublishedAttentionFilter } from './workers.js';
+export type { AuditConversationsQuery, AuditMessagesQuery, HumanCancellationInput, TaskListQuery } from './human.js';
+export type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
+export { OfficeError };
+
+const MAX_WORKER_BODY = 128 * 1024;
+const methods = new Set<string>(workerMethods);
+
+async function decodeRequest(request: IncomingMessage): Promise<{ method: OfficeMethod; args: unknown[] }> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    bytes += (chunk as Buffer).byteLength;
+    requireOffice(bytes <= MAX_WORKER_BODY, 'INVALID_INPUT', 'The Office Worker request is too large.');
+    chunks.push(chunk as Buffer);
+  }
+  const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  requireOffice(body && typeof body === 'object' && 'method' in body && typeof body.method === 'string' &&
+    methods.has(body.method) && 'args' in body && Array.isArray(body.args),
+  'INVALID_OPERATION', 'Unknown Office Worker operation.');
+  return { method: body.method as OfficeMethod, args: body.args };
+}
+
+export async function openOfficeService(options: OfficeServiceOptions) {
+  const thread = new Worker(new URL('./executor.js', import.meta.url), { workerData: options });
+  const pending = new Map<number, { resolve(value: unknown): void; reject(error: OfficeError): void }>();
+  let nextId = 1;
+  let closing: Promise<void> | undefined;
+  let fatal: OfficeError | undefined;
+  let closeRequested = false;
+  function fail(error: OfficeError): void {
+    fatal ??= error;
+    for (const entry of pending.values()) entry.reject(fatal);
+    pending.clear();
+  }
+  thread.on('message', (reply: Reply) => {
+    if (reply.id === 0 && !reply.ok) {
+      fail(new OfficeError(reply.code, reply.message));
+      return;
+    }
+    const entry = pending.get(reply.id);
+    if (!entry) return;
+    pending.delete(reply.id);
+    if (reply.ok) entry.resolve(reply.result);
+    else entry.reject(new OfficeError(reply.code, reply.message));
+  });
+  thread.on('error', () => fail(new OfficeError('OFFICE_WORKER_FAILED', 'The Office storage Worker failed.')));
+  const exited = new Promise<number>(resolve => thread.once('exit', code => {
+    if (!closeRequested || pending.size) fail(new OfficeError('OFFICE_WORKER_EXITED', 'The Office storage Worker exited.'));
+    resolve(code);
+  }));
+  function invoke(method: OfficeMethod, args: unknown[]): Promise<unknown> {
+    if (fatal) return Promise.reject(fatal);
+    if (closeRequested && method !== 'close') return Promise.reject(new OfficeError('OFFICE_CLOSED', 'The Office service is closing.'));
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      try { thread.postMessage({ id, method, args } satisfies Request); }
+      catch {
+        pending.delete(id);
+        reject(new OfficeError('OFFICE_WORKER_FAILED', 'Could not reach the Office storage Worker.'));
+      }
+    });
+  }
+  function call<Key extends OfficeMethod>(
+    name: Key, ...args: Parameters<OfficeOperations[Key]>
+  ): Promise<ReturnType<OfficeOperations[Key]>> {
+    return invoke(name, args) as Promise<ReturnType<OfficeOperations[Key]>>;
+  }
+  const server = createServer({ requestTimeout: 15_000, headersTimeout: 5_000 }, async (request, response) => {
+    response.setHeader('content-type', 'application/json; charset=utf-8');
+    response.setHeader('cache-control', 'no-store');
+    try {
+      const auth = request.headers.authorization;
+      requireOffice(request.method === 'POST' && request.url === '/office-worker' && typeof auth === 'string' &&
+        auth.startsWith('Bearer '),
+        'OFFICE_WORKER_UNAUTHORIZED', 'The Office Worker request was not authorized.');
+      const { method, args } = await decodeRequest(request);
+      const result = await invoke(method, [auth.slice(7), ...args]);
+      response.end(JSON.stringify({ ok: true, result }));
+    } catch (error) {
+      const fault = error instanceof OfficeError ? error : new OfficeError('INVALID_INPUT', 'The Office Worker request was invalid.');
+      response.statusCode = fault.code === 'OFFICE_WORKER_UNAUTHORIZED' ? 403 : 400;
+      response.end(JSON.stringify({ ok: false, code: fault.code, message: fault.message }));
+    }
+  });
+  let endpoint: string;
+  try {
+    await call('ready');
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    const address = server.address();
+    requireOffice(address && typeof address === 'object', 'OFFICE_WORKER_FAILED', 'Office could not establish its Worker endpoint.');
+    endpoint = 'http://127.0.0.1:' + address.port + '/office-worker';
+  } catch (error) {
+    server.close();
+    await thread.terminate();
+    throw error;
+  }
+  return {
+    close(): Promise<void> {
+      closing ??= (async () => {
+        closeRequested = true;
+        const stopped = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+        server.closeAllConnections();
+        try {
+          await call('close');
+          await exited;
+        } finally {
+          await stopped;
+        }
+      })();
+      return closing;
+    },
+    provisionTenant: (input: ProvisionTenantInput) => call('provisionTenant', input),
+    addExecutor: (tenantId: string, input: AddExecutorInput) => call('addExecutor', tenantId, input),
+    readOrganization: (tenantId: string) => call('readOrganization', tenantId),
+    configureInstallation: (input: OfficeWorkerBinding) => call('configureInstallation', input),
+    revokeInstallation: (input: OfficeWorkerBinding) => call('revokeInstallation', input),
+    restoreInstallation: (input: OfficeWorkerBinding, previousGrantId: string) => call('restoreInstallation', input, previousGrantId),
+    sendChiefMessage: (tenantId: string, input: SendChiefMessageInput) => call('sendChiefMessage', tenantId, input),
+    listChiefMessages: (tenantId: string, query?: ChiefMessagesQuery) => call('listChiefMessages', tenantId, query),
+    listTasks: (tenantId: string, query?: TaskListQuery) => call('listTasks', tenantId, query),
+    readTask: (tenantId: string, taskId: string) => call('readTask', tenantId, taskId),
+    overviewTasks: (tenantId: string) => call('overviewTasks', tenantId),
+    getEmployeeWork: (tenantId: string, employeeId: string) => call('getEmployeeWork', tenantId, employeeId),
+    listAuditConversations: (tenantId: string, query?: AuditConversationsQuery) => call('listAuditConversations', tenantId, query),
+    readAuditMessages: (tenantId: string, conversationId: string, query?: AuditMessagesQuery) =>
+      call('readAuditMessages', tenantId, conversationId, query),
+    grantCleanupRole: (tenantId: string, taskId: string, input: GrantCleanupInput) => call('grantCleanupRole', tenantId, taskId, input),
+    revokeCleanupRole: (tenantId: string, taskId: string, grantId: string,
+      input: { expectedTaskRevision: number; operationKey: string; reason: string }) =>
+      call('revokeCleanupRole', tenantId, taskId, grantId, input),
+    recordHumanVerification: (tenantId: string, taskId: string, input: HumanVerificationInput) =>
+      call('recordHumanVerification', tenantId, taskId, input),
+    submitAuthorizedCleanupAction: (tenantId: string, taskId: string, input: HumanCancellationInput) =>
+      call('submitAuthorizedCleanupAction', tenantId, taskId, input),
+    listPendingAttentions: (limit?: number, after?: OfficeAttentionCursor) => call('listPendingAttentions', limit, after),
+    acknowledgeAttention: (requestId: string) => call('acknowledgeAttention', requestId),
+    acknowledgeHandoff: (requestId: string) => call('acknowledgeHandoff', requestId),
+    readPublishedAttention: (filter: PublishedAttentionFilter) => call('readPublishedAttention', filter),
+    async prepareWorker(input: OfficeWorkerBinding): Promise<OfficeWorkerLaunch> {
+      const { bindingId, credential } = await call('prepareWorker', input);
+      return { bindingId, config: { office: { endpoint, credential } } };
+    },
+    bindWorkerInstance: (bindingId: string, runtimeInstanceId: string) => call('bindWorkerInstance', bindingId, runtimeInstanceId),
+    discardUnstartedWorker: (bindingId: string) => call('discardUnstartedWorker', bindingId),
+    onAppInstanceReleased: (proof: AppReleaseProof) => call('onAppInstanceReleased', proof),
+  };
+}
+
+export type OfficeService = Awaited<ReturnType<typeof openOfficeService>>;

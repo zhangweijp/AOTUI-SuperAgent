@@ -1,0 +1,44 @@
+import type { EntityRef } from '../contracts.js';
+import { cancelTask, type CancellationInput } from './cleanup.js';
+import { markRead, openEmployeeDm, sendAgentMessage, type AgentMessageInput } from './chat.js';
+import { employeePrincipal, type EmployeeRow, type OfficeDb, requireOffice } from './database.js';
+import { editOrganization } from './organization.js';
+import { getConversation, getTask } from './read-model.js';
+import { createTask, updateTask, type NewTask, type TaskCommand, type TaskObservation } from './tasks.js';
+
+export type EmployeeOperation =
+  | { kind: 'create_task'; input: NewTask }
+  | { kind: 'update_task'; observed: TaskObservation; command: TaskCommand }
+  | { kind: 'cancel_task'; observed: TaskObservation; input: CancellationInput }
+  | { kind: 'open_dm'; employeeId: string }
+  | { kind: 'edit_organization'; target: EntityRef; revision: number; input: { operationKey: string; oldText: string; newText: string } }
+  | { kind: 'send_message'; conversationId: string; observed: number; input: AgentMessageInput }
+  | { kind: 'mark_read'; conversationId: string; observed: number };
+
+export function employeeOperation(db: OfficeDb, actor: EmployeeRow, operation: EmployeeOperation) {
+  const principal = employeePrincipal(actor.employee_id);
+  switch (operation.kind) {
+    case 'open_dm':
+      return { conversationId: openEmployeeDm(db, actor, operation.employeeId) };
+    case 'create_task':
+      return createTask(db, actor, operation.input);
+    case 'update_task':
+      return updateTask(db, actor, operation.observed, operation.command);
+    case 'cancel_task':
+      return cancelTask(db, getTask(db, actor.tenant_id, operation.observed.taskId), principal, operation.observed, operation.input, actor);
+    case 'edit_organization':
+      return editOrganization(db, actor, operation.target, operation.revision, operation.input);
+    case 'send_message':
+      return sendAgentMessage(db, actor, operation.conversationId, operation.observed, operation.input);
+    case 'mark_read': {
+      const conversation = getConversation(db, actor.tenant_id, operation.conversationId, principal);
+      const previous = db.get<{ last_read_seq: number }>(`SELECT last_read_seq FROM read_states WHERE tenant_id = ?
+        AND conversation_id = ? AND principal = ?`, actor.tenant_id, conversation.conversation_id, principal)?.last_read_seq ?? 0;
+      const lastReadSeq = markRead(db, conversation, principal, operation.observed);
+      if (lastReadSeq !== previous) db.bumpHome(actor.tenant_id, [actor.employee_id]);
+      return { lastReadSeq };
+    }
+    default:
+      requireOffice(false, 'INVALID_OPERATION', 'Unknown Office employee operation.');
+  }
+}

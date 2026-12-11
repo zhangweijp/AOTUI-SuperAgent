@@ -1,0 +1,49 @@
+{
+  "name": "@aotui/office-app",
+  "version": "0.1.0",
+  "description": "All-in-One Agent-first Office Business Suite (Organization, DM, Task) for AOTUI Super Agent",
+  "type": "module",
+  "aotui": {
+    "app_name": "office",
+    "whatItIs": "Company workspace unifying organization directory, direct messages, two-level task delegation, review, cancellation cleanup, and human delivery.",
+    "whenToUse": "Check actionable conversations and tasks on Home, coordinate with teammates via DM, delegate/submit/review/cancel tasks, or maintain authorized profiles and department overviews."
+  },
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "main": "dist/entry.js",
+  "types": "dist/entry.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/entry.d.ts",
+      "import": "./dist/entry.js"
+    },
+    "./service": {
+      "types": "./dist/service/index.d.ts",
+      "import": "./dist/service/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc && generate-aoapp .",
+    "test": "vitest",
+    "test:run": "vitest run"
+  },
+  "dependencies": {
+    "@aotui/sdk": "0.11.0-rc.2",
+    "better-sqlite3": "13.2.0"
+  },
+  "devDependencies": {
+    "@aotui/core": "0.2.0-rc.2",
+    "@aotui/runtime": "9.0.0-rc.2",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.15.21",
+    "typescript": "7.0.2",
+    "vitest": "^4.1.12"
+  },
+  "files": [
+    "dist",
+    "aoapp.json"
+  ],
+  "private": true,
+  "license": "Apache-2.0"
+}
