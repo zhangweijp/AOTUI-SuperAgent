@@ -137,6 +137,47 @@ test('a predecessor unknown is disclosed from the original CRN, published as a d
 });
 
 
+test('an old delivered Attention anchor is retained, not sent to the independent summary or used as current demand',async t=>{
+  const {db,store,binding}=storeFixture(); t.after(()=>db.close());
+  const member=store.acceptAttention(binding,{agentId:binding.agentId,installationId:binding.installationId,
+    incarnationId:binding.incarnationId,grantId:binding.grantId,requestId:createAttentionRequestId(binding.grantId)});
+  const anchor='Host Attention. Inspect the current authorized application for this request. '+JSON.stringify({
+    requestId:member.requestId,installationId:member.installationId,attentionId:member.attentionId,
+  });
+  const first=store.beginModelRequest({agentId:binding.agentId,attentionIds:[member.attentionId]});
+  store.recordAcceptedResponse({requestId:first.requestId,finishReason:'stop',parts:[{type:'text',text:'FIRST SETTLED '+ 'x'.repeat(2500)}],
+    anchor:{role:'user',content:anchor},coveredAttentionIds:[member.attentionId]});
+  const second=store.beginModelRequest({agentId:binding.agentId});
+  store.recordAcceptedResponse({requestId:second.requestId,finishReason:'stop',parts:[{type:'text',text:'MOST RECENT'}]});
+  const original=store.listInteractionHistory(binding.agentId);
+  const {driver}=ownedDriver(store,binding,{currentSample:()=> 'CURRENT STATIC-OR-LIVE APPLICATION DATA '.repeat(50),
+    inputBudget:()=>({contextWindow:4300,maxOutputTokens:400})});
+  t.after(()=>driver.closeAndDrain());
+  const wires=[];
+  t.mock.method(globalThis,'fetch',async(_url,init)=>{
+    const wire=JSON.parse(init.body);wires.push(wire);
+    return response(false,wires.length===1?'Settled review summarized.':'Rechecked.');
+  });
+  driver.start();await driver.trigger();assert.equal((await wait(driver)).status,'quiescent');
+  assert.equal(wires.length,2);
+  assert.equal(wires[0].tools?.length??0,0);
+  const summary=JSON.stringify(wires[0].messages);
+  assert.ok(summary.includes('FIRST SETTLED'));
+  assert.ok(!summary.includes(member.requestId)&&!summary.includes('CURRENT STATIC-OR-LIVE'));
+  const next=JSON.stringify(wires[1].messages);
+  assert.equal(next.split(member.requestId).length,2);
+  assert.ok(next.includes('Settled review summarized.')&&next.includes('MOST RECENT'));
+  assert.deepEqual(store.listInteractionHistory(binding.agentId).slice(0,2),original);
+  assert.equal(store.getActiveCheckpoint(binding.agentId).coveredThroughSeq,1);
+  assert.equal(store.listPendingAttention(binding.agentId).length,0);
+  await driver.closeAndDrain();
+  store.setControl({agentId:binding.agentId,tenantId:'test-company',operationKey:'revoke-summary-source',
+    expectedControlRevision:1,action:'revoke_app_grant',reason:'Remove the original authorization.',
+    installationId:binding.installationId,grantId:binding.grantId});
+  assert.equal(store.getActiveCheckpoint(binding.agentId),null);
+  assert.doesNotMatch(JSON.stringify(store.listInteractionHistory(binding.agentId)),new RegExp(member.requestId));
+});
+
 test('a bounded independent no-tool summary commits J before business input is rebuilt, retaining the original units',async t=>{
   const {db,store,binding}=storeFixture(); t.after(()=>db.close());
   const previous=['PREVIOUS '+ 'x'.repeat(2300),'MOST RECENT'];

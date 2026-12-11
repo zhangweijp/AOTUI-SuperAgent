@@ -34,9 +34,20 @@ function sameAttempt(a, b) {
     a?.inputDigest === b?.inputDigest && a?.run?.runId === b?.run?.runId && a?.run?.permitId === b?.run?.permitId &&
     a?.purpose === b?.purpose && a?.mode === b?.mode;
 }
+const attentionPrefix = 'Host Attention. Inspect the current authorized application for this request. ';
+const settledAttentionPrefix = 'Earlier delivered Attention, retained as history rather than a current demand:\n';
 function noteText(member) {
-  return 'Host Attention. Inspect the current authorized application for this request. ' +
-    JSON.stringify({ requestId: member.requestId, installationId: member.installationId, attentionId: member.attentionId });
+  return attentionPrefix + JSON.stringify({ requestId: member.requestId, installationId: member.installationId, attentionId: member.attentionId });
+}
+function isAttentionAnchor(text) {
+  return typeof text === 'string' && text.length > attentionPrefix.length && text.split('\n\n').every(line => {
+    if (!line.startsWith(attentionPrefix)) return false;
+    try {
+      const detail = JSON.parse(line.slice(attentionPrefix.length));
+      return detail && [detail.requestId,detail.installationId,detail.attentionId].every(value => typeof value === 'string' && value.length) &&
+        noteText(detail) === line;
+    } catch { return false; }
+  });
 }
 function crashText(item, installation) {
   const bindingIsCurrent = installation && installation.incarnationId === item.incarnationId && installation.grantId === item.grantId &&
@@ -364,28 +375,42 @@ export function createManagedDriver({ store, agent, sources, llm, acquireRunPerm
     if (!store.commitCheckpoint || !store.getActiveCheckpoint || store.listRecoveryItems(agentId, 1).length) return;
     const session = live(), base = store.getActiveCheckpoint(agentId);
     const snapshot = { sessionId: session.sessionId, publicationSeq: session.publicationSeq, checkpointId: base?.checkpointId ?? null };
-    const texts = [];
+    const texts = [], anchors = [];
     const excerptLimit = Math.min(128 * 1024, Math.floor((normalAttempt?.inputLimit ?? 196608) * 0.8));
     let through = base?.coveredThroughSeq ?? 0;
-    if (base) {
-      if (!base.messages.every(m => m.role === 'user' && typeof m.content === 'string')) return;
-      texts.push(...base.messages.map(m => m.content));
+    for (const message of base?.messages ?? []) {
+      if (message.role !== 'user' || typeof message.content !== 'string') return;
+      if (message.content.startsWith(settledAttentionPrefix)) {
+        const original = message.content.slice(settledAttentionPrefix.length);
+        if (!isAttentionAnchor(original)) return;
+        anchors.push(original);
+      } else texts.push(message.content);
     }
     const initial = through;
     for (const unit of store.listInteractionHistory(agentId, through, 128)) {
-      if (unit.publicationSeq !== through + 1 || unit.publicationSeq >= session.publicationSeq || unit.messages.length !== 1) break;
-      const [m] = unit.messages;
+      if (unit.publicationSeq !== through + 1 || unit.publicationSeq >= session.publicationSeq ||
+        unit.messages.length < 1 || unit.messages.length > 2) break;
+      const m = unit.messages.at(-1);
       if (m.role !== 'assistant' || !Array.isArray(m.content) || !m.content.length ||
         !m.content.every(p => p.type === 'text' && typeof p.text === 'string' && !p.providerOptions)) break;
+      let anchor;
+      if (unit.messages.length === 2) {
+        const prior = unit.messages[0], request = store.getModelRequest?.(unit.requestId);
+        // Select only already accepted, exact Host Attention. Crash or unknown history stays protected.
+        if (prior.role !== 'user' || !isAttentionAnchor(prior.content) || request?.status !== 'accepted' ||
+          request.purpose !== 'business' || request.anchor?.content !== prior.content) break;
+        anchor = prior.content;
+      }
       const text = m.content.map(p => p.text).join('');
-      if (Buffer.byteLength(JSON.stringify([...texts, text])) > excerptLimit) break;
+      if (Buffer.byteLength(JSON.stringify([...texts, text, ...anchors, ...(anchor ? [anchor] : [])])) > excerptLimit) break;
       texts.push(text);
+      if (anchor) anchors.push(anchor);
       through = unit.publicationSeq;
     }
     if (through === initial) return;
     const payload = JSON.stringify(texts);
     if (Buffer.byteLength(payload) < 2048) return;
-    return { snapshot, through, payload };
+    return { snapshot, through, payload, anchors };
   }
 
   const recovery = budgetRecovery ?? {
@@ -413,10 +438,12 @@ export function createManagedDriver({ store, agent, sources, llm, acquireRunPerm
         if (summary.status !== 'ready') return summary;
         signal.throwIfAborted(); live(hint.snapshot);
         const content = 'Summary of settled prior replies.\n' + summary.text;
-        requireFact(Buffer.byteLength(content) < Buffer.byteLength(hint.payload), 'HOST_BUDGET_BLOCKED', 'The summary did not reduce the settled prefix.');
+        requireFact(Buffer.byteLength(content) + hint.anchors.length * Buffer.byteLength(settledAttentionPrefix) <
+          Buffer.byteLength(hint.payload), 'HOST_BUDGET_BLOCKED', 'The summary did not reduce the settled prefix.');
+        const messages = [...hint.anchors.map(anchor => ({role:'user',content:settledAttentionPrefix+anchor})), {role:'user',content}];
         const checkpoint = store.commitCheckpoint({ agentId, sessionId: hint.snapshot.sessionId, baseCheckpointId: hint.snapshot.checkpointId,
           expectedPublicationSeq: hint.snapshot.publicationSeq, coveredThroughSeq: hint.through, controlRevision: agent.controlRevision,
-          profileRevision: profile.revision, requestId: summary.attempt.requestCorrelation, messages: [{ role: 'user', content }] });
+          profileRevision: profile.revision, requestId: summary.attempt.requestCorrelation, messages });
         for (const source of sources) source.resetStaticPresentation?.();
         return { status: 'checkpoint-committed', checkpointRef: checkpoint.checkpointId };
       } catch (error) { return { status: 'rejected', issue: publicIssue(error) }; }
