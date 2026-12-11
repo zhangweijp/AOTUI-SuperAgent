@@ -1,0 +1,170 @@
+import { companySummary, createCompanies, now } from './companies.mjs';
+import { apiError } from './http.mjs';
+import { publicProfile } from '../model/profiles.mjs';
+
+function queryValues(query) {
+  const result = { ...query };
+  if (result.limit !== undefined) {
+    if (!/^\d+$/.test(String(result.limit)) || Number(result.limit) < 1 || Number(result.limit) > 100) throw apiError('VALIDATION_ERROR', 'Page size must be between 1 and 100.');
+    result.limit = Number(result.limit);
+  }
+  if (result.rootOnly !== undefined) {
+    if (!['true', 'false'].includes(result.rootOnly)) throw apiError('VALIDATION_ERROR', 'Invalid rootOnly selection.');
+    result.rootOnly = result.rootOnly === 'true';
+  }
+  return result;
+}
+
+const section = (data, asOf) => ({ availability: 'ok', data, asOf });
+const unavailable = (asOf) => ({ availability: 'unavailable', data: null, asOf, error: { code: 'STORAGE_UNAVAILABLE', message: '此数据源暂不可用。' } });
+
+function taskBrief(row) {
+  return { taskId: row.taskId, title: row.title, status: row.status, assigneeId: row.assignee.employeeId, assigneeName: row.assignee.displayName,
+    reviewerId: row.reviewer.employeeId, reviewerName: row.reviewer.displayName, cancellationCleanupStatus: row.cancellationCleanupStatus,
+    deliveryStage: row.deliveryStage, deliveryReceipt: row.deliveryReceipt, childCounts: row.childCounts, dueAt: row.dueAt, updatedAt: row.updatedAt };
+}
+
+const linkCollections = { task: 'tasks', employee: 'employees', department: 'departments', dm: 'conversations', message: 'messages' };
+
+function humanLink(ref) {
+  const group = linkCollections[ref.entity_type];
+  if (!group || typeof ref.id !== 'string') throw apiError('STORAGE_UNAVAILABLE', 'Office returned an invalid evidence reference.');
+  return 'office://' + group + '/' + encodeURIComponent(ref.id);
+}
+
+function officeLink(value) {
+  const match = typeof value === 'string' && /^office:\/\/([a-z]+)\/([^/?#]+)$/.exec(value);
+  const type = match && Object.keys(linkCollections).find(key => linkCollections[key] === match[1]);
+  if (type) {
+    try {
+      const id = decodeURIComponent(match[2]);
+      if (id.length > 0 && id.length <= 512 && !/[\u0000-\u001f\u007f]/.test(id)) return { entity_type: type, id };
+    } catch { /* A malformed escape is an invalid Office reference. */ }
+  }
+  throw apiError('VALIDATION_ERROR', 'Select a valid Office evidence reference.');
+}
+
+function humanTask(detail) {
+  const links = (rows, field) => rows.map(row => ({ ...row, [field]: row[field].map(humanLink) }));
+  return { ...detail, requirements: links(detail.requirements, 'links'), submissions: links(detail.submissions, 'evidenceLinks'),
+    cancellationRecord: detail.cancellationRecord && { ...detail.cancellationRecord, entries: links(detail.cancellationRecord.entries, 'links') } };
+}
+
+function relatedTasks({ asAssignee, asReviewer, cleanupResponsibilities }) {
+  const active = row => row.status !== 'accepted' && row.status !== 'cancelled';
+  const ref = (row, relation) => ({ taskId: row.taskId, title: row.title, status: row.status, cancellationCleanupStatus: row.cancellationCleanupStatus, relation });
+  return [...asAssignee.filter(active).map(row => ref(row, 'assignee')), ...asReviewer.filter(active).map(row => ref(row, 'reviewer')),
+    ...cleanupResponsibilities.map(row => ref(row, 'cleanup_actor')),
+    ...asReviewer.filter(row => row.level === 'root' && ['accepted_awaiting_chief_delivery', 'cancelled_awaiting_chief_delivery', 'delivery_pending', 'delivery_unknown'].includes(row.deliveryStage)).map(row => ref(row, 'chief_delivery'))];
+}
+
+export function createHumanService({ store, office, events, vault, scheduler }) {
+  const system = createCompanies({ store, office, vault, events });
+  function officeCall(method, ...args) {
+    if (typeof office[method] !== 'function') throw apiError('HOST_UNAVAILABLE', 'Office 数据源暂不可用。');
+    return office[method](...args);
+  }
+  async function officeWrite(method, tenantId, ...args) {
+    const committed = await officeCall(method, tenantId, ...args);
+    events.invalidate(tenantId);
+    scheduler.wake();
+    return committed;
+  }
+  async function activity(tenantId, employee, work) {
+    const assignment = work ?? await officeCall('getEmployeeWork', tenantId, employee.employeeId);
+    return { ...scheduler.activity(employee), associatedTasks: relatedTasks(assignment.tasks) };
+  }
+  function profile(org, employee, currentActivity) {
+    const agent = store.getAgent(employee.agentId);
+    const model = agent ? store.getModelProfile(agent.modelProfileId) : null;
+    return { employeeId: employee.employeeId, agentId: employee.agentId, displayName: employee.name, role: employee.role,
+      departmentId: employee.departmentId, departmentName: org.departments.find(d => d.departmentId === employee.departmentId)?.name ?? null,
+      employmentStatus: employee.active ? 'active' : 'inactive', modelProfile: model && publicProfile(model, vault), activity: currentActivity };
+  }
+  function hostState(employee, currentActivity) {
+    const agent = store.getAgent(employee.agentId);
+    if (!agent) throw apiError('STORAGE_UNAVAILABLE', '员工与 Host 身份绑定缺失。');
+    return { employeeId: employee.employeeId, agentId: agent.agentId, displayName: employee.name, role: employee.role,
+      activity: currentActivity, operationalControl: { paused: agent.paused, pauseReason: agent.pauseReason,
+        controlRevision: agent.controlRevision, recoveryBlocked: agent.recoveryBlocked, recoveryBlockReason: agent.recoveryBlockReason,
+        revocationConverging: agent.revocationConverging }, pendingAttentionCount: agent.pendingAttentionCount,
+      lastCloseReport: scheduler.lastCloseReport(agent.agentId),
+      appGrants: store.listInstallations(agent.agentId).map(i => ({ installationId: i.installationId, appDefinitionId: i.appDefinitionId,
+        appName: i.appDefinitionId, grantId: i.grantId, status: i.grantStatus, updatedAt: i.updatedAt })) };
+  }
+  return {
+    ...system,
+    chiefList: ({ tenantId }, query) => officeCall('listChiefMessages', tenantId, queryValues(query)),
+    chiefSend: ({ tenantId }, _q, body) => officeWrite('sendChiefMessage', tenantId, body),
+    conversations: ({ tenantId }, query) => officeCall('listAuditConversations', tenantId, queryValues(query)),
+    auditMessages: ({ tenantId, conversationId }, query) => officeCall('readAuditMessages', tenantId, conversationId, queryValues(query)),
+    tasks: ({ tenantId }, query) => officeCall('listTasks', tenantId, queryValues(query)),
+    task: async ({ tenantId, taskId }) => humanTask(await officeCall('readTask', tenantId, taskId)),
+    grantCleanup: async ({ tenantId, taskId }, _q, body) => humanTask(await officeWrite('grantCleanupRole', tenantId, taskId, body)),
+    revokeCleanup: async ({ tenantId, taskId, grantId }, _q, body) => humanTask(await officeWrite('revokeCleanupRole', tenantId, taskId, grantId, body)),
+    verifyCleanup: async ({ tenantId, taskId }, _q, body) => humanTask(await officeWrite('recordHumanVerification', tenantId, taskId, body)),
+    async actCleanup({ tenantId, taskId }, _q, body) {
+      if (body.links !== undefined && (!Array.isArray(body.links) || body.links.length > 32)) throw apiError('VALIDATION_ERROR', 'Invalid Office evidence list.');
+      const input = body.links === undefined ? body : { ...body, links: body.links.map(officeLink) };
+      return humanTask(await officeWrite('submitAuthorizedCleanupAction', tenantId, taskId, input));
+    },
+    async organization({ tenantId }) {
+      const org = await office.readOrganization(tenantId);
+      const employees = await Promise.all(org.employees.map(async employee => profile(org, employee, await activity(tenantId, employee))));
+      return { tenant: companySummary(system.company(tenantId)), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
+        departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
+          return { departmentId: d.departmentId, name: d.name, router: members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null,
+            executors: members.filter(e => e.role === 'executor' && e.employmentStatus === 'active'), inactiveMembers: members.filter(e => e.employmentStatus !== 'active') };
+        }), unassignedOrInactiveEmployees: employees.filter(e => (e.role !== 'chief' && !e.departmentId) || e.employmentStatus !== 'active'), asOf: org.asOf };
+    },
+    async employee({ tenantId, employeeId }) {
+      const org = await office.readOrganization(tenantId);
+      const member = org.employees.find(e => e.employeeId === employeeId);
+      if (!member) throw apiError('NOT_FOUND', 'Employee unavailable.');
+      const work = await officeCall('getEmployeeWork', tenantId, employeeId);
+      return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, createdAt: member.createdAt },
+        tasks: work.tasks, recentConversations: work.recentConversations, asOf: work.asOf };
+    },
+    async governance({ tenantId }) {
+      const org = await office.readOrganization(tenantId);
+      return { hostOnline: true, hostEpoch: store.hostEpoch, storageHealth: store.health().status, capacity: scheduler.capacity(),
+        agents: await Promise.all(org.employees.map(async employee => hostState(employee, await activity(tenantId, employee)))), asOf: now() };
+    },
+    async control({ tenantId }, _q, body) {
+      const org = await office.readOrganization(tenantId);
+      const employee = org.employees.find(e => e.agentId === body.agentId);
+      if (!employee) throw apiError('NOT_FOUND', 'Employee unavailable.');
+      store.setControl({ ...body, tenantId });
+      await scheduler.control(employee, body);
+      events.invalidate(tenantId, ['overview','organization','governance_host']);
+      return { agent: hostState(employee, await activity(tenantId, employee)), asOf: now() };
+    },
+    watchdog({ tenantId }, query) { return store.watchdogReports(tenantId, queryValues(query)); },
+    async overview({ tenantId }) {
+      const asOf = now();
+      const sections = Object.fromEntries(['needsYou', 'activePulse', 'activeTasks', 'upcoming', 'recentDeliveries'].map(key => [key, unavailable(asOf)]));
+      const [org, work, watchdog] = await Promise.allSettled([office.readOrganization(tenantId),
+        Promise.resolve().then(() => officeCall('overviewTasks', tenantId)), Promise.resolve().then(() => store.watchdogReports(tenantId, { limit: 100 }))]);
+      if (org.status === 'fulfilled') {
+        try { sections.activePulse = section(await Promise.all(org.value.employees.map(e => activity(tenantId, e))), org.value.asOf); }
+        catch { /* The overview retains its explicit unavailable section if Office cannot read the employee workloads. */ }
+      }
+      if (work.status === 'fulfilled') {
+        const data = work.value;
+        sections.activeTasks = section(data.activeTasks.map(taskBrief), data.asOf);
+        sections.upcoming = section(data.upcoming, data.asOf);
+        sections.recentDeliveries = section(data.recentDeliveries, data.asOf);
+        if (sections.activePulse.availability === 'ok' && watchdog.status === 'fulfilled' && watchdog.value.coverageStatus === 'complete') {
+          const blocking = sections.activePulse.data.filter(a => ['provider_auth_or_config_error','context_blocked','recovery_blocked','resource_blocked'].includes(a.blockingReason));
+          const needsYou = [...data.needsYou, ...blocking.map(a => ({ id: a.agentId, kind: 'agent_blocking_intervention', severity: 'warning',
+            title: a.displayName, summary: a.blockingDetail || a.blockingReason, responsibleEmployeeId: a.employeeId, responsibleEmployeeName: a.displayName,
+            blockingReason: a.blockingReason, occurredAt: a.blockingSince ?? asOf, targetView: 'governance_host' })),
+          ...watchdog.value.items.filter(i => i.severity === 'warning' && !i.sealed).map(i => ({ id: i.incidentId, kind: 'watchdog_warning',
+            severity: 'warning', title: i.publicToolName, summary: i.patternKind, relatedIncidentId: i.incidentId, occurredAt: i.lastObservedAt, targetView: 'governance_watchdog' }))];
+          sections.needsYou = section(needsYou, asOf);
+        }
+      }
+      return { tenant: companySummary(system.company(tenantId)), hostOnline: true, asOf, sections };
+    },
+  };
+}

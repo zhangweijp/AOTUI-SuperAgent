@@ -5,11 +5,22 @@
   "type": "module",
   "license": "Apache-2.0",
   "dependencies": {
-    "@aotui/core": "0.2.0-rc.1",
-    "@aotui/sdk": "0.11.0-rc.1",
-    "@aotui/runtime": "9.0.0-rc.1",
-    "@aotui/agent-driver": "0.3.2",
-    "@aotui/agent-driver-adapter": "0.6.0-rc.1",
-    "better-sqlite3": "13.2.0"
+    "@aotui/core": "0.2.0-rc.2",
+    "@aotui/sdk": "0.11.0-rc.2",
+    "@aotui/runtime": "9.0.0-rc.2",
+    "@aotui/agent-driver": "0.4.0-rc.3",
+    "@aotui/agent-driver-adapter": "0.6.0-rc.4",
+    "better-sqlite3": "13.2.0",
+    "@aotui/office-app": "workspace:*",
+    "@aotui/system-memory": "workspace:*"
+  },
+  "scripts": {
+    "build": "node --check src/daemon.mjs && node --check src/agent/scheduler.mjs && node --check src/agent/managed-driver.mjs",
+    "test:run": "node --test test/*.test.mjs",
+    "check:platform-types": "tsc --noEmit -p test/tsconfig.platform.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "typescript": "7.0.2"
   }
 }

@@ -1,0 +1,290 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import Database from 'better-sqlite3';
+import { jsonSchema } from '@aotui/agent-driver';
+import { createManagedDriver } from '../src/agent/managed-driver.mjs';
+import { describeToolCallMismatch } from '../src/agent/provider-diagnostics.mjs';
+import * as schema from '../src/storage/schema.mjs';
+import { registryMethods } from '../src/storage/registry.mjs';
+import { attentionMethods } from '../src/storage/attention.mjs';
+import { checkpointMethods } from '../src/storage/checkpoints.mjs';
+import { journalMethods } from '../src/storage/journal.mjs';
+import { createAttentionRequestId } from '../src/storage/validation.mjs';
+
+function storeFixture(profile = {providerId:'local',modelId:'test-format',baseURL:'http://fixture.invalid/v1'}) {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys=ON'); db.exec(schema.mainSchema);
+  for (const key of Object.keys(schema).filter(k => /^v[0-9]+$/.test(k)).sort((a,b) => Number(a.slice(1))-Number(b.slice(1)))) db.exec(schema[key]);
+  db.prepare('INSERT INTO hostMeta VALUES(1,?,?,0,0)').run('test-space','test-pair');
+  const storeAt = hostEpoch => {
+    db.prepare('INSERT INTO hostRuns(hostEpoch,launchId,parentPid,childPid,startedAtMs) VALUES(?,?,?,?,?)')
+      .run(hostEpoch,'test-launch-'+hostEpoch,1,2,Date.now());
+    const tx = fn => db.transaction(() => fn(db)).immediate();
+    const internal = { hostEpoch, write: tx, finish: tx, read: fn => fn(db) };
+    return { hostEpoch, ...registryMethods(internal), ...attentionMethods(internal), ...journalMethods(internal), ...checkpointMethods(internal) };
+  };
+  const store = storeAt(1);
+  store.putModelProfile({ operationKey:'test-profile',profileId:'test-profile',...profile,credentialRef:'fixture:test' });
+  const binding = store.ensureAgentBinding({ tenantId:'test-company', agentId:'test-agent', name:'Chief', instructions:'Work from current records.',
+    modelProfileId:'test-profile', installationId:'office', appDefinitionId:'office-test' });
+  return { db, store, storeAt, binding };
+}
+function responseFrames(deltas, finish) {
+  const raw = (delta, finish_reason) => 'data: ' + JSON.stringify({ id:'test-response',object:'chat.completion.chunk',created:1,
+    model:'test-format',choices:[{index:0,delta,finish_reason}] }) + '\n\n';
+  return new Response(deltas.map(delta => raw(delta,null)).join('') + raw({},finish) + 'data: [DONE]\n\n', { headers:{'content-type':'text/event-stream'} });
+}
+function response(call, content) {
+  const delta = call ? { role:'assistant', tool_calls:[{ index:0, type:'function',id:'reusable-id',function:{ name:'record',arguments:'{}' } }] } :
+    { role:'assistant', content };
+  return responseFrames([delta],call?'tool_calls':'stop');
+}
+function ownedDriver(store, binding, { covers, currentSample, onHandoff, snapshots = [], onRunFailure, inputBudget, requiresRebuild, resetStaticPresentation }) {
+  const candidates = new WeakSet(), released = [], grants = [], own = [];
+  const sidecarProof = {};
+  const source = { name:'office', resetStaticPresentation, onUpdate:() => () => {}, inspectContribution(entry) {
+      return candidates.has(entry.captureRef) && entry.proof === sidecarProof;
+    },
+    async getContext() {
+      const captureRef = {}; candidates.add(captureRef);
+      return { messages:[{role:'user',region:'projection',content:currentSample(),timestamp:0}],
+        sidecar:{captureRef,messages:[{index:0,proof:sidecarProof}],isCurrent:() => true},
+        requiresPresentationRebuild:requiresRebuild?.(),
+        tools:{record:{inputSchema:jsonSchema({type:'object',properties:{},additionalProperties:false})}},
+        driverArmedTools:new Set(['record']), executeManagedTool:async intent => ({ status:'needs-recording',
+          result:{toolCallId:intent.toolCallId,toolName:'record',outcomeStatus:'succeeded',result:{businessRecord:'r-1',payload:'x'.repeat(6144)}},
+          fact:{kind:'source-result',dispatch:'attempted',proof:{kind:'fixture-application-return'}} }),
+        confirmAcceptedPresentation: input => own.push(input),
+      };
+    },
+  };
+  const agent = store.getAgent(binding.agentId), model = store.getModelProfile(agent.modelProfileId);
+  const driver = createManagedDriver({ store,agent,sources:[source],
+    llm:{model:model.modelId,provider:{id:model.providerId,baseURL:model.baseURL,openRouterFreeOnly:model.providerId==='openrouter'},
+      apiKey:'controlled-fixture',credentialMode:'explicit',inputBudget},
+    maxWaitMs:2, acquireRunPermit:async () => {
+      const permitId = 'permit-' + grants.length; grants.push(permitId);
+      return {status:'granted',permit:{permitId,isCurrent:() => true,release:() => released.push(permitId)}};
+    },prepareRun:(_run,_signal) => ({status:'ready'}),onHandoff,onRunFailure,
+    resolveToolBinding:() => ({installationId:binding.installationId,incarnationId:binding.incarnationId,grantId:binding.grantId}),
+    resolveOfficeCoverage:({attempt,contributions,candidate}) => {
+      snapshots.push({attempt,candidate});
+      const original=contributions.find(entry=>source.inspectContribution(entry));
+      return covers?.(original,candidate);
+    },
+  });
+  return {driver,released,grants,presentations:own};
+}
+const wait = driver => driver.waitForQuiescence({timeoutMs:4000});
+
+test('real Driver C → D → per-operation E/F → full G → H in SQLite, followed by a fresh history capture', async t => {
+  const {db,store,binding} = storeFixture(); t.after(()=>db.close());
+  const member = store.acceptAttention(binding,{agentId:binding.agentId,installationId:binding.installationId,incarnationId:binding.incarnationId,
+    grantId:binding.grantId,requestId:createAttentionRequestId(binding.grantId)});
+  const handed=[], errors=[], sampled=[], wires=[];
+  const {driver,grants,released} = ownedDriver(store,binding,{currentSample:()=> 'Verified current Office Home',covers:original=>original,
+    onHandoff:event=>handed.push(event),onRunFailure:err=>errors.push(err),snapshots:sampled});
+  t.mock.method(globalThis,'fetch',async (_url,init)=>{wires.push(JSON.parse(init.body));return response(wires.length===1,'Finished.');});
+  driver.start(); await driver.trigger(); assert.equal((await wait(driver)).status,'quiescent');
+  assert.deepEqual(errors,[]); assert.equal(wires.length,2); assert.deepEqual(released,grants); assert.equal(grants.length,2);
+  assert.deepEqual(handed[0].requestIds,[member.requestId]); assert.deepEqual(handed[0].attentionIds,[member.attentionId]);
+  assert.equal(store.listPendingAttention(binding.agentId).length,0);
+  const request = store.getModelRequest(handed[0].requestId);
+  assert.equal(request.acceptedAttempt,1); assert.equal(request.attempts.length,1);
+  const settlement=store.getRunSettlement(binding.agentId,request.runId);
+  assert.equal(settlement.kind,'tool-round'); assert.deepEqual(settlement.unresolvedOperationIds,[]);
+  const history=store.listInteractionHistory(binding.agentId); assert.equal(history.length,2);
+  const tool=history[0].messages.find(m=>m.role==='tool').content[0];
+  assert.equal(tool.output.value.payload.length,6144); assert.equal(tool.output.value.businessRecord,'r-1');
+  assert.ok(wires[1].messages.some(m=>m.role==='tool' && m.content.includes('r-1')));
+  assert.ok(history[0].messages[0].content.includes(member.attentionId));
+  assert.equal((await driver.closeAndDrain()).sealed,true);
+});
+
+test('copied receipt proof leaves its original Attention pending even when the wire contains identical visible text', async t=>{
+  const {db,store,binding}=storeFixture(); t.after(()=>db.close());
+  const member=store.acceptAttention(binding,{agentId:binding.agentId,installationId:binding.installationId,incarnationId:binding.incarnationId,
+    grantId:binding.grantId,requestId:createAttentionRequestId(binding.grantId)});
+  const handed=[], sampled=[];
+  const {driver}=ownedDriver(store,binding,{currentSample:()=>member.requestId,covers:original=>({...original}),snapshots:sampled,onHandoff:event=>handed.push(event)});
+  t.mock.method(globalThis,'fetch',async()=>response(false,member.requestId));
+  driver.start();await driver.trigger();assert.equal((await wait(driver)).status,'quiescent');
+  assert.equal(sampled.length,1); assert.deepEqual(handed,[]);
+  const stillPending=store.listPendingAttention(binding.agentId);
+  assert.equal(stillPending[0].attentionId,member.attentionId); assert.equal(stillPending[0].blockedReason,'retry_scheduled');
+  const settlement=store.getRunSettlement(binding.agentId,sampled[0].attempt.run.runId);
+  assert.ok(settlement.omittedEvidence.some(item=>item.attentionId===member.attentionId&&item.reason==='coverage_unverified'));
+  await driver.closeAndDrain();
+});
+
+test('a predecessor unknown is disclosed from the original CRN, published as a durable anchor, and still independently unresolved',async t=>{
+  const {db,store,storeAt,binding}=storeFixture(); t.after(()=>db.close());
+  const old=store.beginModelRequest({agentId:binding.agentId});
+  const accepted=store.recordAcceptedResponse({requestId:old.requestId,finishReason:'tool-calls',
+    parts:[{type:'tool-call',toolCallId:'prior',toolName:'record',input:{}}],
+    operations:[{toolCallId:'prior',publicToolName:'record',installationId:binding.installationId,incarnationId:binding.incarnationId,grantId:binding.grantId}]});
+  const {operationId}=accepted.operations[0];store.armOperation({operationId});
+  store.recordOperationFact({operationId,factId:'unknown-old',status:'unknown',source:'test-wire',reference:{locator:'stable-record'}});
+  const next=storeAt(2), wires=[];
+  const {driver}=ownedDriver(next,binding,{currentSample:()=> 'Current authorized Home.'});
+  t.mock.method(globalThis,'fetch',async (_url,init)=>{wires.push(JSON.parse(init.body));return response(false,'Checking the original operation.');});
+  driver.start();await driver.trigger();assert.equal((await wait(driver)).status,'quiescent');
+  const input=JSON.stringify(wires[0].messages);assert.ok(input.includes('Crash Note.'));assert.ok(input.includes(operationId));
+  assert.equal(next.listPendingCrashFacts(binding.agentId).length,0);
+  assert.equal(next.listRecoveryItems(binding.agentId)[0].operationId,operationId);
+  assert.ok(next.listInteractionHistory(binding.agentId).some(unit=>unit.messages.some(m=>typeof m.content==='string' && m.content.includes(operationId))));
+  await driver.closeAndDrain();
+});
+
+
+test('a bounded independent no-tool summary commits J before business input is rebuilt, retaining the original units',async t=>{
+  const {db,store,binding}=storeFixture(); t.after(()=>db.close());
+  const previous=['PREVIOUS '+ 'x'.repeat(2300),'MOST RECENT'];
+  for(const text of previous) {
+    const request=store.beginModelRequest({agentId:binding.agentId});
+    store.recordAcceptedResponse({requestId:request.requestId,finishReason:'stop',parts:[{type:'text',text}]});
+  }
+  const {driver}=ownedDriver(store,binding,{currentSample:()=> 'Current authorized app '.repeat(55),
+    inputBudget:()=>({contextWindow:4000,maxOutputTokens:400})});
+  const wires=[];
+  t.mock.method(globalThis,'fetch',async(_url,init)=>{const wire=JSON.parse(init.body);wires.push(wire);
+    return response(false,wires.length===1?'Previous reply summarized.':'Finished.');});
+  driver.start();await driver.trigger();const result=await wait(driver);assert.equal(result.status,'quiescent');
+  assert.equal(wires.length,2);assert.equal(wires[0].tools?.length??0,0);
+  assert.ok(wires[0].messages[0].content.includes('PREVIOUS'));assert.ok(!wires[0].messages[0].content.includes('authorized app'));
+  assert.ok(wires[1].messages.some(m=> m.content?.includes?.('Previous reply summarized.')));
+  assert.ok(wires[1].messages.some(m=>m.content==='MOST RECENT'));
+  const checkpoint=store.getActiveCheckpoint(binding.agentId);assert.equal(checkpoint.coveredThroughSeq,1);
+  assert.ok(store.listInteractionHistory(binding.agentId)[0].messages[0].content[0].text.includes('PREVIOUS'));
+  await driver.closeAndDrain();
+});
+
+test('a token-fitting source high-water rebuild preserves settled history and uses one fresh business request',async t=>{
+  const {db,store,binding}=storeFixture();t.after(()=>db.close());
+  for(const text of ['long settled history '+ 'x'.repeat(2300),'recent tail']){
+    const req=store.beginModelRequest({agentId:binding.agentId});
+    store.recordAcceptedResponse({requestId:req.requestId,finishReason:'stop',parts:[{type:'text',text}]});
+  }
+  let resets=0;
+  const {driver}=ownedDriver(store,binding,{currentSample:()=>resets?'fresh current source':'obsolete short source',
+    requiresRebuild:()=>resets===0,resetStaticPresentation(){resets++;},inputBudget:()=>({contextWindow:32000,maxOutputTokens:1000})});
+  const wires=[];
+  t.mock.method(globalThis,'fetch',async(_url,init)=>{wires.push(JSON.parse(init.body));return response(false,'Completed.');});
+  driver.start();await driver.trigger();assert.equal((await wait(driver)).status,'quiescent');
+  assert.equal(resets,1);assert.equal(wires.length,1);
+  assert.ok(wires[0].messages.some(m=>typeof m.content==='string'&&m.content.includes('fresh current source')));
+  assert.equal(store.getActiveCheckpoint(binding.agentId),null);
+  assert.equal(store.listInteractionHistory(binding.agentId).length,3);
+  await driver.closeAndDrain();
+});
+
+test('the original model attempt retains legal typed diagnostics through H and the scheduler callback',async t=>{
+  const {db,store,binding}=storeFixture();t.after(()=>db.close());
+  const failed=[];
+  const {driver}=ownedDriver(store,binding,{currentSample:()=> 'Read current Office.',onRunFailure:fact=>failed.push(fact)});
+  const privateMessage='private-provider-error-canary';
+  const network=t.mock.method(globalThis,'fetch',async()=>response(false,''));
+  driver.start();await driver.trigger();await wait(driver);
+  const protocol=store.getRunSettlement(binding.agentId,failed[0].runId);
+  assert.equal(protocol.attempts[0].httpStatus,200);
+  assert.equal(failed[0].issue.validationReason,'empty_final_text');
+  assert.equal(protocol.attempts[0].issue.validationReason,'empty_final_text');
+  network.mock.mockImplementation(async()=>new Response(JSON.stringify({error:{message:privateMessage,type:'authentication_error'}}),
+    {status:403,headers:{'content-type':'application/json'}}));
+  await driver.trigger();await wait(driver);
+  const forbidden=store.getRunSettlement(binding.agentId,failed[1].runId);
+  assert.equal(forbidden.attempts[0].httpStatus,403);assert.equal(forbidden.attempts[0].transport,'attempted');
+  assert.equal(failed[1].issue.code,'E_PROVIDER_HTTP');assert.equal(failed[1].issue.httpStatus,403);
+  assert.equal(forbidden.attempts[0].issue.validationReason,undefined);
+  assert.ok(!JSON.stringify({failed,forbidden}).includes(privateMessage));
+  await driver.closeAndDrain();
+});
+
+test('the released OpenRouter SDK feeds back undeclared tool errors without dispatch and aligns interleaved parallel calls',async t=>{
+  const {db,store,binding} = storeFixture({providerId:'openrouter',modelId:'fixture/native:free',baseURL:'https://openrouter.ai/api/v1'});
+  t.after(()=>db.close());
+  const failures=[];
+  const {driver}=ownedDriver(store,binding,{
+    currentSample:()=> 'Use the currently offered tool.',
+    onRunFailure:row=>failures.push(row),
+  });
+  t.after(()=>driver.closeAndDrain());
+  const first=(index,id,name,args)=>({index,id,type:'function',function:{name,arguments:args}});
+  const unavailable='private-unoffered-canary', argument='private-argument-canary';
+  const unknown=[{role:'assistant',tool_calls:[first(0,'private-id',unavailable,JSON.stringify({message:argument}))]}];
+  const parallel=[{role:'assistant',tool_calls:[first(0,'first-private-id','record','{')]},
+    {tool_calls:[first(1,'second-private-id','record','{}')]},{tool_calls:[{index:0,function:{arguments:'}'}}]}];
+  const finalStop=[{role:'assistant',content:'Done.'}];
+  const streams=[
+    responseFrames(unknown,'tool_calls'),
+    responseFrames(parallel,'tool_calls'),
+    responseFrames(finalStop,'stop'),
+  ];
+  const sentWires=[];
+  t.mock.method(globalThis,'fetch',async (_url,init)=>{
+    const wire=JSON.parse(init.body);
+    sentWires.push(wire);
+    assert.deepEqual(wire.tools.map(tool=>tool.function.name),['record']);
+    assert.ok(streams.length);
+    return streams.shift();
+  });
+  driver.start();
+  await driver.trigger();
+  assert.equal((await wait(driver)).status,'quiescent');
+  assert.deepEqual(failures,[]);
+  assert.equal(sentWires.length,3);
+  const feedback=sentWires[1].messages.find(m=>m.role==='tool'&&m.tool_call_id==='private-id');
+  assert.ok(feedback);
+  assert.match(String(feedback.content),/E_TOOL_NOT_FOUND/);
+  assert.match(String(feedback.content),/record/);
+  const ops=db.prepare('SELECT toolCallId,publicToolName,status FROM operations ORDER BY rowid').all();
+  assert.deepEqual(ops,[
+    {toolCallId:'private-id',publicToolName:unavailable,status:'not_dispatched'},
+    {toolCallId:'first-private-id',publicToolName:'record',status:'succeeded'},
+    {toolCallId:'second-private-id',publicToolName:'record',status:'succeeded'},
+  ]);
+});
+
+test('tool-call comparison preserves the first field difference and never emits tool content',()=>{
+  const raw={ordinal:0,toolCallId:'private-id',publicToolName:'private-name',args:{n:[1,2]}};
+  const call={type:'tool-call',toolCallId:raw.toolCallId,toolName:raw.publicToolName,input:raw.args};
+  const check=(parts,kind)=>{
+    const result=describeToolCallMismatch({calls:[raw],assistant:{content:parts},providerToolMessages:[]},new Set([raw.publicToolName]));
+    assert.equal(result.kind,kind);assert.equal(result.ordinal,kind==='unresolved'?undefined:0);
+    assert.ok(!JSON.stringify(result).includes('private'));
+  };
+  check([],'call_count');check([{...call,toolCallId:'changed'}],'call_id');
+  check([{...call,toolName:'changed'}],'tool_name');check([{...call,input:{n:[2,1]}}],'arguments');
+  check([{...call,providerExecuted:true}],'sdk_provider_executed');check([call],'unresolved');
+});
+
+test('the installed Driver reports its terminal input budget error only for the matching Run and permit',async t=>{
+  const {db,store,binding}=storeFixture();t.after(()=>db.close());
+  const failed=[], large='private input fixture '.repeat(700);
+  let phase='oversized', resets=0;
+  const ordinary=Object.assign(new Error('The model input exceeds the available budget.'),{code:'MODEL_INPUT_BUDGET_EXCEEDED'});
+  const {driver}=ownedDriver(store,binding,{
+    currentSample() { return phase==='fits'?'Short.':large; },
+    resetStaticPresentation() { resets++; if(phase==='rebuild-error')throw ordinary; if(phase==='recover')phase='fits'; },
+    inputBudget:()=>({contextWindow:phase==='fits'?8192:768,maxOutputTokens:256}),onRunFailure:row=>failed.push(row),
+  });
+  const transport=t.mock.method(globalThis,'fetch',async()=>response(false,'Finished.'));
+  driver.start();
+  try {
+    await driver.trigger();assert.equal((await wait(driver)).status,'quiescent');
+    assert.equal(transport.mock.callCount(),0);assert.equal(resets,1);assert.equal(failed.length,1);
+    const budget=store.getRunSettlement(binding.agentId,failed[0].runId);
+    assert.equal(budget.permitId,failed[0].permitId);assert.deepEqual(budget.attempts,[]);
+    assert.equal(budget.issue.code,'MODEL_INPUT_BUDGET_EXCEEDED');assert.deepEqual(budget.issue,failed[0].issue);
+    assert.ok(!JSON.stringify(budget.issue).includes(large));
+    phase='recover';await driver.trigger();assert.equal((await wait(driver)).status,'quiescent');
+    assert.equal(resets,2);assert.equal(transport.mock.callCount(),1);assert.equal(failed.length,1);
+    const success=JSON.parse(db.prepare("SELECT body FROM runSettlements WHERE json_extract(body,'$.kind')='normal-final'").get().body);
+    assert.notEqual(success.runId,budget.runId);assert.equal(success.issue,undefined);
+    phase='rebuild-error';await driver.trigger();assert.equal((await wait(driver)).status,'quiescent');
+    assert.equal(resets,3);assert.equal(failed.length,2);assert.notEqual(failed[1].runId,budget.runId);assert.notEqual(failed[1].permitId,budget.permitId);
+    const unrelated=store.getRunSettlement(binding.agentId,failed[1].runId);
+    assert.deepEqual(unrelated.attempts,[]);assert.equal(unrelated.issue.code,'E_RUN_INCOMPLETE');
+    assert.deepEqual(unrelated.issue,failed[1].issue);assert.equal(transport.mock.callCount(),1);
+  } finally {await driver.closeAndDrain();}
+});

@@ -1,0 +1,848 @@
+import { randomUUID } from 'node:crypto';
+import { productApplications } from './product-applications.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { bindRuntimeJournal } from './runtime-journal.mjs';
+import { openRouterBaseURL, readFreeModel, freeModelInputLimits } from '../model/free-openrouter.mjs';
+import { providerRefusalPolicy } from '../storage/registry.mjs';
+
+const validCode = err => /^[A-Z][A-Z0-9_]{1,80}$/.test(err?.code) ? err.code : 'APP_UNAVAILABLE';
+const blocked = (code, message) => Object.assign(new Error(message), { code });
+const cancelled = () => blocked('HOST_CONTROL_CHANGED','The original execution authorization changed.');
+const drainError = () => blocked('RESOURCE_DRAIN_UNCONFIRMED','Release of the original resources remains unconfirmed.');
+const runnable = a => a?.enabled && !a.paused && !a.recoveryBlocked && !a.revocationConverging;
+const working = state => state?.waitingAdmission || state?.preparing || state?.runInFlight || state?.settling;
+const pendingWork = state => working(state) || state?.pending || state?.debounceArmed;
+const parked = () => ({status:'parked',issue:{code:'HOST_PERMIT_CANCELLED',message:'The original run permit is unavailable.'}});
+async function importPlatform() {
+  const [runtime,adapter,driver] = await Promise.all([import('@aotui/runtime'),import('@aotui/agent-driver-adapter'),import('./managed-driver.mjs')]);
+  return {...runtime,...adapter,...driver};
+}
+function deadline(promise, timeoutMs) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(drainError()), timeoutMs); timer.unref(); })])
+    .finally(() => clearTimeout(timer));
+}
+function untilAborted(work,signal) {
+  let cancel;
+  const aborted = new Promise((_,reject) => {
+    cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel(); else signal.addEventListener('abort',cancel,{once:true});
+  });
+  return Promise.race([work,aborted]).finally(() => signal.removeEventListener('abort',cancel));
+}
+
+export function createScheduler({ store, office, vault, events, root, applications = [], freeModelsOnly = false, maxConcurrentRuns = 2,
+  maxWorkers = 6, idleTimeoutMs = 30000, drainTimeoutMs = 15000, platformFactory = importPlatform }) {
+  if (![maxConcurrentRuns,maxWorkers,idleTimeoutMs,drainTimeoutMs].every(n => Number.isSafeInteger(n) && n > 0))
+    throw new TypeError('Positive scheduler limits are required.');
+  const definitions = new Map();
+  for (const app of [...productApplications({office,root,store}),...applications]) {
+    if (!app.appDefinitionId || !app.name || !app.modulePath || definitions.has(app.appDefinitionId) ||
+        (app.readPublication && !app.viewType) || (app.listOutbox && !app.onAccept)) throw new TypeError('An original trusted App definition is required.');
+    definitions.set(app.appDefinitionId,app);
+  }
+  const installed = id => store.listInstallations ? store.listInstallations(id) :
+    [...definitions.keys()].map(name => store.getInstallation(id,name)).filter(Boolean);
+  function definition(inst) {
+    if (!inst) return;
+    if (inst.appDefinitionId) return definitions.get(inst.appDefinitionId);
+    if (!store.listInstallations) {
+      const fixed = definitions.get(inst.installationId);
+      if (fixed?.fixedInstallationId === inst.installationId) return fixed;
+    }
+  }
+  const enabled = inst => inst?.enabled && inst.grantStatus === 'active';
+  const sameBinding = (left,right) => left && right && left.installationId === right.installationId &&
+    left.incarnationId === right.incarnationId && left.grantId === right.grantId;
+  const grantKey = inst => JSON.stringify([inst.agentId,inst.installationId]);
+  function needsGrantSync(inst) {
+    return definition(inst)?.syncGrant && (inst.grantStatus !== 'active' || inst.grantRevision > 1) &&
+      appliedGrants.get(grantKey(inst))?.stamp !== grantStamp(inst);
+  }
+  function planFor(agent,pack,installations = installed(agent.agentId)) {
+    const id = agent.agentId, pending = store.listEligibleAttention(id,256);
+    const facts = store.listPendingCrashFacts(id,128), session = store.getSession(id);
+    const followup = session?.continuation === 'followup_pending' && session.sourceRequestId;
+    if (!pending.length && !facts.length && !followup) return;
+    const choices = new Map(installations.filter(inst => enabled(inst) && definition(inst) &&
+      !needsGrantSync(inst) && !backoff(agent,inst)).map(inst => [inst.installationId,inst]));
+    const forMember = member => {
+      const inst = choices.get(member.installationId);
+      return sameBinding(inst,member) && inst;
+    };
+    const eligible = pending.filter(m => definition(forMember(m))?.readPublication);
+    const origins = followup ? store.getContinuationInstallations?.(id) ?? [] : [];
+    const primary = origins.filter(row => row.covered);
+    let target = primary.map(forMember).find(Boolean);
+    if (followup && !primary.length) {
+      const legal = origins.map(forMember).filter(Boolean);
+      target = (pack && forMember(pack.target)) || legal.find(inst => !definition(inst).passive) || legal[0];
+    }
+    target ||= eligible.length && choices.get(eligible[0].installationId);
+    if (!target && (facts.length || followup && !origins.length)) {
+      target = facts.map(forMember).find(Boolean) || [...choices.values()].find(inst => !definition(inst).passive) ||
+        choices.values().next().value;
+    }
+    if (!target) return;
+    const attention = eligible.find(row => row.installationId === target.installationId);
+    return {target,stamp:JSON.stringify([attention?.attentionId,facts[0]?.operationId,facts[0]?.factVersion,followup])};
+  }
+  const packs = new Map(), desktops = new Map(), faults = new Map(), appFaults = new Map(), permits = new Set();
+  // One FIFO for both cold activations and later Run admissions. Waiting does not reserve a Worker or a permit.
+  const queue = new Map(), workerBindings = new Map(), grantSync = new Map(), appliedGrants = new Map();
+  let stopped = false, pulse, pumping, scheduled = false, dirty = false, loading, kernel;
+  let journalBlock, journalRetryAt = 0, journalAttempts = 0;
+  const invalidate = tenantId => events.invalidate(tenantId, ['overview','governance_host','governance_watchdog','organization','tasks','conversations','chief_messages']);
+
+  function wake() {
+    if (stopped) return;
+    dirty = true;
+    if (scheduled || pumping) return;
+    scheduled = true;
+    setImmediate(() => {
+      scheduled = false;
+      if (stopped) return;
+      dirty = false;
+      pumping = pump().catch(error => {
+        if (['HOST_STORAGE_UNAVAILABLE','HOST_SPACE_IDENTITY'].includes(error.code))
+          for (const pack of packs.values()) closePack(pack).catch(() => {});
+      }).finally(() => { pumping = undefined; if (dirty) wake(); });
+    });
+  }
+  function current(pack) {
+    if (stopped || journalBlock || pack.sealed || packs.get(pack.agent.agentId) !== pack) return false;
+    const live = store.getAgent(pack.agent.agentId);
+    return runnable(live) && live.controlRevision === pack.agent.controlRevision && live.modelProfileId === pack.agent.modelProfileId &&
+      store.getModelProfile(live.modelProfileId)?.revision === pack.profileRevision;
+  }
+  function check(pack, signal) {
+    signal?.throwIfAborted();
+    if (!current(pack)) throw cancelled();
+  }
+  function localFault(agent,inst) {
+    const map = inst ? appFaults : faults, key = inst ? grantKey(inst) : agent.agentId;
+    const fault = map.get(key);
+    if (fault && (fault.revision !== agent.controlRevision || fault.modelRevision !== store.getModelProfile(agent.modelProfileId)?.revision ||
+        inst && fault.binding !== grantStamp(inst))) {
+      map.delete(key);
+      return;
+    }
+    return fault;
+  }
+  function faultFor(agent,inst) {
+    const local = localFault(agent,inst);
+    const durable = !inst && store.getProviderRetry?.(agent.agentId);
+    if (!durable) return local;
+    // An expired HTTP wait cannot mask a subsequent distinct input-budget or uncertain-transport failure.
+    if (durable.retryAt !== null && local && (local.retryAt === null || local.retryAt > durable.retryAt)) return local;
+    return durable;
+  }
+  function backoff(agent,inst) {
+    const fault = faultFor(agent,inst);
+    return fault && (fault.retryAt === null || fault.retryAt > Date.now());
+  }
+  function markFailure(agent, error, target) {
+    const code = validCode(error);
+    const policy = providerRefusalPolicy(error?.httpStatus), transient = policy === 'retry';
+    const config = policy === 'block' ||
+      !transient && /AUTH|CREDENTIAL|MODEL_CONFIGURATION|FREE_MODEL|PLATFORM_CONTRACT|PROVIDER_PROFILE/.test(code);
+    const context = /CONTEXT|BUDGET|NO_PROGRESS/.test(code);
+    const providerFault = transient || /MODEL|PROVIDER|TRANSPORT|RESPONSE/.test(code);
+    const reason = config ? 'provider_auth_or_config_error' : context ? 'context_blocked' :
+      providerFault ? 'provider_retrying' : 'app_unavailable_retrying';
+    const scoped = target && (reason === 'app_unavailable_retrying' || code === 'HOST_RUN_NO_PROGRESS') ? target : undefined;
+    const prior = localFault(agent, scoped), attempts = Math.min(3, (prior?.attempts ?? 0) + 1);
+    const retryAt = config || attempts >= 3 ? null : Date.now() + 2000 * 2 ** (attempts - 1);
+    const exhausted = transient && retryAt === null;
+    const detail = exhausted
+      ? 'PROVIDER_HTTP_' + error.httpStatus + '_RETRIES_EXHAUSTED'
+      : code === 'E_MODEL_RESPONSE_INVALID' && typeof error?.validationReason === 'string' && /^[a-z0-9_]{1,64}$/.test(error.validationReason)
+        ? `${code}:${error.validationReason}`
+        : code;
+    const finalReason = exhausted || (providerFault && !context && retryAt === null)
+      ? 'provider_auth_or_config_error'
+      : !config && retryAt === null
+        ? (context ? 'context_blocked' : 'recovery_blocked')
+        : reason;
+    (scoped ? appFaults : faults).set(scoped ? grantKey(scoped) : agent.agentId, {
+      attempts,
+      code: detail,
+      reason: finalReason,
+      since: prior?.since ?? new Date().toISOString(),
+      retryAt,
+      revision: agent.controlRevision,
+      binding: scoped && grantStamp(scoped),
+      modelRevision: store.getModelProfile(agent.modelProfileId)?.revision,
+    });
+    invalidate(agent.tenantId);
+  }
+  function demand(agentId) {
+    const agent = store.getAgent(agentId);
+    return agent && planFor(agent,packs.get(agentId))?.stamp;
+  }
+  function workerCount() {
+    let count = 0;
+    for (const pack of packs.values()) {
+      const apps = pack.desktop?.listApps().filter(a => a.status !== 'registered') ?? [];
+      count += apps.length;
+      if (pack.activating && !pack.sealed && !apps.some(a => a.installationId === pack.target.installationId)) count++;
+    }
+    return count;
+  }
+  function newPermit(pack) {
+    if (pack.permit) throw blocked('HOST_PERMIT_CONFLICT','The Agent already owns a permit.');
+    const permitId = randomUUID();
+    const permit = { permitId, isCurrent: () => permits.has(permitId) && current(pack),
+      release() {
+        if (!permits.delete(permitId)) return;
+        if (pack.permit === permit) pack.permit = undefined;
+        const run = pack.currentRun;
+        if (run?.permitId === permitId) {
+          pack.currentRun = undefined;
+          pack.coverage = undefined;
+          if (!pack.sealed && !stopped) {
+            const settlement = store.getRunSettlement(pack.agent.agentId,run.runId);
+            if (settlement && ['normal-final','tool-round','input-skipped'].includes(settlement.kind)) {
+              const remaining = demand(pack.agent.agentId);
+              if (remaining && remaining === run.demand) markFailure(pack.agent,{code:'HOST_RUN_NO_PROGRESS'},pack.target);
+              else {faults.delete(pack.agent.agentId);appFaults.delete(grantKey(pack.target));}
+            }
+          }
+        }
+        pack.lastActive = Date.now();
+        wake();
+      } };
+    permits.add(permitId);
+    pack.permit = permit;
+    return permit;
+  }
+  function ticket(pack, signal) {
+    if (!current(pack) || signal.aborted || backoff(pack.agent)) {pack.parked = true; return parked();}
+    const next = planFor(pack.agent,pack)?.target;
+    if (!next) {pack.parked = true;return parked();}
+    if (!sameBinding(next,pack.target)) {
+      pack.parked = true;
+      setImmediate(() => closePack(pack).catch(() => {}));
+      return parked();
+    }
+    pack.parked = false;
+    if (pack.initialPermit) {
+      const permit = pack.initialPermit;
+      pack.initialPermit = undefined;
+      return {status:'granted',permit};
+    }
+    return new Promise(resolve => {
+      const id = pack.agent.agentId;
+      if (queue.has(id) || pack.permit) { resolve(parked()); return; }
+      const item = {pack,signal,finish(permit) {
+        if (queue.get(id) !== item) return;
+        queue.delete(id);
+        signal.removeEventListener('abort', cancel);
+        resolve(permit ? {status:'granted',permit} : parked());
+      }};
+      const cancel = () => item.finish();
+      queue.set(id,item);
+      signal.addEventListener('abort',cancel,{once:true});
+      wake();
+    });
+  }
+  function grantQueued() {
+    if (journalBlock) return;
+    for (const [id,item] of queue) {
+      if (stopped || permits.size >= maxConcurrentRuns) break;
+      if (item.pack) {
+        const next = !item.signal.aborted && current(item.pack) && !backoff(item.pack.agent) && planFor(item.pack.agent,item.pack)?.target;
+        if (!sameBinding(next,item.pack.target)) {
+          item.finish();
+          if (next) closePack(item.pack).catch(() => {});
+          continue;
+        }
+        item.finish(newPermit(item.pack));
+        continue;
+      }
+      const agent = store.getAgent(id);
+      if (!runnable(agent) || backoff(agent) || packs.has(id)) { queue.delete(id); continue; }
+      const target = planFor(agent)?.target;
+      if (!target) {queue.delete(id);continue;}
+      if (workerCount() >= maxWorkers) continue;
+      queue.delete(id);
+      const pack = {agent,target,launches:new Map(),profileRevision:store.getModelProfile(agent.modelProfileId)?.revision,activationId:randomUUID(),
+        installations:new Map(),resourceIds:new Set(),lastActive:Date.now(),activating:true,abort:new AbortController()};
+      packs.set(id,pack);
+      pack.initialPermit = newPermit(pack);
+      pack.setup = activate(pack);
+      const guard = setTimeout(() => {
+        if (!pack.sealed && pack.activating) {
+          markFailure(pack.agent,{code:'HOST_STARTUP_DEADLINE'},pack.target);
+          closePack(pack).catch(() => {});
+        }
+      },drainTimeoutMs);
+      guard.unref();
+      pack.setup.then(() => { pack.activating = false; if (current(pack)) dispatch(pack); }, err => {
+        pack.activating = false;
+        if (!pack.sealed && !stopped) markFailure(agent,err,pack.target);
+        closePack(pack).catch(() => {});
+      }).catch(() => {}).finally(() => {clearTimeout(guard);wake();});
+    }
+  }
+
+  const pages = {releases:'',handoffs:'',outbox:new Map()}, bridges = new Map(), forwarding = new Map();
+  function bridge(name, run) {
+    if (bridges.has(name)) return bridges.get(name);
+    const work = Promise.resolve().then(run).finally(() => bridges.delete(name));
+    bridges.set(name,work);
+    return work;
+  }
+  async function forward(key,invoke) {
+    let call = forwarding.get(key);
+    if (!call) {
+      if (forwarding.size >= 128) return false;
+      call = Promise.resolve().then(invoke).finally(() => forwarding.delete(key));
+      forwarding.set(key,call);
+    }
+    // A deadline stops waiting for this pass. A later pass attaches to the same
+    // outstanding call until it settles, so a slow receiver cannot accumulate duplicates.
+    try {await deadline(call,Math.min(drainTimeoutMs,1000));return true;} catch {return false;}
+  }
+  // Retry original durable rows independently. Advance even on refusal and wrap at
+  // the end so an unreachable receiver cannot exclude the rest of a bounded page.
+  function proofOwner(row) {
+    if (store.getInstallationDefinition) return definitions.get(store.getInstallationDefinition(row));
+    const inst = store.getInstallation(row.agentId,row.installationId);
+    if (inst) return inst.incarnationId === row.incarnationId && definition(inst);
+    const fixed = definitions.get(row.installationId);
+    return fixed?.fixedInstallationId === row.installationId ? fixed : undefined;
+  }
+  function releaseBridge() { return bridge('releases', async () => {
+    const rows = store.listReleaseProofs(100,pages.releases);
+    await Promise.all(rows.map(async row => {
+      const binding = workerBindings.get(row.resourceRunId), resource = store.getResource(row.resourceRunId);
+      if (store.getInstallationDefinition && (!resource || ['hostEpoch','agentId','installationId','incarnationId','runtimeInstanceId']
+        .some(field => resource[field] !== row[field]))) return;
+      const original = {...row,grantId:resource?.grantId ?? row.grantId};
+      const app = proofOwner(original);
+      if (!app || binding && binding.definition !== app) return;
+      if (app.onRelease && !await forward('release/'+row.resourceRunId,async () => {
+        if (binding && !binding.bound && binding.instanceId) await bindWorker(binding);
+        await app.onRelease(original);
+      })) return;
+      store.acknowledgeReleaseProof(row.resourceRunId);
+      workerBindings.delete(row.resourceRunId);
+    }));
+    pages.releases = rows.length === 100 ? rows.at(-1).resourceRunId : '';
+  }); }
+  function handoffBridge() { return bridge('handoffs', async () => {
+    const rows = store.listUnacknowledgedHandoffs(100,pages.handoffs);
+    await Promise.all(rows.map(async row => {
+      const app = proofOwner(row);
+      if (!app || app.onHandoff && !await forward('handoff/'+row.attentionId,() => app.onHandoff(row))) return;
+      store.acknowledgePublishedHandoff(row.attentionId);
+      const agent = store.getAgent(row.agentId);
+      if (agent) invalidate(agent.tenantId);
+    }));
+    pages.handoffs = rows.length === 100 ? rows.at(-1).attentionId : '';
+  }); }
+  async function acceptOutbox(app) {
+    let rows;
+    try { rows = await app.listOutbox(100,pages.outbox.get(app)); } catch { return; }
+    await Promise.all(rows.map(async row => {
+      if (stopped) return;
+      const { requestId,agentId,installationId,incarnationId,grantId } = row;
+      const inst = store.getInstallation(agentId,installationId);
+      if (definition(inst) !== app || !inst?.enabled || inst.incarnationId !== incarnationId || inst.grantId !== grantId || inst.grantStatus !== 'active') return;
+      try { store.acceptAttention({principalId:inst.principalId,grantId},{requestId,agentId,installationId,incarnationId,grantId}); }
+      catch (err) {
+        if (['HOST_ATTENTION_CAPACITY','HOST_ATTENTION_EXPIRED','HOST_FORBIDDEN','HOST_INVALID_INPUT','HOST_CONFLICT'].includes(err.code)) return;
+        throw err;
+      }
+      if (app.onAccept && !await forward('accept/'+requestId,() => app.onAccept(row))) return;
+      invalidate(store.getAgent(agentId).tenantId);
+      wake();
+    }));
+    const end = rows.at(-1);
+    pages.outbox.set(app,rows.length === 100 && end.createdAt !== undefined ? {createdAt:end.createdAt,requestId:end.requestId} : undefined);
+  }
+
+  function journalUnconfirmed(failure) {
+    if (!journalBlock) {journalBlock=validCode(failure);journalRetryAt=0;}
+    wake();
+  }
+  function retryRuntime(force=false) {
+    if (!kernel || !force && Date.now()<journalRetryAt) return;
+    let failure;
+    try {
+      if (store.health().status!=='healthy') throw blocked('HOST_STORAGE_UNAVAILABLE','The original Host storage is unavailable.');
+      const checked=new Set();
+      const reconcile = receipt => {
+        checked.add(receipt.eventId);
+        const proof=store.reconcileBackendReceipt(receipt);
+        if (proof.status==='unconfirmed') failure=validCode(proof.issue);
+        return proof;
+      };
+      // Runtime replays the original F, without invoking any author code. Its
+      // backend buffer contains at most 256 authenticated late receipts.
+      const result=kernel.retryExecutionFacts(reconcile);
+      if (result?.status==='ready') {
+        journalBlock=undefined;journalAttempts=0;journalRetryAt=Date.now()+1000;return;
+      }
+      if (result?.backendReceipts) for (const receipt of result.backendReceipts) {
+        if (!checked.has(receipt.eventId)) reconcile(receipt);
+      }
+      failure??=validCode(result?.issue);
+    } catch (err) {failure=validCode(err);}
+    journalBlock=failure;
+    journalAttempts++;
+    journalRetryAt=journalAttempts>=3 ? Infinity : Date.now()+1000*2**(journalAttempts-1);
+  }
+  function platform() {
+    if (!loading) loading = (async () => {
+      const api = await platformFactory();
+      if (typeof api.SemanticAOTUIDrivenSource?.prototype.inspectContribution !== 'function')
+        throw blocked('PLATFORM_CONTRACT_UNAVAILABLE','Managed AOTUI is unavailable.');
+      const managedExecution = bindRuntimeJournal({store,byDesktop:id => desktops.get(id),onUnconfirmed:journalUnconfirmed,released:row => {
+        const pack = desktops.get(row.desktopId);
+        const slot = pack?.launches.get(row.installationId);
+        if (slot?.resource.resourceRunId === row.resourceRunId && slot.instanceId === row.instanceId) {
+          slot.released = true;
+          if (slot.bound) workerBindings.delete(row.resourceRunId);
+        }
+        if (pack?.missingReleaseProofs?.delete(row.resourceRunId)) retryProvedClose(pack);
+        wake();
+      }});
+      kernel = api.createRuntime({worker:{maxWorkers},managedExecution});
+      if (typeof kernel.retryExecutionFacts !== 'function') throw blocked('PLATFORM_CONTRACT_UNAVAILABLE','Missing Runtime execution journal.');
+      return {...api,managedExecution};
+    })();
+    return loading;
+  }
+  async function modelFor(agent) {
+    const record = store.getModelProfile(agent.modelProfileId);
+    if (!record) throw blocked('HOST_MODEL_CONFIGURATION','Explicit model profile unavailable.');
+    let limits;
+    if (freeModelsOnly || record.providerId === 'openrouter' && record.modelId.endsWith(':free')) {
+      if (record.providerId !== 'openrouter' || record.baseURL !== openRouterBaseURL) throw blocked('FREE_MODEL_REQUIRED','Select an official free test model.');
+      try { limits = freeModelInputLimits(await readFreeModel({ modelId: record.modelId })); }
+      catch (error) {
+        if (error.code === 'PROVIDER_CATALOG_UNAVAILABLE') throw error;
+        throw blocked('FREE_MODEL_UNVERIFIED','The selected model is not a verified zero-price, tool-capable model.');
+      }
+    }
+    return {credentialMode:'explicit',model:record.modelId,apiKey:vault.resolve(record.credentialRef),
+      ...(limits && {inputBudget:({providerId,modelId}) => providerId === record.providerId && modelId === record.modelId ? limits : undefined}),modelCapabilities:{toolCall:true},
+      provider:{id:record.providerId,baseURL:record.baseURL,...(record.providerId === 'openrouter' && record.modelId.endsWith(':free') && {openRouterFreeOnly:true})}};
+  }
+  async function bindWorker(slot) {
+    if (slot.bound) return;
+    if (!slot.binding) slot.binding = Promise.resolve().then(() => slot.launch.bind?.(slot.instanceId))
+      .then(() => {slot.bound = true;}).finally(() => {slot.binding = undefined;});
+    await slot.binding;
+  }
+  async function prepareTarget(pack, signal) {
+    check(pack,signal);
+    const {agent,desktop} = pack, {installationId} = pack.target;
+    const inst = store.getInstallation(agent.agentId,installationId), app = definition(inst);
+    if (!enabled(inst) || inst.incarnationId !== pack.target.incarnationId || inst.grantId !== pack.target.grantId || !app)
+      throw cancelled();
+    let slot = pack.launches.get(installationId);
+    if (slot && !slot.released) {
+      if (slot.resource.grantId !== inst.grantId || !slot.bound) throw cancelled();
+      return slot;
+    }
+    if (slot) {
+      await releaseBridge();
+      check(pack,signal);
+      desktop.unregisterApp(installationId);
+      pack.installations.delete(installationId);
+      pack.launches.delete(installationId);
+    }
+    const resource = store.beginResource({agentId:agent.agentId,installationId,incarnationId:inst.incarnationId,
+      grantId:inst.grantId,ownership:'in_process_worker'});
+    slot = {resource,definition:app};
+    pack.launches.set(installationId,slot);
+    pack.resourceIds.add(resource.resourceRunId);
+    const context = {agent,installation:inst,resource,signal};
+    try {
+      slot.launch = app.prepare ? await app.prepare(context) : {config:app.config?.(context)};
+    } catch (err) {
+      if (err.unstarted === true) {
+        store.cancelUnstartedResource(resource.resourceRunId);pack.launches.delete(installationId);
+      }
+      throw err;
+    }
+    workerBindings.set(resource.resourceRunId,slot);
+    try {
+      check(pack,signal);
+      desktop.registerApp({installationId,name:app.name,modulePath:app.modulePath,config:slot.launch.config,
+        ...(app.requires && {requires:app.requires})});
+      const entry = desktop.listApps().find(a => a.installationId === installationId);
+      slot.registrationId = entry.registrationId;
+      pack.installations.set(installationId,{...inst,registrationId:entry.registrationId,preparedLaunch:true});
+      check(pack,signal);
+      slot.openEntered = true;
+      const opening = desktop.openApp(installationId,{registrationId:entry.registrationId});
+      opening.catch(() => {});
+      const actual = desktop.listApps().find(a => a.registrationId === entry.registrationId && a.instanceId);
+      if (!actual || slot.instanceId && slot.instanceId !== actual.instanceId)
+        throw blocked('HOST_APP_START_UNCONFIRMED','The App instance was not assigned.');
+      slot.instanceId = actual.instanceId;
+      store.bindAllocatedResource({resourceRunId:resource.resourceRunId,target:{...actual,desktopId:desktop.id}});
+      await bindWorker(slot);
+      check(pack,signal);
+      await opening;
+      check(pack,signal);
+      return slot;
+    } catch (err) {
+      if (!slot.openEntered) {
+        await slot.launch.discard?.();
+        store.cancelUnstartedResource(resource.resourceRunId);
+        workerBindings.delete(resource.resourceRunId);
+        pack.launches.delete(installationId);
+      }
+      throw err;
+    }
+  }
+  function sourceBinding(pack, app) {
+    if (!current(pack)) return;
+    const slot = pack.installations.get(app.installationId), live = store.getInstallation(pack.agent.agentId,app.installationId);
+    if (slot?.registrationId !== app.registrationId || !live?.enabled || live.grantStatus !== 'active' ||
+        live.grantId !== slot.grantId || live.incarnationId !== slot.incarnationId) return;
+    return {sourceRef:slot.incarnationId,authorizationProof:slot};
+  }
+  async function prepareRun(pack,run,driverSignal) {
+    const timeout = AbortSignal.timeout(drainTimeoutMs);
+    const signal = AbortSignal.any([driverSignal,pack.abort.signal,timeout]);
+    const preparation = prepareAuthorizedRun(pack,run,signal);
+    pack.preparation = preparation;
+    preparation.then(clear,clear);
+    function clear() {if (pack.preparation === preparation) pack.preparation = undefined;}
+    try {return await untilAborted(preparation,signal);} catch (failure) {
+      const err = timeout.aborted ? blocked('HOST_PREPARATION_DEADLINE','The original target missed its preparation deadline.') : failure;
+      if (!driverSignal.aborted && !pack.sealed && !stopped) {
+        markFailure(pack.agent,err,pack.target);
+        setImmediate(() => closePack(pack).catch(() => {}));
+      }
+      return {status:'rejected',issue:{code:validCode(err),message:'The original Run could not be prepared.'}};
+    }
+  }
+  async function prepareAuthorizedRun(pack,run,signal) {
+    const assertRun = () => {
+      check(pack,signal);
+      if (run.permitId !== pack.permit?.permitId) throw cancelled();
+    };
+    assertRun();
+    pack.coverage = undefined;
+    pack.currentRun = {...run,demand:demand(pack.agent.agentId)};
+    const slot = await prepareTarget(pack,signal);
+    assertRun();
+    const {installationId} = pack.target, spec = slot.definition;
+    const app = pack.desktop.listApps().find(a => a.status === 'running' && a.installationId === installationId &&
+      a.registrationId === slot.registrationId && a.instanceId === slot.instanceId);
+    const source = app && sourceBinding(pack,app);
+    if (!source || slot.released) throw blocked('HOST_APP_NOT_READY','The original App Worker is unavailable.');
+    const candidates = store.listEligibleAttention(pack.agent.agentId,256).filter(member =>
+      member.installationId === installationId && member.incarnationId === source.sourceRef && member.grantId === source.authorizationProof.grantId);
+    if (candidates.length && spec.readPublication) {
+      const expanded = await pack.source.prepareAttentionTarget({target:{desktopId:pack.desktop.id,...app},source,permitId:run.permitId},signal);
+      assertRun();
+      if (expanded.status !== 'ready') throw blocked(validCode(expanded.issue),'The original App target could not be prepared.');
+      const requestIds = candidates.map(m => m.requestId);
+      const args = {agent:pack.agent,installation:pack.target,launch:slot.launch,runtimeInstanceId:slot.instanceId,requestIds,signal};
+      const until = Date.now() + 4000;
+      for (;;) {
+        const publication = await spec.readPublication(args);
+        assertRun();
+        if (slot !== pack.launches.get(installationId) || slot.released || !sourceBinding(pack,app)) throw cancelled();
+        if (Array.isArray(publication?.requestIds) && Number.isSafeInteger(publication.sourceEpoch) && publication.sourceEpoch > 0) {
+          const covered = new Set(publication.requestIds.filter(id => requestIds.includes(id)));
+          if (covered.size) {
+            pack.coverage = {runId:run.runId,permitId:run.permitId,slot,appId:app.appId,source,
+              requestIds:covered,sourceEpoch:publication.sourceEpoch,viewType:spec.viewType};
+            break;
+          }
+        }
+        if (Date.now() >= until) throw blocked('HOST_APP_PUBLICATION_PENDING','No original request has a verified publication.');
+        await sleep(80,undefined,{signal});
+      }
+    }
+    return {status:'ready'};
+  }
+  function attentionCoverage(pack,{attempt,contributions,candidate}) {
+    const proof = pack.coverage, slot = pack.launches.get(candidate.installationId);
+    if (!proof || !slot || !current(pack) || proof.slot !== slot || slot.released ||
+        proof.runId !== attempt.run.runId || proof.permitId !== attempt.run.permitId ||
+        !proof.requestIds.has(candidate.requestId) || candidate.agentId !== pack.agent.agentId ||
+        candidate.installationId !== slot.resource.installationId || candidate.incarnationId !== slot.resource.incarnationId ||
+        candidate.grantId !== slot.resource.grantId) return;
+    for (const piece of contributions) {
+      const input = pack.source.inspectContribution(piece);
+      if (input?.samples.some(s => s.status === 'observed' && s.target.desktopId === pack.desktop.id &&
+          s.target.appId === proof.appId && s.target.instanceId === slot.instanceId && s.target.registrationId === slot.registrationId &&
+          s.target.installationId === candidate.installationId && s.source.sourceRef === candidate.incarnationId &&
+          s.source.authorizationProof === proof.source.authorizationProof &&
+          (s.sample.sourceEpoch === proof.sourceEpoch || slot.definition.monotonicPublication && s.sample.sourceEpoch > proof.sourceEpoch) &&
+          s.views.some(v => v.hasBusinessBody && v.presentation === 'body' && v.viewType === proof.viewType))) return piece;
+    }
+  }
+  async function activate(pack) {
+    const {agent} = pack;
+    if (!store.reserveRecoveryActivation(agent.agentId,pack.activationId).permitted) throw blocked('HOST_RECOVERY_BLOCKED','Previous recovery work needs inspection.');
+    const api = await platform();
+    check(pack);
+    const llm = await modelFor(agent);
+    check(pack);
+    const desktopId = api.createDesktopId(agent.desktopId);
+    pack.desktop = await kernel.createDesktop({id:desktopId});
+    desktops.set(pack.desktop.id,pack);
+    check(pack);
+    for (const inst of installed(agent.agentId)) {
+      const app = definition(inst);
+      if (!enabled(inst) || !app?.passive || inst.installationId === pack.target.installationId) continue;
+      pack.desktop.registerApp({installationId:inst.installationId,name:app.name,modulePath:app.modulePath,config:app.config?.({agent,installation:inst})});
+      const entry = pack.desktop.listApps().find(a => a.installationId === inst.installationId);
+      pack.installations.set(inst.installationId,{...inst,registrationId:entry.registrationId});
+    }
+    await prepareTarget(pack,pack.abort.signal);
+    check(pack);
+    pack.source = new api.SemanticAOTUIDrivenSource(pack.desktop,{toolEntrances:['native'],managed:{
+      resolveSourceBinding:a => sourceBinding(pack,a),localExecution:api.managedExecution}});
+    pack.driver = api.createManagedDriver({store,agent,llm,sources:[pack.source],acquireRunPermit:signal => ticket(pack,signal),
+      prepareRun:(run,signal) => prepareRun(pack,run,signal),
+      onWorkChanged:state => {pack.work = state; invalidate(agent.tenantId); wake();},
+      resolveToolBinding:({contributions,call}) => {
+        for (const piece of contributions) {
+          const bound = pack.source.inspectContribution(piece)?.toolBindings.get(call.publicToolName)?.authorizationProof;
+          if (bound) return {installationId:bound.installationId,incarnationId:bound.incarnationId,grantId:bound.grantId};
+        }
+      },
+      selectAttention:member => member.installationId === pack.target.installationId && member.incarnationId === pack.target.incarnationId &&
+        member.grantId === pack.target.grantId && pack.coverage?.requestIds.has(member.requestId),
+      resolveAttentionCoverage:args => attentionCoverage(pack,args),
+      resolveOfficeCoverage:args => attentionCoverage(pack,args),
+      onHandoff:() => { wake(); return handoffBridge(); },
+      onRunFailure:result => {
+        if (!current(pack) || stopped) return;
+        const gate = store.getProviderRetry?.(agent.agentId);
+        if (gate && gate.runId === result.runId && gate.permitId === result.permitId) {
+          faults.delete(agent.agentId);
+          invalidate(agent.tenantId);wake();
+        } else if (store.getProviderRetry && providerRefusalPolicy(result.issue?.httpStatus)) {
+          // Unconfirmed or mixed H evidence cannot identify the status of every original attempt.
+          markFailure(agent,{code:'HOST_MODEL_ATTEMPT_UNCONFIRMED'});
+        } else markFailure(agent,result.issue ?? {code:'MODEL_RUN_INCOMPLETE'});
+        if (result.kind === 'cleanup-incomplete') setImmediate(() => closePack(pack).catch(() => {}));
+      }});
+    check(pack);
+    pack.driver.start();
+  }
+  function dispatch(pack) {
+    if (pack.triggering || pack.sealed || stopped || !pack.driver || working(pack.work) || !pack.parked && pendingWork(pack.work)) return;
+    pack.parked = false;
+    pack.triggering = true;
+    Promise.resolve().then(() => { if (current(pack)) return pack.driver.trigger(); })
+      .catch(err => {if (current(pack)) markFailure(pack.agent,err,pack.target);})
+      .finally(() => {pack.triggering = false; wake();});
+  }
+  function seal(pack) {
+    if (pack.sealed) return;
+    pack.sealed = true;
+    pack.abort.abort(cancelled());
+    const item = queue.get(pack.agent.agentId);
+    if (item?.pack === pack) item.finish();
+  }
+  async function closeDesktop(pack) {
+    if (!pack.desktop) return;
+    let emergency = !!journalBlock;
+    try { store.health(); } catch { emergency = true; }
+    const handle = pack.desktop.beginClose(emergency ? {terminateOnly:true} : undefined);
+    const result = await handle.waitForResourcesReleased({timeoutMs:drainTimeoutMs});
+    store.recordDesktopCloseReport({activationId:pack.activationId,agentId:pack.agent.agentId,report:result.report});
+    if (result.status !== 'released' || result.report.resourcesReleased !== true) throw drainError();
+  }
+  function retryProvedClose(pack) {
+    if (pack.closeRetryAt === null && pack.missingReleaseProofs?.size === 0) {
+      // The exact original resources that kept this close fenced now have durable proof.
+      // Recheck the Desktop and Driver once, including their outstanding invocations.
+      pack.missingReleaseProofs = undefined;
+      pack.closeRetryAt = Date.now();
+    }
+  }
+  function closePack(pack) {
+    seal(pack);
+    if (pack.closing) return pack.closing;
+    // No Driver has claimed this startup permit. Every remaining startup callback
+    // observes the seal, while its physical Worker reservation remains independently fenced.
+    if (!pack.driver && pack.initialPermit) {pack.initialPermit.release();pack.initialPermit = undefined;}
+    pack.closeFault = undefined;
+    pack.missingReleaseProofs = undefined;
+    const close = async () => {
+      // Seal and initiate both sides before awaiting either: an in-flight Tool can need
+      // its original Desktop to terminate before the Driver can deliver its last fact.
+      const drain = pack.driver ? pack.driver.closeAndDrain({timeoutMs:drainTimeoutMs}) : Promise.resolve();
+      const closingDesktop = pack.desktop;
+      const desktop = closeDesktop(pack);
+      const setup = Promise.allSettled([pack.setup,pack.preparation]);
+      const [driverResult,desktopResult,setupResult] = await Promise.allSettled([drain,desktop,deadline(setup,drainTimeoutMs)]);
+      if (setupResult.status !== 'fulfilled') throw drainError();
+      // A createDesktop call already in progress may have returned after the first close check.
+      if (!closingDesktop && pack.desktop && desktopResult.status === 'fulfilled') await closeDesktop(pack);
+      if (driverResult.status === 'rejected' || (pack.driver && (driverResult.value?.status !== 'quiescent' || !driverResult.value.sealed))) throw drainError();
+      await pack.source?.dispose();
+      // A sealed and quiescent Driver cannot consume this permit, even if its original Worker remains fenced.
+      pack.permit?.release();
+      if (desktopResult.status === 'rejected') throw desktopResult.reason;
+      const missing = [...pack.resourceIds].filter(id => store.getResource(id)?.status !== 'released');
+      if (missing.length) {
+        pack.missingReleaseProofs = new Set(missing);
+        throw drainError();
+      }
+      if (pack.desktop && desktops.get(pack.desktop.id) === pack) desktops.delete(pack.desktop.id);
+      if (packs.get(pack.agent.agentId) === pack) packs.delete(pack.agent.agentId);
+      invalidate(pack.agent.tenantId);
+      wake();
+    };
+    pack.closing = Promise.resolve().then(close).catch(err => {
+      pack.closeFault = validCode(err);
+      pack.closeAttempts = (pack.closeAttempts ?? 0) + 1;
+      pack.closeRetryAt = pack.closeAttempts < 3 ? Date.now() + 2000 * 2 ** (pack.closeAttempts - 1) : null;
+      retryProvedClose(pack);
+      pack.closing = undefined;
+      invalidate(pack.agent.tenantId);
+      throw err;
+    });
+    return pack.closing;
+  }
+  function grantStamp(inst) { return inst.incarnationId + '/' + inst.grantId + '/' + (inst.grantStatus === 'active' ? 'active' : 'revoked'); }
+  function syncGrant(agent,inst,employee) {
+    if (!needsGrantSync(inst)) return Promise.resolve();
+    const key = grantKey(inst), stamp = grantStamp(inst);
+    if (grantSync.has(key)) return grantSync.get(key).then(() => {
+      const latest = store.getInstallation(agent.agentId,inst.installationId);
+      return latest && syncGrant(store.getAgent(agent.agentId),latest,employee);
+    });
+    const work = Promise.resolve().then(() => definition(inst).syncGrant({agent,installation:inst,employee}))
+      .then(() => appliedGrants.set(key,{stamp})).catch(err => {
+        appliedGrants.set(key,{failed:stamp,retryAt:Date.now()+2000});throw err;
+      }).finally(() => {grantSync.delete(key);wake();});
+    grantSync.set(key,work);
+    return work;
+  }
+  function evictForCold() {
+    if (workerCount() < maxWorkers) return;
+    const first = [...queue.values()].find(item => !item.pack);
+    if (!first) return;
+    const position = new Map([...queue.keys()].map((id,index) => [id,index]));
+    const candidates = [...packs.values()].filter(p => {
+      if (p.activating || p.sealed || p.triggering || p.permit || !p.driver) return false;
+      if (!pendingWork(p.work)) return !demand(p.agent.agentId) || backoff(p.agent);
+      // The oldest cold Agent precedes this hot Agent's next, durably requested Run.
+      return p.work.waitingAdmission && !p.work.preparing && !p.work.runInFlight && !p.work.settling &&
+        position.get(first.agentId) < position.get(p.agent.agentId) && demand(p.agent.agentId);
+    });
+    const idle = candidates.sort((a,b) => a.lastActive-b.lastActive)[0];
+    if (idle) closePack(idle).catch(() => {});
+  }
+  async function pump() {
+    retryRuntime();
+    // Each App forwards its own durable receipts independently of global admission.
+    releaseBridge().catch(() => {});
+    handoffBridge().catch(() => {});
+    for (const app of definitions.values()) if (app.listOutbox) bridge('outbox/'+app.appDefinitionId,() => acceptOutbox(app)).catch(() => {});
+    if (stopped) return;
+    for (const agent of store.listAgents()) {
+      const id = agent.agentId, pack = packs.get(id), installs = installed(id);
+      for (const inst of installs) {
+        const key = grantKey(inst);
+        if (needsGrantSync(inst) && !grantSync.has(key) && !(appliedGrants.get(key)?.retryAt > Date.now()))
+          syncGrant(agent,inst).catch(() => {});
+      }
+      if (pack) {
+        if (pack.closing) continue;
+        if (pack.sealed) {
+          if (pack.closeRetryAt && pack.closeRetryAt <= Date.now()) closePack(pack).catch(() => {});
+          continue;
+        }
+        if (!current(pack)) { closePack(pack).catch(() => {}); continue; }
+        if (pack.activating || pack.triggering) continue;
+      }
+      const target = !journalBlock && runnable(agent) && !backoff(agent) && planFor(agent,pack,installs)?.target;
+      const eligible = !!target;
+      if (pack && target && !sameBinding(target,pack.target) && !working(pack.work) && !pack.permit) {
+        closePack(pack).catch(() => {});continue;
+      }
+      if (!pack) {
+        if (eligible && !queue.has(id)) queue.set(id,{agentId:id});
+        if (!eligible && !queue.get(id)?.pack) queue.delete(id);
+        continue;
+      }
+      if (eligible && (!pendingWork(pack.work) || pack.parked && !working(pack.work))) dispatch(pack);
+      else if (!working(pack.work) && (!pendingWork(pack.work) || backoff(agent)) &&
+          !pack.permit && Date.now() - pack.lastActive >= idleTimeoutMs) closePack(pack).catch(() => {});
+    }
+    evictForCold();
+    grantQueued();
+  }
+  function activity(employee) {
+    const agent = store.getAgent(employee.agentId), pack = packs.get(employee.agentId), work = pack?.work;
+    const plan = agent && planFor(agent,pack);
+    const fault = agent && (faultFor(agent) ?? (!plan && installed(agent.agentId).map(inst => faultFor(agent,inst)).find(Boolean)));
+    const hostStatus = !agent ? {primary:'OfflineUnknown'} : !pack ? {primary:'Dormant'} : pack.closeFault ? {primary:'ResourceBlocked'} :
+      pack.sealed ? {primary:'Closing'} : pack.activating ? {primary:'Activating'} :
+      {primary:'Resident',substate:work?.waitingAdmission ? 'WaitingPermit' : working(work) ? 'Running' : 'HotIdle'};
+    const pending = agent?.pendingAttentionCount ?? 0;
+    const missingPublisher = pending && store.listEligibleAttention(employee.agentId,256).some(member =>
+      !definition(store.getInstallation(employee.agentId,member.installationId))?.readPublication) && !plan;
+    const memberBlocked = pending && store.listPendingAttention(employee.agentId,100).some(a => a.blockedReason === 'context_blocked');
+    const blockingReason = !agent ? 'offline_unknown' : agent.paused ? 'admin_paused' : agent.recoveryBlocked || journalBlock ? 'recovery_blocked' :
+      agent.revocationConverging ? 'revocation_converging' : pack?.closeFault ? 'resource_blocked' : fault?.reason ??
+      (missingPublisher ? 'app_unavailable_retrying' : memberBlocked ? 'context_blocked' : work?.waitingAdmission ? 'waiting_permit' : !pack && pending && workerCount() >= maxWorkers ?
+        'waiting_worker_capacity' : !pack && pending && permits.size >= maxConcurrentRuns ? 'waiting_permit' : 'none');
+    return {employeeId:employee.employeeId,agentId:employee.agentId,displayName:employee.name,role:employee.role,
+      employmentStatus:employee.active?'active':'inactive',hostStatus,blockingReason,blockingDetail:agent?.recoveryBlockReason ?? journalBlock ?? pack?.closeFault ?? fault?.code ?? (missingPublisher ? 'HOST_ATTENTION_PUBLISHER_UNAVAILABLE' : null) ?? agent?.pauseReason ?? null,
+      blockingSince:fault?.since ?? null,nextRetryAt:fault?.retryAt ? new Date(fault.retryAt).toISOString() : null,
+      pendingAttentionCount:pending,associatedTasks:[],asOf:new Date().toISOString()};
+  }
+  return {wake,activity,
+    async start() { if (!stopped && !pulse) {pulse = setInterval(wake,1000); pulse.unref(); wake();} },
+    capacity:() => ({maxConcurrentRuns,activeRuns:permits.size,queuedRuns:queue.size,maxWorkers,
+      activeWorkers:[...packs.values()].reduce((n,p) => n+(p.desktop?.listApps().filter(a => a.status !== 'registered').length ?? 0),0),
+      hotIdleWorkers:[...packs.values()].filter(p => p.driver && !p.sealed && !pendingWork(p.work)).reduce((n,p) => n+p.desktop.listApps().filter(a => a.status === 'running').length,0)}),
+    lastCloseReport(agentId) {
+      let report = store.getLastDesktopCloseReport(agentId);
+      if (!report) {
+        const row = store.listResources(agentId).filter(r => r.lastCloseReport).at(-1);
+        if (!row) return null;
+        report = {...row.lastCloseReport,closedAt:row.lastCloseReport.closedAt ?? new Date(row.createdAtMs).toISOString()};
+      }
+      return {resourcesReleased:report.resourcesReleased,unresolvedInvocationCount:report.unresolvedInvocations?.length ?? 0,
+        failureCount:report.failures?.length ?? 0,closedAt:report.closedAt};
+    },
+    async control(employee,action) {
+      if (['retry_close','clear_recovery_blocker'].includes(action.action)) retryRuntime(true);
+      const agent = store.getAgent(employee.agentId), pack = packs.get(employee.agentId);
+      const close = pack && (!current(pack) || action.action === 'retry_close') ? closePack(pack) : Promise.resolve();
+      const inst = action.installationId && store.getInstallation(agent.agentId,action.installationId);
+      const grant = inst && ['revoke_app_grant','restore_app_grant'].includes(action.action) ? syncGrant(agent,inst,employee) : Promise.resolve();
+      try { await Promise.all([close,grant]); } finally {wake();}
+    },
+    async close() {
+      stopped = true;
+      clearInterval(pulse);
+      retryRuntime(true);
+      for (const item of queue.values()) item.finish?.();
+      queue.clear();
+      const results = await Promise.allSettled([...packs.values()].map(closePack));
+      await pumping;
+      if (kernel) {
+        let emergency = !!journalBlock;
+        try {store.health();} catch {emergency = true;}
+        const result = await kernel.beginClose(emergency ? {terminateOnly:true} : undefined).waitForResourcesReleased({timeoutMs:drainTimeoutMs});
+        if (result.status !== 'released' || !result.report.resourcesReleased) throw drainError();
+        retryRuntime(true);
+        if (journalBlock) throw blocked(journalBlock,'The original Runtime execution journal remains unresolved.');
+      }
+      await deadline(Promise.all([releaseBridge(),handoffBridge(),...grantSync.values(),...bridges.values()]),drainTimeoutMs);
+      const failed = results.find(r => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    },
+  };
+}
