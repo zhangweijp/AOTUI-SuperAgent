@@ -168,11 +168,20 @@ async function exercise(root) {
     const chief = (await office.readOrganization(company.tenantId)).employees.find(e => e.role === 'chief');
     const agent = chief.agentId, original = store.getInstallation(agent,'office');
     const registered = store.getAgent(agent);
+    const trustedInstructions = registered.instructions.trim();
+    assert.ok(trustedInstructions);
     store.ensureAgentBinding({tenantId:company.tenantId,agentId:agent,name:registered.name,instructions:registered.instructions,
       modelProfileId:profile.profileId,installationId:'receipt',appDefinitionId:'receipt'});
     const send = key => api.chiefSend(params, {}, {operationKey:key,content:'Please check the current profile. ' + key});
     const control = (action, key, grantId) => api.control(params,{}, {action,operationKey:key,agentId:agent,installationId:'office',
       grantId, expectedControlRevision:store.getAgent(agent).controlRevision,reason:'Verify a change of authorization.'});
+    function assertRoleOrigins(packet) {
+      const system = packet.wire.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
+      assert.equal(system.split(trustedInstructions).length - 1, 1, 'The persisted behavior occurs once in System');
+      assert.ok(!system.includes(currentProfile), 'Ordinary Office Profile is never System input');
+      assert.ok(roleBlocks(packet).every(b => !b.content.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&')
+        .includes(trustedInstructions)), 'MyRole does not duplicate system behavior');
+    }
     function request(packet) {
       const row = store.getModelRequest(attempts.get(packet.digest));
       assert.ok(row, 'Every captured HTTP request needs its original durable C');
@@ -214,6 +223,7 @@ async function exercise(root) {
 
     await send('start');
     const first = await provider.take('the first real Office frame');
+    assertRoleOrigins(first);
     const firstRoles = roleBlocks(first);
     assert.equal(firstRoles.length, 1);
     assert.equal(firstRoles[0].source, original.incarnationId);
@@ -246,6 +256,10 @@ async function exercise(root) {
     const edit = accepted(opened);
     assert.match(toolResult(revised,'edit-profile'), /revision/);
     assert.equal((await office.readOrganization(company.tenantId)).employees.find(e => e.agentId === agent).profile, currentProfile);
+    assertRoleOrigins(revised);
+    assert.equal(store.getAgent(agent).controlRevision, registered.controlRevision);
+    const current = store.getInstallation(agent,'office');
+    assert.deepEqual([current.grantId,current.incarnationId],[original.grantId,original.incarnationId]);
     const revision = roleBlocks(revised);
     assert.deepEqual(revision.map(b => b.version), ['1','2']);
     assert.equal(revision[0].content, firstRoles[0].content);
@@ -293,6 +307,7 @@ async function exercise(root) {
 
     await send('after-restore');
     const reopened = await provider.take('the new authorized Office Worker');
+    assertRoleOrigins(reopened);
     const restoredRoles = roleBlocks(reopened);
     assert.deepEqual(restoredRoles.map(b => b.version), ['4']);
     assert.equal(restoredRoles[0].source, original.incarnationId);
