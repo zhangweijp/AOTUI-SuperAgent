@@ -1,6 +1,6 @@
 # SuperAgent 新组织方案验收计划
 
-状态：拟议，待 Astra 联审。本文定义怎么判定，不授权实施、模型调用或发布。依据[新组织与认知设计](../decisions/agent-organization-and-cognition-design.md)、[D01](01-integration-acceptance.md)、[IM07](batches/07-c0-system-acceptance.md)和 [G5-Human](07-prestart-friction-resolution-and-mvp-plan.md)。核对基线 `b4b4e93566b67a4a1b172a4819a458227dd54a90`；以下新增用例均未运行。
+状态：拟议，待 Astra 联审。本文定义怎么判定，不授权实施、模型调用或发布。依据[新组织与认知设计](../decisions/agent-organization-and-cognition-design.md)、[D01](01-integration-acceptance.md)、[IM07](batches/07-c0-system-acceptance.md)和 [G5-Human](07-prestart-friction-resolution-and-mvp-plan.md)。核对基线 `b4b4e93566b67a4a1b172a4819a458227dd54a90`；运行过的验收范围见文末「首片实测记录」；未列出的范围不算通过。
 
 ## 先分开两道门
 
@@ -29,3 +29,9 @@ OAC-01/02 是首增量硬门，OAC-03 是已有受影响工作路径的回归。
 - **可信组织／模型／App 管理：** 从 Human Console 到服务完整保存并重开验证；旧 revision 不覆盖新编辑，错误租户/未授权 App 不可配置，角色或模型改动不重新生成 Agent/任务；已有责任按领域规则保留或明确改派，凭据不出可信边界。经批准的可信行为修改需单独证明：采样后、实际发送前先提交新版本时旧采样不发送；已经实际发送的请求不得被记为未发，后续准入按真实控制版本和 grant 判定；冷重开首轮的现行 System 恰好一份可信内容，普通 Profile 不改变它。历史已结算记录不冒充当前授权，敏感撤权按 H05 验证净化。启用哪个模型只证明那个实际 profile。
 - **多部门、Channel/Thread 与 E1：** 按 A01/A02/A03 封闭一次「指定负责人协调并交付」；成员/订阅和读权分别验证，撤权后的历史、链接与 Tool 按当前 ACL。普通消息不群体唤醒，责任到达才按现有 Attention 唤醒；沟通不是验收。Knowledge、Calendar 继续走 [IM09](batches/09-office-e1.md) 的独立门，不捆绑上线。
 - **Memory C1：** 保留 [IM08](batches/08-memory-c1.md) 的旧记录迁移、个人空间／撤权隔离及 P01 Resident 版本重建。恢复的长期记忆仍是数据，不成为 System 或权限。
+
+## 首片实测记录 · 2026-12-11
+
+- **OAC-01 部分实证。** 云端 Node 24.24.0、pnpm 10.15.1，在 `a942ae5871245612139808fff654c3928c717f2b` 冻结安装后执行 `node --test super-agent-host/test/normal-review-journey.test.mjs`，1/1 通过。三个角色的实际 loopback 请求分别只在 System 中接收一次自己的可信岗位指令，MyRole 不重复；Chief 自然释放旧 Worker，换新 Worker 后保留同一授权、安装代际与控制版本。另在 `15addf203faf130ab50456d7c8046ae57e8e8491`，Chief 的普通 Profile 实际编辑只改变 App 数据，未改变 System 或授权，该专项包含撤权恢复后的重新打开。不是完整 Host 重启后的模型请求证明；旧公司既有 Profile 与未授权编辑的完整对照仍未验。
+- **OAC-02 旧版升级专项通过。** 在同一份全新合成 SQLite 上，用独立进程运行旧版 `b4b4e93566b67a4a1b172a4819a458227dd54a90` 的建司源码，Office 真正提交后在返回确认处注入错误；此时 Host 阶段为空、无 seed、无员工绑定。停止旧进程，再用候选 `15addf203faf130ab50456d7c8046ae57e8e8491` 的实际源码重开并以原操作键续办。原公司、部门、三名员工及桌面 ID、角色原文和 Office 回执均保留，仅补齐六个 Office/Memory 安装绑定；再重试两次未重复写入。两版锁文件及 Office 源码一致，复用了同一冻结安装与构建产物。这是丢确认这个切点的证据，不承诺任意旧版或降级兼容，也不是 SIGKILL 测试。
+- 均为隔离目录、合成数据和受控本机模型传输；未跑真实 Provider、OAC-04 或 Mac 整机验收，不更改原 C0 签发状态。
