@@ -32,12 +32,17 @@ function workerCall<Result = { registrationId: string }>(config: OfficeWorkerLau
   }).then(response => response.json() as Promise<{ ok: boolean; result?: Result; code?: string }>);
 }
 
-async function employeeWorker(office: OfficeService, binding: OfficeWorkerBinding) {
+async function registeredWorker(office: OfficeService, binding: OfficeWorkerBinding) {
   await office.configureInstallation(binding);
   const launch = await office.prepareWorker(binding);
   await office.bindWorkerInstance(launch.bindingId, 'runtime-' + binding.employeeId);
   const id = (await workerCall(launch.config, 'register')).result!.registrationId;
-  return <T>(operation: unknown) => workerCall<T>(launch.config, 'execute', [id, operation]);
+  return <T>(method: string, ...args: unknown[]) => workerCall<T>(launch.config, method, [id, ...args]);
+}
+
+async function employeeWorker(office: OfficeService, binding: OfficeWorkerBinding) {
+  const call = await registeredWorker(office, binding);
+  return <T>(operation: unknown) => call<T>('execute', operation);
 }
 
 type Observation = { taskId: string; revision: number; reqVersion: number; submissionId: string | null };
@@ -133,6 +138,41 @@ describe('Office service consumer', () => {
     expect(fromRouter.result?.messageId).not.toBe(first.result?.messageId);
     await office.revokeInstallation(chief);
     expect(await asChief(send)).toMatchObject({ ok: false, code: 'OFFICE_WORKER_UNAUTHORIZED' });
+  });
+
+  it('keeps a private intake and Profile edits within the current employee authority', async () => {
+    const org = await office.provisionTenant(seed);
+    const employee = org.employees.find(row => row.role === 'executor')!;
+    const executor = { ...chief, employeeId: employee.employeeId, agentId: employee.agentId, installationId: 'office-e', grantId: 'grant-e' };
+    const asChief = await registeredWorker(office, chief);
+    const asExecutor = await registeredWorker(office, executor);
+    const privateText = 'Synthetic Owner intake for Chief alone.';
+    const { message } = await office.sendChiefMessage('test', { operationKey: 'private-intake', content: privateText });
+    const target = { entity_type: 'message', id: message.messageId };
+    const navigation = await asChief('open_detail', target, []);
+    expect(navigation.ok).toBe(true);
+    expect(JSON.stringify((await asChief('snapshot', { details: [navigation.result] })).result)).toContain(privateText);
+
+    const operationKey = 'write-profile';
+    const probe = { details: [], search: { generation: 'operation', visible: 10, input: { operationKey } } };
+    const before = await asExecutor('snapshot', probe);
+    expect(before).toMatchObject({ ok: true, result: { search: { receipt: { state: 'not_recorded' } } } });
+    const attention = await office.listPendingAttentions();
+    const denied = await asExecutor('open_detail', target, []);
+    expect(denied).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    expect(denied).toEqual(await asExecutor('open_detail', { ...target, id: 'absent-synthetic-message' }, []));
+    expect(JSON.stringify(denied)).not.toContain(privateText);
+    expect(JSON.stringify(before)).not.toContain(privateText);
+
+    const edit = { kind: 'edit_organization', target: { entity_type: 'employee', id: employee.employeeId }, revision: employee.revision,
+      input: { operationKey, oldText: employee.profile, newText: 'New ordinary Profile, not trusted instructions.' } };
+    expect(await asExecutor('execute', edit)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    expect(await asExecutor('snapshot', probe)).toEqual(before);
+    expect((await office.readOrganization('test')).employees).toEqual(org.employees);
+    expect(await office.listPendingAttentions()).toEqual(attention);
+    expect(await asChief('execute', edit)).toMatchObject({ ok: true, result: { revision: employee.revision + 1 } });
+    expect((await office.readOrganization('test')).employees.find(row => row.employeeId === employee.employeeId))
+      .toMatchObject({ role: employee.role, profile: edit.input.newText, revision: employee.revision + 1 });
   });
 
   it('recovers old send receipts using the stored message, attention and delivery after reopening the database', async () => {
