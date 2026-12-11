@@ -55,6 +55,7 @@ import type {
   WatchdogReportsQuery,
   WatchdogReportsResponse,
 } from '../contracts/api';
+import { isStaffingPositionBrief } from '../contracts/api';
 import { ApiClientError } from './local-api-client';
 
 interface FixtureDepartment {
@@ -1185,6 +1186,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
   >();
   private companyEdits = new Map<string, { intent: string; result: CompanySummary }>();
   private organizationText = new Map<string, { revision: number; text: string }>();
+  private positionBriefs = new Map<string, string>();
   private organizationEdits = new Map<string, { intent: string; revision: number }>();
   private staffing = new Map<string, { intent: string; result: AddExecutorResult | CreateDepartmentResult }>();
   private subscribers = new Map<string, Set<TenantEventHandlers>>();
@@ -2076,7 +2078,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
   }
 
   private staffEmployee(t: TenantFixtureData, departmentId: string, departmentName: string, displayName: string,
-    role: 'executor' | 'department_router', modelProfile: ModelProfileSummary): EmployeeProfileSummary {
+    role: 'executor' | 'department_router', modelProfile: ModelProfileSummary, positionBrief?: string): EmployeeProfileSummary {
     const tenantId = t.company.tenantId, asOf = nowIso();
     const employeeId = 'emp_'+tenantId+'_staff_'+t.governance.agents.length, agentId = 'agt_'+employeeId;
     const activity: AgentActivitySummary = {
@@ -2090,6 +2092,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       lastCloseReport: null,
     });
     this.organizationText.set(JSON.stringify([tenantId, 'employee', employeeId]), { revision: 1, text: '' });
+    if (positionBrief !== undefined) this.positionBriefs.set(employeeId, positionBrief);
     this.untouchedAgents.add(agentId);
     return { employeeId, agentId, displayName, role, departmentId, departmentName, employmentStatus: 'active', modelProfile, activity };
   }
@@ -2104,9 +2107,12 @@ export class FixtureHumanApiClient implements HumanApiClient {
 
   async addExecutor(tenantId: string, input: AddExecutorInput): Promise<AddExecutorResult> {
     const t = this.getTenantOrThrow(tenantId);
-    const name = input.name.trim();
+    const name = input.name.trim(), { positionBrief } = input;
+    if (positionBrief !== undefined && !isStaffingPositionBrief(positionBrief)) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '岗位说明无效。' });
+    }
     const key = JSON.stringify([tenantId, input.operationKey]);
-    const intent = JSON.stringify(['executor', input.departmentId, name, input.modelProfileId]);
+    const intent = JSON.stringify(['executor', input.departmentId, name, input.modelProfileId, ...(positionBrief ? [positionBrief] : [])]);
     const prior = this.staffReceipt(key, intent);
     if (prior) return { ...prior };
     const department = t.departments.find(dept => dept.departmentId === input.departmentId);
@@ -2114,7 +2120,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       throw new ApiClientError(404, { code: 'NOT_FOUND', message: '该部门当前不可新增执行员工。' });
     }
     const model = this.staffingModel(input.modelProfileId, name);
-    const employee = this.staffEmployee(t, department.departmentId, department.name, name, 'executor', model);
+    const employee = this.staffEmployee(t, department.departmentId, department.name, name, 'executor', model, positionBrief);
     department.executors.push(employee);
     const { employeeId, agentId } = employee, result = { employeeId, agentId };
     this.staffing.set(key, { intent, result });
@@ -2124,14 +2130,17 @@ export class FixtureHumanApiClient implements HumanApiClient {
 
   async createDepartment(tenantId: string, input: CreateDepartmentInput): Promise<CreateDepartmentResult> {
     const t = this.getTenantOrThrow(tenantId);
-    const name = input.name.trim(), routerName = input.routerName.trim();
+    const name = input.name.trim(), routerName = input.routerName.trim(), { positionBrief } = input;
+    if (positionBrief !== undefined && !isStaffingPositionBrief(positionBrief)) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '岗位说明无效。' });
+    }
     const key = JSON.stringify([tenantId, input.operationKey]);
-    const intent = JSON.stringify(['department', name, routerName, input.modelProfileId]);
+    const intent = JSON.stringify(['department', name, routerName, input.modelProfileId, ...(positionBrief ? [positionBrief] : [])]);
     const prior = this.staffReceipt(key, intent);
     if (prior && 'departmentId' in prior) return { ...prior };
     const model = this.staffingModel(input.modelProfileId, name, routerName);
     const departmentId = 'dept_'+tenantId+'_new_'+t.departments.length;
-    const router = this.staffEmployee(t, departmentId, name, routerName, 'department_router', model);
+    const router = this.staffEmployee(t, departmentId, name, routerName, 'department_router', model, positionBrief);
     t.departments.push({ departmentId, name, router, executors: [] });
     const { employeeId, agentId } = router, result = { departmentId, employeeId, agentId };
     this.staffing.set(key, { intent, result });
@@ -2145,6 +2154,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       tenant: t.company,
       canCreateDepartment: true,
       canRenameOrganization: true,
+      supportsStaffingPositionBrief: true,
       chief: t.chief,
       departments: t.departments.map(dept => {
         const saved = this.organizationText.get(JSON.stringify([tenantId, 'department', dept.departmentId]));
@@ -2206,12 +2216,14 @@ export class FixtureHumanApiClient implements HumanApiClient {
     const allTasks = Array.from(t.tasks.values()).map((d) => d.task);
     const saved = this.organizationText.get(JSON.stringify([tenantId, 'employee', employeeId]));
     const modelControl = this.initialModelControl(t, emp);
+    const positionBrief = this.positionBriefs.get(employeeId);
     return {
       profile: {
         ...emp,
         ...(emp.employmentStatus === 'active' && { profileRevision: saved?.revision ?? 1 }),
         ...(modelControl && { initialModelControlRevision: modelControl.controlRevision }),
         bioOrInstructionsSummary: saved?.text ?? defaultEmployeeBio(emp.role),
+        ...(positionBrief && { positionBrief }),
         createdAt: t.company.createdAt,
       },
       tasks: {

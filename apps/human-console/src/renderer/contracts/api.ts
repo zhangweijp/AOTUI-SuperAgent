@@ -679,11 +679,19 @@ export interface RenameOrganizationInput {
   name: string;
 }
 
+export const STAFFING_POSITION_BRIEF_MAX_BYTES = 2048;
+
+export function isStaffingPositionBrief(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value === value.trim() &&
+    !value.includes('\0') && new TextEncoder().encode(value).byteLength <= STAFFING_POSITION_BRIEF_MAX_BYTES;
+}
+
 export interface AddExecutorInput {
   operationKey: string;
   departmentId: string;
   name: string;
   modelProfileId: string;
+  positionBrief?: string;
 }
 
 export interface AddExecutorResult {
@@ -696,6 +704,7 @@ export interface CreateDepartmentInput {
   name: string;
   routerName: string;
   modelProfileId: string;
+  positionBrief?: string;
 }
 
 export interface CreateDepartmentResult extends AddExecutorResult {
@@ -717,6 +726,7 @@ export interface OrganizationSnapshot {
   tenant: CompanySummary;
   canCreateDepartment?: true;
   canRenameOrganization?: true;
+  supportsStaffingPositionBrief?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
@@ -739,6 +749,7 @@ export interface SetInitialEmployeeModelResult {
 export interface EmployeeInspectorResponse {
   profile: EmployeeProfileSummary & {
     bioOrInstructionsSummary?: string | null;
+    positionBrief?: string;
     profileRevision?: number;
     initialModelControlRevision?: number;
     createdAt: IsoUtcString;

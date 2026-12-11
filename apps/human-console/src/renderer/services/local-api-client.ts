@@ -422,26 +422,38 @@ export class LocalHumanApiClient implements HumanApiClient {
     return { revision: result.revision };
   }
 
+  private async requireStaffingPositionBrief(tenantId: string, opts?: RequestOptions) {
+    const org = await this.getOrganization(tenantId, opts).catch(() => undefined);
+    opts?.signal?.throwIfAborted();
+    if (org?.tenant?.tenantId !== tenantId || org.tenant.status !== 'active' || org.supportsStaffingPositionBrief !== true) {
+      throw new ApiClientError(409, {
+        code: 'PROVISIONING_CONFLICT', message: '未能确认当前后台支持入职岗位说明，原参数已保留。请连接兼容后台后重试。',
+      });
+    }
+  }
+
   async addExecutor(
     tenantId: string,
-    { operationKey, departmentId, name, modelProfileId }: AddExecutorInput,
+    { operationKey, departmentId, name, modelProfileId, positionBrief }: AddExecutorInput,
     opts?: RequestOptions,
   ): Promise<AddExecutorResult> {
+    if (positionBrief !== undefined) await this.requireStaffingPositionBrief(tenantId, opts);
     const receipt = await this.requestJson<AddExecutorResult>('POST',
       `/tenants/${encodeURIComponent(tenantId)}/organization/employees`,
-      { operationKey, departmentId, name, modelProfileId }, opts);
+      { operationKey, departmentId, name, modelProfileId, positionBrief }, opts);
     if (!receiptId(receipt?.employeeId) || !receiptId(receipt?.agentId)) throw unconfirmedAddition();
     return { employeeId: receipt.employeeId, agentId: receipt.agentId };
   }
 
   async createDepartment(
     tenantId: string,
-    { operationKey, name, routerName, modelProfileId }: CreateDepartmentInput,
+    { operationKey, name, routerName, modelProfileId, positionBrief }: CreateDepartmentInput,
     opts?: RequestOptions,
   ): Promise<CreateDepartmentResult> {
+    if (positionBrief !== undefined) await this.requireStaffingPositionBrief(tenantId, opts);
     const receipt = await this.requestJson<CreateDepartmentResult>('POST',
       `/tenants/${encodeURIComponent(tenantId)}/organization/departments`,
-      { operationKey, name, routerName, modelProfileId }, opts);
+      { operationKey, name, routerName, modelProfileId, positionBrief }, opts);
     if (!receiptId(receipt?.departmentId) || !receiptId(receipt?.employeeId) || !receiptId(receipt?.agentId)) {
       throw unconfirmedAddition();
     }

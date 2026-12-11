@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import type { AddExecutorInput, ChiefQuotedContextInput, CreateCompanyInput, CreateDepartmentInput } from '../contracts/api';
+import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CreateCompanyInput, type CreateDepartmentInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
@@ -97,10 +97,14 @@ function readStaffingDraft(kind: PendingStaffingDraft['kind']): PendingStaffingD
   const raw = readStoredString(staffingKeys[kind]);
   if (!raw) return null;
   try {
-    const { tenantId, operationKey, departmentId, routerName, name, modelProfileId } = JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    const withPosition = Object.hasOwn(parsed, 'withPosition');
+    const { tenantId, operationKey, departmentId, routerName, name, modelProfileId, positionBrief } =
+      withPosition ? parsed.withPosition : parsed;
     if (![tenantId, operationKey, name, modelProfileId, kind === 'executor' ? departmentId : routerName].every(
-      value => typeof value === 'string' && value.trim() === value && value.length > 0 && !value.includes('\0'))) return null;
-    const base = { tenantId, operationKey, name, modelProfileId };
+      value => typeof value === 'string' && value.trim() === value && value.length > 0 && !value.includes('\0')) ||
+        (withPosition ? !isStaffingPositionBrief(positionBrief) : positionBrief !== undefined)) return null;
+    const base = { tenantId, operationKey, name, modelProfileId, ...(withPosition && { positionBrief }) };
     return kind === 'executor' ? { ...base, kind, departmentId } : { ...base, kind, routerName };
   } catch {
     return null;
@@ -302,15 +306,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   setPendingStaffingDraft: (draft) => {
     const prior = get().pendingStaffingDraft;
-    if (draft && prior) return false;
+    if (draft && (prior || draft.positionBrief !== undefined && !isStaffingPositionBrief(draft.positionBrief))) return false;
     const kind = draft?.kind ?? prior?.kind;
     if (!kind) return true;
     const saved = draft && { tenantId: draft.tenantId, operationKey: draft.operationKey,
       name: draft.name, modelProfileId: draft.modelProfileId,
       ...(draft.kind === 'executor' ? { departmentId: draft.departmentId } : { routerName: draft.routerName }) };
-    if (!writeStoredString(staffingKeys[kind], saved ? JSON.stringify(saved) : null)) return false;
+    // An old Console must not recover a position-bearing intent with its brief silently removed.
+    const record = draft?.positionBrief !== undefined ? { withPosition: { ...saved, positionBrief: draft.positionBrief } } : saved;
+    if (!writeStoredString(staffingKeys[kind], record ? JSON.stringify(record) : null)) return false;
     const recovered = readStaffingDraft('executor') ?? readStaffingDraft('department');
-    if (draft && (recovered?.kind !== kind || recovered.operationKey !== draft.operationKey)) return false;
+    if (draft && (recovered?.kind !== kind || recovered.operationKey !== draft.operationKey ||
+        recovered.positionBrief !== draft.positionBrief)) return false;
     set({ pendingStaffingDraft: recovered });
     return true;
   },

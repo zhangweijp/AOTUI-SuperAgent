@@ -53,6 +53,60 @@ describe('Add Executor', () => {
     } finally { vi.unstubAllGlobals(); vi.resetModules(); }
   });
 
+  it('restores a position-bearing intent and only posts it after fresh scoped capability proof', async () => {
+    const local = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => local.set(key, value),
+      removeItem: (key: string) => local.delete(key),
+    });
+    const positionBrief = '核对原始记录并按行说明差异。\n复核结论须提供来源。';
+    const current = { ...draft, positionBrief }, { kind: _kind, tenantId, ...body } = current;
+    const urlRoot = 'http://127.0.0.1:4000/api/v1/tenants/original%2Fcompany/organization';
+    const attempts: unknown[] = [];
+    const controller = new AbortController();
+    let mode: 'supported' | 'missing' | 'wrong-tenant' | 'invalid' = 'supported';
+    const client = new LocalHumanApiClient('http://127.0.0.1:4000/api/v1', async (url, opts) => {
+      expect(opts?.signal).toBe(controller.signal);
+      if (opts?.method === 'GET') {
+        expect(String(url)).toBe(urlRoot);
+        attempts.push('GET');
+        if (mode === 'invalid') return Response.json({ error: { code: 'VALIDATION_ERROR', message: 'stale' } }, { status: 400 });
+        return Response.json({ tenant: { tenantId: mode === 'wrong-tenant' ? 'other-company' : tenantId, status: 'active' },
+          ...(mode !== 'missing' && { supportsStaffingPositionBrief: true }) });
+      }
+      expect(opts?.method).toBe('POST');
+      expect(String(url)).toBe(urlRoot + '/employees');
+      expect(JSON.parse(String(opts?.body))).toEqual(body);
+      attempts.push(opts?.body);
+      if (attempts.length === 2) throw new Error('lost reply');
+      return Response.json(receipt);
+    });
+    try {
+      vi.resetModules();
+      const { useUiStore } = await import('../src/renderer/stores/ui-preferences');
+      expect(useUiStore.getState().setPendingStaffingDraft(current)).toBe(true);
+      const raw = JSON.parse(local.get('human-console:v1:pending-executor')!);
+      expect(raw).toEqual({ withPosition: { tenantId, ...body } });
+      expect(raw.operationKey).toBeUndefined(); // Previous renderer cannot resubmit it without the brief.
+      await expect(client.addExecutor(tenantId, current, { signal: controller.signal })).rejects.toMatchObject({ code: 'HOST_UNAVAILABLE' });
+      vi.resetModules();
+      const reopened = (await import('../src/renderer/stores/ui-preferences')).useUiStore.getState();
+      expect(reopened.pendingStaffingDraft).toEqual(current);
+      const saved = reopened.pendingStaffingDraft;
+      if (saved?.kind !== 'executor') throw new Error('Original position intent missing');
+      for (const blocked of ['missing', 'wrong-tenant', 'invalid'] as const) {
+        mode = blocked;
+        await expect(client.addExecutor(saved.tenantId, saved, { signal: controller.signal })).rejects
+          .toMatchObject({ code: 'PROVISIONING_CONFLICT' });
+        expect(reopened.pendingStaffingDraft).toEqual(saved);
+      }
+      mode = 'supported';
+      await expect(client.addExecutor(saved.tenantId, saved, { signal: controller.signal })).resolves.toEqual(receipt);
+      expect(attempts).toEqual(['GET', JSON.stringify(body), 'GET', 'GET', 'GET', 'GET', JSON.stringify(body)]);
+    } finally { vi.unstubAllGlobals(); vi.resetModules(); }
+  });
+
   it('does not pretend a draft is durable when local storage rejects the write', async () => {
     vi.stubGlobal('localStorage', {
       getItem: () => null,

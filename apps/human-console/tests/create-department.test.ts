@@ -65,3 +65,49 @@ it('adds exactly one department and Router with the selected model, preserving e
   await expect(client.addExecutor(a.tenantId, { operationKey: intent.operationKey, name:'Should not exist',
     departmentId: saved.departmentId, modelProfileId: model.profileId })).rejects.toMatchObject({ code:'IDEMPOTENCY_CONFLICT' });
 });
+
+it('never sends a brief to a mismatched tenant or after aborting its capability read', async () => {
+  const tenantId = 'scoped-tenant', controller = new AbortController();
+  const body = { ...input, positionBrief: '仅审核部门已授权记录。' };
+  let calls = 0;
+  const client = new LocalHumanApiClient('http://127.0.0.1:4200/api/v1', async (url, opts) => {
+    expect(String(url)).toBe('http://127.0.0.1:4200/api/v1/tenants/scoped-tenant/organization');
+    expect(opts?.method).toBe('GET');
+    calls += 1;
+    if (calls === 2) controller.abort();
+    return Response.json({ tenant: { tenantId: calls === 1 ? 'wrong-company' : tenantId, status: 'active' },
+      supportsStaffingPositionBrief: true });
+  });
+  await expect(client.createDepartment(tenantId, body)).rejects.toMatchObject({ code: 'PROVISIONING_CONFLICT' });
+  await expect(client.createDepartment(tenantId, body, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+  expect(calls).toBe(2);
+});
+
+it('keeps the Router and Executor briefs separate from their editable ordinary Profile and company roster', async () => {
+  const client = new FixtureHumanApiClient();
+  const { companies: [a, b], modelProfiles: [model] } = await client.getBootstrapStatus();
+  const positionBrief = '复核本部门正式成果，不扩张权限。', modelProfileId = model.profileId;
+  const org = await client.getOrganization(a.tenantId);
+  expect(org.supportsStaffingPositionBrief).toBe(true);
+  const intent = { ...input, modelProfileId, positionBrief };
+  for (const invalid of [' ', '测试'.repeat(342), 'bad\0position']) {
+    await expect(client.createDepartment(a.tenantId, { ...intent, positionBrief: invalid })).rejects
+      .toMatchObject({ code: 'VALIDATION_ERROR' });
+  }
+  expect((await client.getOrganization(a.tenantId)).departments).toEqual(org.departments);
+  const created = await client.createDepartment(a.tenantId, intent);
+  await expect(client.createDepartment(a.tenantId, intent)).resolves.toEqual(created);
+  await expect(client.createDepartment(a.tenantId, { ...intent, positionBrief: '新意思' })).rejects
+    .toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  const executor = await client.addExecutor(a.tenantId, { operationKey: 'employee-brief', name: 'Synthetic staff',
+    modelProfileId, departmentId: created.departmentId, positionBrief: '核对具体项目。' });
+  const { profile } = await client.getEmployeeInspector(a.tenantId, created.employeeId);
+  expect(profile).toMatchObject({ positionBrief, bioOrInstructionsSummary: '' });
+  await client.editOrganizationText(a.tenantId, { operationKey: 'ordinary-employee-profile',
+    expectedRevision: profile.profileRevision!, target: { entity_type: 'employee', id: created.employeeId }, text: '普通资料可以编辑。' });
+  expect((await client.getEmployeeInspector(a.tenantId, created.employeeId)).profile)
+    .toMatchObject({ positionBrief, bioOrInstructionsSummary: '普通资料可以编辑。' });
+  expect((await client.getEmployeeInspector(a.tenantId, executor.employeeId)).profile.positionBrief).toBe('核对具体项目。');
+  expect(JSON.stringify(await client.getOrganization(a.tenantId))).not.toContain(positionBrief);
+  await expect(client.getEmployeeInspector(b.tenantId, created.employeeId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+});

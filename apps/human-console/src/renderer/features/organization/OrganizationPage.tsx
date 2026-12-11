@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, MessageCircle, Pencil } from 'lucide-react';
-import type { EditOrganizationTextInput, EmployeeProfileSummary, ModelProfileSummary, SetInitialEmployeeModelInput } from '../../contracts/api';
+import { isStaffingPositionBrief, type EditOrganizationTextInput, type EmployeeProfileSummary, type ModelProfileSummary,
+  type SetInitialEmployeeModelInput } from '../../contracts/api';
 import {
   describeBlockingReason,
   describeHostStatus,
@@ -89,6 +90,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const ready = Boolean(client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active');
   const departments = orgQuery.data?.departments ?? [];
   const canCreateDepartment = ready && orgQuery.data?.canCreateDepartment === true;
+  const supportsPositionBrief = ready && orgQuery.data?.supportsStaffingPositionBrief === true;
   const canRename = ready && orgQuery.data?.canRenameOrganization === true;
   const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
     validRevision(revision) ? { ...currentCompany, revision } : null;
@@ -401,6 +403,15 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                     </div>
                   </div>
 
+                  {employee?.employeeId === activeEmployeeId && isStaffingPositionBrief(employee.positionBrief) && (
+                    <div className="p-4">
+                      <div className="text-[12px]" style={{ color: 'var(--text-tertiary)' }}>入职岗位说明</div>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                        {employee.positionBrief}
+                      </p>
+                    </div>
+                  )}
+
                   {(editableEmployee || inspectorQuery.data.profile.bioOrInstructionsSummary) && (
                     <div className="p-4" style={{ borderColor: 'var(--canvas-hairline)' }}>
                       <div className="flex items-center justify-between text-[12px]" style={{ color: 'var(--text-tertiary)' }}>
@@ -529,7 +540,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
       </section>
       {addingHere && (
         <StaffingDialog key={addingHere.tenantId + ':' + (addingHere.kind === 'executor' ? addingHere.departmentId : 'new-department')}
-          target={addingHere} modelProfiles={modelProfiles}
+          target={addingHere} modelProfiles={modelProfiles} supportsPositionBrief={supportsPositionBrief}
           pending={pendingHere && matchesStaffing(pendingHere, addingHere) ? pendingHere : null}
           canStart={addingHere.kind === 'department' ? canCreateDepartment :
             ready && departments.some(dept => dept.departmentId === addingHere.departmentId && dept.canAddExecutor === true)}
@@ -642,11 +653,12 @@ function InitialModelEditor({ target, modelProfiles, visible, currentControlRevi
   );
 }
 
-function StaffingDialog({ target, modelProfiles, pending, canStart, onClose }: {
+function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPositionBrief, onClose }: {
   target: StaffingTarget;
   modelProfiles: ModelProfileSummary[];
   pending: PendingStaffingDraft | null;
   canStart: boolean;
+  supportsPositionBrief: boolean;
   onClose: () => void;
 }) {
   const { client, getTenantSignal } = useAppRuntime();
@@ -654,10 +666,15 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, onClose }: {
   const [name, setName] = useState(pending?.name ?? '');
   const [routerName, setRouterName] = useState(pending?.kind === 'department' ? pending.routerName : '');
   const [model, setModel] = useState(pending?.modelProfileId ?? '');
+  const [positionBrief, setPositionBrief] = useState(pending?.positionBrief ?? '');
   const [error, setError] = useState<string | null>(null);
   const availableProfiles = modelProfiles.filter(profile => profile.status === 'valid');
   const selectedModel = pending?.modelProfileId ?? model;
   const trimName = name.trim();
+  const selectedBrief = pending ? pending.positionBrief ?? '' : positionBrief;
+  const trimmedBrief = selectedBrief.trim();
+  const validBrief = trimmedBrief === '' || isStaffingPositionBrief(trimmedBrief);
+  const briefUnavailable = Boolean(trimmedBrief && !supportsPositionBrief);
   const usableModel = availableProfiles.some(profile => profile.profileId === selectedModel);
   const isDepartment = target.kind === 'department';
   const validNames = validStaffingName(trimName) && (!isDepartment || validStaffingName(routerName.trim()));
@@ -689,12 +706,18 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, onClose }: {
       }
     },
   });
-  const canSave = !!client && !add.isPending && (Boolean(pending) || canStart && validNames && usableModel);
+  const canSave = !!client && !add.isPending && validBrief && !briefUnavailable &&
+    (Boolean(pending) || canStart && validNames && usableModel);
+  const formStatus = error ?? (briefUnavailable ? '当前后台未确认支持入职岗位说明，原参数不会改动。' :
+    !validBrief ? '岗位说明最多 2,048 个 UTF-8 字节，且不能含空字符。' :
+    pending ? '已保留原参数，可安全重试。' :
+    !canStart ? '当前不可新增，请重新读取团队。' :
+    availableProfiles.length === 0 ? '请先配置可用模型。' : null);
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="staffing-title"
       className="modal-scrim fixed inset-0 z-50 flex items-center justify-center p-6">
-      <GlassSurface variant="sheet" className="w-full max-w-[420px] p-6">
+      <GlassSurface variant="sheet" className="max-h-[90vh] w-full max-w-[420px] overflow-y-auto p-6">
         <h2 id="staffing-title" className="font-display text-[17px] font-semibold">{isDepartment ? '新建部门' : '新增执行员工'}</h2>
         <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
           {target.kind === 'executor' ? target.departmentName : '同时新建一名部门主管。'}
@@ -705,7 +728,8 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, onClose }: {
           if (!canSave || ui.activeTenantId !== target.tenantId) return;
           const saved = ui.pendingStaffingDraft;
           if (saved && !matchesStaffing(saved, target)) return;
-          const base = { tenantId: target.tenantId, name: trimName, modelProfileId: selectedModel };
+          const base = { tenantId: target.tenantId, name: trimName, modelProfileId: selectedModel,
+            ...(trimmedBrief && { positionBrief: trimmedBrief }) };
           const draft: PendingStaffingDraft = saved ?? (target.kind === 'department'
             ? { ...base, kind: 'department', routerName: routerName.trim(), operationKey: createOperationKey() }
             : { ...base, kind: 'executor', departmentId: target.departmentId, operationKey: createOperationKey() });
@@ -742,10 +766,22 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, onClose }: {
                 <option key={profile.profileId} value={profile.profileId}>{profile.label}（{profile.modelId}）</option>)}
             </select>
           </div>
-          {(error || pending || !canStart || availableProfiles.length === 0) && (
-            <p role={error ? 'alert' : 'status'} className="text-[12px]"
-              style={{ color: error ? 'var(--state-danger)' : 'var(--text-secondary)' }}>
-              {error ?? (pending ? '已保留原参数，可安全重试。' : !canStart ? '当前不可新增，请重新读取团队。' : '请先配置可用模型。')}
+          {(Boolean(trimmedBrief) || supportsPositionBrief && !pending) && (
+            <div>
+              <label htmlFor="staffing-position-brief" className="mb-1 block text-[12px] font-medium">岗位说明（选填）</label>
+              <textarea id="staffing-position-brief" rows={3} aria-describedby="staffing-position-hint" aria-invalid={!validBrief}
+                className="apple-input w-full resize-y px-3 py-2 text-[13px] disabled:opacity-60"
+                value={selectedBrief} disabled={Boolean(pending) || !canStart || !supportsPositionBrief}
+                onChange={event => setPositionBrief(event.currentTarget.value)} />
+              <p id="staffing-position-hint" className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                仅在新增时设置，用于说明工作职责，不授予权限。请勿填写密钥或机密资料。
+              </p>
+            </div>
+          )}
+          {formStatus && (
+            <p role={error || !validBrief ? 'alert' : 'status'} className="text-[12px]"
+              style={{ color: error || !validBrief ? 'var(--state-danger)' : 'var(--text-secondary)' }}>
+              {formStatus}
             </p>
           )}
           <div className="flex justify-end gap-2 pt-2">
