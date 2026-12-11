@@ -20,3 +20,8 @@
 .DS_Store
 .idea/
 .vscode/
+
+# Local desktop builds.
+/release/
+/apps/office-app/dist/
+/apps/human-console/out/

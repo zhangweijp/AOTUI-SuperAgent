@@ -6,8 +6,7 @@
 - Platform: https://github.com/zhangweijp/AgentOrientedTUI.
 - Product consumes exact published AOTUI versions from the root pnpm workspace.
 - Initial repository setup and full local Memory migration are complete; .env and .tmp are ignored by Git.
-- Current implementation stage: IM00 engineering baseline, followed by IM01 Host storage/identity and parallel platform IM02 work.
-- No Host, Office C0 or real three-Agent implementation is claimed complete.
+- The desktop bundle runs the product Host and Office with three employee identities. The integration report tracks the real model journey and the remaining formal acceptance gates. [Mac desktop and C0 acceptance](delivery/validation/desktop-c0.md)
 
 ## Architecture and decisions
 
@@ -49,8 +48,23 @@ P01 is copied here for product implementation convenience. Its authoritative con
 - [Carbon R3 Review](delivery/review-carbon-r3.md)
 - [Memory Migration Provenance](../apps/memory-app/migration/PROVENANCE.md)
 
+## Human Console · local Desktop App
+
+- [D05 Architecture](delivery/05-human-console-architecture.md)
+- [D06 Journeys and Wireframes](delivery/06-human-console-journeys-and-wireframes.md)
+- [Owner Alignment](delivery/human-console-owner-alignment.md) — current review disposition.
+- [API and Isolation Boundary Contract](delivery/contracts/human-console-api-and-boundary.md)
+- [Frontend Architecture](delivery/human-console-frontend-architecture.md) — Electron + React 19 + Liquid Glass × Vercel Geist architecture.
+- [Design System](delivery/human-console-design.md) — normative tokens, glass layering, WCAG AA contrast & Geist typography.
+- [Product Truth](delivery/human-console-product.md) — users, boundaries, and fail-closed principles.
+- [Application Architect R1 (historical)](delivery/review-human-console-application-architect-r1.md)
+
+Human Console design, source, and tests live in [apps/human-console/](../apps/human-console/README.md); live macOS UI captures live under [delivery/validation/human-console-ui/](delivery/validation/human-console-ui/).
+
+
 ## Product directories
 
 - super-agent-host/: generic Host implementation, starting with IM01.
 - apps/office-app/: All-in-One Office, C0 begins at IM06.
+- apps/human-console/: local Electron desktop frontend and Apple Liquid Glass integration.
 - apps/memory-app/: fully migrated Memory App, including local-only benchmark artifacts.
