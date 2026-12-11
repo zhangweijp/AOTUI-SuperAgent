@@ -50,6 +50,14 @@ function validSeedText(value) {
   return typeof value === 'string' && Buffer.byteLength(value) <= 8192 && !value.includes('\0');
 }
 
+function memoryInput(memoryEnabled) {
+  if (memoryEnabled === undefined) return {};
+  if (memoryEnabled !== false) throw apiError('VALIDATION_ERROR', 'Omit the default Memory selection or explicitly opt out.');
+  return { memoryEnabled: false };
+}
+
+const staffingApps = input => input.memoryEnabled === false ? ['office'] : standardApps;
+
 function employeeSeeds(allocation) {
   // An interrupted legacy operation must replay the original bytes, not the current defaults.
   if (!Object.hasOwn(allocation, 'employeeSeeds')) {
@@ -122,10 +130,14 @@ export function createCompanies({ store, office, vault, events }) {
     const { modelProfileId } = input;
     const name = creatingDepartment ? input.routerName : input.name;
     const departmentId = creatingDepartment ? department?.departmentId : input.departmentId;
-    if (![employeeId, agentId, desktopId, departmentId, ...standardApps.flatMap(id => {
-      const binding = applications?.[id];
-      return [binding?.incarnationId, binding?.grantId, binding?.principalId];
-    })].every(value => typeof value === 'string' && value) || !validSeedText(instructions) || !instructions.trim() || !validSeedText(profile) ||
+    const appIds = staffingApps(input);
+    if ((Object.hasOwn(input,'memoryEnabled') && input.memoryEnabled !== false) || !applications ||
+      Object.keys(applications).length !== appIds.length || !appIds.every(id => {
+        const binding = Object.hasOwn(applications,id) && applications[id];
+        return binding && Object.keys(binding).length === 3 && [binding.incarnationId,binding.grantId,binding.principalId]
+          .every(value => typeof value === 'string' && value);
+      }) || ![employeeId, agentId, desktopId, departmentId].every(value => typeof value === 'string' && value) ||
+      !validSeedText(instructions) || !instructions.trim() || !validSeedText(profile) ||
       (creatingDepartment && (department?.name !== input.name || !validSeedText(department?.overview)))) {
       throw apiError('PROVISIONING_CONFLICT', '增员记录无效，请核对原操作。');
     }
@@ -147,8 +159,10 @@ export function createCompanies({ store, office, vault, events }) {
       }
       if (!creatingDepartment) await checkDepartment(tenantId, departmentId);
       validateProfiles({ modelProfileId });
+      if (input.memoryEnabled === false && store.getInstallation(agentId,'memory'))
+        throw apiError('PROVISIONING_CONFLICT', 'The original staffing allocation must not have Memory.');
       const agent = { tenantId, agentId, desktopId, name, instructions, modelProfileId };
-      for (const installationId of standardApps) {
+      for (const installationId of appIds) {
         const {incarnationId,grantId,principalId}=applications[installationId];
         const installed = store.ensureAgentBinding({ ...agent, incarnationId, grantId, principalId, installationId, appDefinitionId: installationId });
         if (!installed.enabled || installed.grantStatus !== 'active') throw apiError('PROVISIONING_CONFLICT', 'The original installation is not currently authorized.');
@@ -171,7 +185,7 @@ export function createCompanies({ store, office, vault, events }) {
       if (kind === 'executor') await checkDepartment(tenantId, input.departmentId);
       validateProfiles(input);
     }
-    const applications = Object.fromEntries(standardApps.map(id =>
+    const applications = Object.fromEntries(staffingApps(input).map(id =>
       [id, {incarnationId: randomUUID(), grantId: randomUUID(), principalId: randomUUID()}]));
     const role = kind === 'department' ? 'router' : 'executor';
     const plan = store.reserveStaffing(kind, tenantId, operationKey, input, {
@@ -266,16 +280,16 @@ export function createCompanies({ store, office, vault, events }) {
       }
       return inProgress.get(operationKey);
     },
-    addExecutor({ tenantId }, _q, { operationKey, name, departmentId, modelProfileId, positionBrief }) {
+    addExecutor({ tenantId }, _q, { operationKey, name, departmentId, modelProfileId, positionBrief, memoryEnabled }) {
       return staff('executor', tenantId, operationKey, {
         name: textField(name, 'employee name', 200), departmentId: textField(departmentId, 'department ID', 256),
-        modelProfileId: textField(modelProfileId, 'model profile ID'), ...positionInput(positionBrief),
+        modelProfileId: textField(modelProfileId, 'model profile ID'), ...positionInput(positionBrief), ...memoryInput(memoryEnabled),
       });
     },
-    createDepartment({ tenantId }, _q, { operationKey, name, routerName, modelProfileId, positionBrief }) {
+    createDepartment({ tenantId }, _q, { operationKey, name, routerName, modelProfileId, positionBrief, memoryEnabled }) {
       return staff('department', tenantId, operationKey, {
         name: textField(name, 'department name', 200), routerName: textField(routerName, 'supervisor name', 200),
-        modelProfileId: textField(modelProfileId, 'model profile ID'), ...positionInput(positionBrief),
+        modelProfileId: textField(modelProfileId, 'model profile ID'), ...positionInput(positionBrief), ...memoryInput(memoryEnabled),
       });
     },
     provisioning({ operationKey }) {
