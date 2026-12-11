@@ -99,11 +99,11 @@ function journal(space) {
     close() { office.close(); host.close(); },
     role(tenant,employeeId,agentId) {
       const employee=office.prepare('SELECT role,profile,agent_id agentId FROM employees WHERE tenant_id=? AND employee_id=?').get(tenant,employeeId);
-      const agent=host.prepare('SELECT instructions,controlRevision FROM agents WHERE tenantId=? AND agentId=?').get(tenant,agentId);
+      const agent=host.prepare('SELECT instructions,controlRevision,modelProfileId FROM agents WHERE tenantId=? AND agentId=?').get(tenant,agentId);
       return {employee,agent};
     },
     acceptedInput(requestId) {
-      return host.prepare('SELECT c.inputDigest,c.inputBytes FROM modelRequests q JOIN modelAttempts c '+
+      return host.prepare('SELECT q.modelProfileId,c.inputDigest,c.inputBytes FROM modelRequests q JOIN modelAttempts c '+
         "ON c.requestId=q.requestId AND c.attemptOrdinal=q.acceptedAttempt WHERE q.requestId=? AND q.status='accepted'").get(requestId);
     },
     notifications(tenant,employeeId,taskId) {
@@ -136,15 +136,31 @@ test('a cold Chief opens the original submitted root from its covered Office not
     const dir=await realpath(await mkdtemp(join(tmpdir(),'aotui-normal-review-')));
     const space=join(dir,'space'), descriptor=join(dir,'endpoint.json');
     const model=scriptedActors(), {chief,router,executor}=model;
+    const destinations=new WeakMap(), fixtureKey=slot=>'loopback-normal-journey-'+slot;
+    model.server.prependListener('request',(req,res)=>{
+      const slot=req.url.split('/')[1];
+      destinations.set(res,{path:req.url,credentialMatched:req.headers.authorization==='Bearer '+fixtureKey(slot)});
+    });
     let processHost,ledger,stage='startup';
     try {
       await new Promise(resolve=>model.server.listen(0,'127.0.0.1',resolve));
       provisionHostSpace(space);
       processHost=await launch(space,descriptor);
-      const {profile}=await processHost.api('system/model-profiles',{operationKey:'profile',providerId:'compatible',modelId:'fixture',
-        apiKey:'loopback-normal-journey',baseURL:'http://127.0.0.1:'+model.server.address().port+'/v1'});
+      const profiles=Object.fromEntries(await Promise.all(['chief','router','executor'].map(async slot=>{
+        const {profile}=await processHost.api('system/model-profiles',{operationKey:'profile-'+slot,providerId:'compatible',
+          modelId:'fixture-'+slot,apiKey:fixtureKey(slot),baseURL:'http://127.0.0.1:'+model.server.address().port+'/'+slot+'/v1'});
+        return [slot,profile.profileId];
+      })));
+      const assertModelRoute=(slot,packet,input)=>{
+        assert.equal(input?.modelProfileId,profiles[slot],slot+' committed profile');
+        assert.equal(input?.inputDigest,packet.inputDigest);
+        assert.equal(input?.inputBytes,packet.inputBytes);
+        assert.equal(packet.wire.model,'fixture-'+slot,slot+' model in the actual request');
+        assert.deepEqual(destinations.get(packet.res),{path:'/'+slot+'/v1/chat/completions',credentialMatched:true});
+      };
       const company=await processHost.api('companies',{operationKey:'company',name:'Normal invoice review',overview:'Authorized synthetic purchases',
-        departmentName:'Accounts payable',employeeNames:{chief:'Chief',router:'Router',executor:'Executor'},modelProfileId:profile.profileId});
+        departmentName:'Accounts payable',employeeNames:{chief:'Chief',router:'Router',executor:'Executor'},modelProfileId:profiles.router,
+        roleModelProfileIds:{chief:profiles.chief,executor:profiles.executor}});
       assert.equal(company.status,'ready');
       const request=(path,body)=>processHost.api('tenants/'+company.tenantId+'/'+path,body);
       const detail=id=>request('tasks/'+id);
@@ -273,15 +289,15 @@ test('a cold Chief opens the original submitted root from its covered Office not
       // operation, covered D member and actual wire only after both real launches have exited.
       stage='join the two original ledgers and captured model send after the real Host exits';
       ledger=journal(space);
-      const firstRolePackets=[[chiefId,chiefWire,openedOwner],[routerId,routerWire,openedDepartmentWork],
-        [executorId,executorWire,openedEmployeeWork]].map(([identity,packet,tool])=>{
+      const firstRolePackets=[['chief',chiefId,chiefWire,openedOwner],['router',routerId,routerWire,openedDepartmentWork],
+        ['executor',executorId,executorWire,openedEmployeeWork]].map(([slot,identity,packet,tool])=>{
         const {employee,agent}=ledger.role(company.tenantId,identity.employeeId,identity.agentId);
         assert.equal(employee.role,identity.role);
         assert.equal(employee.agentId,identity.agentId);
         assert.equal(employee.profile,'');
         const input=ledger.acceptedInput(ledger.dispatch(identity.agentId,tool.tool_call_id).requestId);
-        assert.equal(input?.inputDigest,packet.inputDigest);
-        assert.equal(input?.inputBytes,packet.inputBytes);
+        assert.equal(agent.modelProfileId,profiles[slot],slot+' durable agent binding');
+        assertModelRoute(slot,packet,input);
         assert.equal(agent.controlRevision,identity.operationalControl.controlRevision);
         return {packet,instructions:agent.instructions.trim()};
       });
@@ -307,6 +323,7 @@ test('a cold Chief opens the original submitted root from its covered Office not
       const member=ledger.member(chiefId.agentId,origin);
       assert.equal(member?.status,'HandedOff'); assert.equal(member?.covered,1); assert.equal(member?.requestStatus,'accepted');
       assert.equal(member.modelRequestId,waking.requestId); assert.equal(member.inputDigest,wire.inputDigest); assert.equal(member.inputBytes,wire.inputBytes);
+      assertModelRoute('chief',wire,ledger.acceptedInput(waking.requestId));
       assert.notEqual(waking.instanceId,previous.instanceId); assert.notEqual(waking.resourceRunId,previous.resourceRunId);
       assert.equal(waking.incarnationId,previous.incarnationId); assert.equal(waking.grantId,previous.grantId);
       assert.equal(ledger.dispatch(chiefId.agentId,review.tool_call_id).instanceId,waking.instanceId);
