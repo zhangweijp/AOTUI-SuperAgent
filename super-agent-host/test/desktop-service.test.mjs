@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { openOfficeService } from '@aotui/office-app/service';
+import { createCompanies } from '../src/human-api/companies.mjs';
+import { startHostProcess } from '../src/launcher/index.mjs';
+import { modelKeyFiles } from '../src/model/profiles.mjs';
+import { openHostFromParent, provisionHostSpace } from '../src/storage/index.mjs';
 
 const launcher = fileURLToPath(new URL('../src/desktop-launch.mjs', import.meta.url));
 
@@ -29,6 +36,138 @@ async function start(parent) {
   } catch(e) {child.kill(); await exit; throw e;}
 }
 
+
+const fixtureMode='provisioning-replay-fixture', owner='human:local';
+const roles={chief:'chief',router:'department_router',executor:'executor'};
+const slots=Object.keys(roles);
+// The independent compatibility fixture pins the exact inputs already digested by the previous Office release.
+const legacyInstructions={
+  chief: "你是 Chief Router，代表公司对接所有者。阅读原私聊的目标、执行范围和获准使用的材料。所有者要求你亲自办理时，由你完成并在原私聊给出成果；指定负责人或限制转交时，遵从该安排。其余工作由你判断是否委托部门。委托时，从提出目标的那条人类消息建立根任务。验收时逐项核对原请求；若只收到了目录、摘要或完成承诺，向部门说明还需补齐什么。通过后，把请求人能直接使用的成果正式交付到原私聊。公司主动发起的事务可以建内部根任务。",
+  router: "你负责部门。根据任务拆分工作，逐项对照验收要求和获准使用的来源审查员工成果。关键结论应能追溯到具体单据、记录或其他原始依据。依据不够时向员工指出缺项并退回修订。验收后提交部门自己的判断，同时附上请求人要使用的成果正文或可直接打开的成品。上级应能凭该提交核验结论、使用成果。",
+  executor: "你是执行员工。阅读当前任务的要求和版本，用获准使用的材料完成交付。把关键结论与具体来源编号、记录或可核查的位置写在一起，并说明待确认事项。在同一任务中提交成果和修订。",
+};
+const legacySeeds=Object.fromEntries(slots.map(slot=>[slot,{instructions:legacyInstructions[slot],profile:legacyInstructions[slot]}]));
+const savedSeeds=Object.fromEntries(slots.map(slot=>[slot,{instructions:`  Earlier trusted ${slot} guidance.  `,
+  profile:slot==='router'?'  Earlier ordinary profile.  ':''}]));
+const toBody=(input,operationKey)=>({...input,operationKey});
+const installIds=['memory','office'];
+
+async function provisioningReplayFixture(root,phase) {
+  const store=await openHostFromParent(root);
+  let office;
+  try {
+    office=await openOfficeService({dbPath:join(root,'office.sqlite'),spaceId:store.spaceId,hostEpoch:store.hostEpoch,launchId:store.launchId});
+    const vault=modelKeyFiles(root), events={invalidate(){}};
+    const companies=createCompanies({store,office,vault,events});
+    if (phase==='prepare') {
+      const {profile}=companies.modelProfile(null,null,{operationKey:'fixture-profile',providerId:'fixture-local',modelId:'test-model',
+        baseURL:'http://127.0.0.1:1/v1',apiKey:'synthetic-provisioning-fixture'});
+      const input={name:'复核公司',overview:'仅限合成材料',departmentName:'交付部',modelProfileId:profile.profileId,
+        employeeNames:{chief:'乔',router:'林',executor:'元'}};
+
+      let committedBeforeAck=false;
+      const loseAck=createCompanies({store,vault,events,office:{...office,async provisionTenant(request) {
+        const {allocation,stage}=store.getProvisioning(owner,request.operationKey);
+        assert.equal(stage,null);
+        const seeds=allocation.employeeSeeds;
+        assert.deepEqual(Object.keys(seeds).sort(),slots.slice().sort());
+        assert.equal(new Set(slots.map(slot=>seeds[slot].instructions)).size,3);
+        for(const slot of slots) {
+          assert.ok(seeds[slot].instructions.trim());
+          assert.equal(seeds[slot].profile,'');
+          const row=request.employees.find(employee=>employee.role===roles[slot]);
+          assert.equal(row.employeeId,allocation.employees[slot].employeeId);
+          assert.equal(row.profile,'');
+        }
+        assert.deepEqual(store.listAgents(allocation.tenantId),[]);
+        await office.provisionTenant(request);
+        committedBeforeAck=true;
+        throw new Error('Fixture lost the committed Office reply');
+      }}});
+      const first=await loseAck.createCompany(null,null,toBody(input,'fresh'));
+      assert.equal(committedBeforeAck,true,'Office must commit using a persisted seed before the lost reply');
+      assert.equal(first.status,'unknown');
+      assert.equal(first.stage,null);
+
+      for (const [key,seeds] of [['legacy',undefined],['saved',savedSeeds],['invalid',null]]) {
+        const tenantId=randomUUID(), departmentId=randomUUID();
+        const employees=Object.fromEntries(slots.map(slot=>[slot,{employeeId:randomUUID(),agentId:randomUUID(),desktopId:randomUUID()}]));
+        const allocation={tenantId,departmentId,employees,...(seeds!==undefined?{employeeSeeds:seeds}:{})};
+        store.beginProvisioning({principalId:owner,operationKey:key,input,allocation});
+        if (key==='invalid') continue;
+        await office.provisionTenant({operationKey:key,tenant:{tenantId,name:input.name,overview:input.overview},
+          department:{departmentId,name:input.departmentName,overview:''},employees:slots.map(slot=>({
+            employeeId:employees[slot].employeeId,agentId:employees[slot].agentId,name:input.employeeNames[slot],
+            role:roles[slot],profile:(seeds??legacySeeds)[slot].profile,departmentId:slot==='chief'?null:departmentId,
+          }))});
+        if (key==='saved') {
+          store.advanceProvisioning({principalId:owner,operationKey:key,stage:'tenant_allocated'});
+          // One previously issued binding must survive a retry that completes the other employees.
+          store.ensureAgentBinding({...employees.chief,tenantId,name:input.employeeNames.chief,modelProfileId:input.modelProfileId,
+            instructions:savedSeeds.chief.instructions,installationId:'office',appDefinitionId:'office'});
+        }
+      }
+    } else {
+      for (const key of ['fresh','legacy','saved','invalid']) {
+        const {input,allocation,stage}=store.getProvisioning(owner,key);
+        const {tenantId,departmentId,employees}=allocation;
+        const existing=store.getInstallation(employees.chief.agentId,'office');
+        const body=toBody(input,key);
+        const result=await companies.createCompany(null,null,body);
+        assert.equal(result.tenantId,tenantId);
+        assert.deepEqual(store.getProvisioning(owner,key).allocation,allocation);
+        if (key==='invalid') {
+          assert.equal(result.status,'failed');
+          assert.equal(result.stage,stage);
+          assert.equal(result.error.code,'PROVISIONING_CONFLICT');
+          assert.equal(result.error.retryable,false);
+          await assert.rejects(office.readOrganization(tenantId),{code:'NOT_FOUND'});
+          assert.deepEqual(store.listAgents(tenantId),[]);
+          assert.equal((await companies.createCompany(null,null,body)).status,'failed');
+          continue;
+        }
+        assert.equal(result.status,'ready',JSON.stringify(result));
+        assert.equal(result.stage,'office_ready');
+        const org=await office.readOrganization(tenantId);
+        assert.deepEqual(org.departments.map(row=>row.departmentId),[departmentId]);
+        assert.equal(org.employees.length,3);
+        assert.equal(store.listAgents(tenantId).length,3);
+        const bindings=slots.map(slot=>{
+          const {employeeId,agentId,desktopId}=employees[slot];
+          const seed=(allocation.employeeSeeds??legacySeeds)[slot];
+          const {role,profile,agentId:officeAgent}=org.employees.find(row=>row.employeeId===employeeId);
+          assert.deepEqual({role,profile,officeAgent},{role:roles[slot],profile:seed.profile,officeAgent:agentId});
+          const agent=store.getAgent(agentId);
+          assert.equal(agent.desktopId,desktopId);
+          assert.equal(agent.instructions,seed.instructions);
+          assert.deepEqual(store.listInstallations(agentId).map(row=>row.installationId).sort(),installIds);
+          return installIds.map(installationId=>{
+            const grant=store.getInstallation(agentId,installationId);
+            assert.equal(grant.grantStatus,'active');
+            assert.ok(grant.grantId&&grant.incarnationId);
+            return [grant.grantId,grant.incarnationId];
+          });
+        });
+        if (key==='saved') {
+          assert.ok(existing,'the earlier Office binding must genuinely exist');
+          assert.deepEqual(bindings[0][1],[existing.grantId,existing.incarnationId]);
+        }
+        assert.equal((await companies.createCompany(null,null,body)).status,'ready');
+        assert.deepEqual(slots.map(slot=>installIds.map(installationId=>{
+          const grant=store.getInstallation(employees[slot].agentId,installationId);
+          return [grant.grantId,grant.incarnationId];
+        })),bindings);
+      }
+    }
+  } finally {
+    try { await office?.close(); } finally { store.close(); }
+  }
+}
+
+if(process.argv[2]===fixtureMode) {
+  try { await provisioningReplayFixture(process.argv[3],process.argv[4]); }
+  finally { process.disconnect(); }
+} else {
 test('blank desktop launch, provision replay, tenant isolation, Chief DM and reopen use durable stores', {timeout:45000}, async()=>{
   const parent=await realpath(await mkdtemp(join(tmpdir(),'aotui-first-use-')));
   let server;
@@ -76,3 +215,24 @@ test('blank desktop launch, provision replay, tenant isolation, Chief DM and reo
     assert.equal((await server.call(url+'governance/host')).data.agents.find(a=>a.role==='chief').pendingAttentionCount,1);
   } finally {try {await server?.close();} finally {await rm(parent,{recursive:true,force:true});}}
 });
+
+test('company seeds survive Office commit before the Host acknowledgement and reopen', {timeout:45000}, async()=>{
+  const parent=await realpath(await mkdtemp(join(tmpdir(),'aotui-provisioning-replay-')));
+  const root=join(parent,'space'), entry=fileURLToPath(import.meta.url);
+  let run;
+  try {
+    provisionHostSpace(root);
+    for (const phase of ['prepare','resume']) {
+      run=startHostProcess({root,entry,args:[fixtureMode,root,phase],stdio:['ignore','ignore','pipe','ipc']});
+      let diagnostics='';
+      run.child.stderr.on('data',chunk=>{diagnostics=(diagnostics+chunk).slice(-6000);});
+      const exit=await run.exited;
+      assert.equal(exit.code,0,`${phase}: ${diagnostics}`);
+      run=undefined;
+    }
+  } finally {
+    if(run&&run.child.exitCode===null&&run.child.signalCode===null){run.child.kill('SIGKILL');await run.exited;}
+    await rm(parent,{recursive:true,force:true});
+  }
+});
+}
