@@ -1,4 +1,5 @@
 export const SCHEMA_VERSION = 5;
+export const CALENDAR_SCHEMA_VERSION = 6;
 
 export const GRANT_HISTORY = `
 CREATE TABLE revoked_installation_grants (
@@ -13,6 +14,27 @@ CREATE TABLE revoked_installation_grants (
   FOREIGN KEY (tenant_id, employee_id, installation_id, incarnation_id)
     REFERENCES installations(tenant_id, employee_id, installation_id, incarnation_id)
 ) STRICT;
+`;
+
+const outboxSchema = (calendar: boolean) => `
+CREATE TABLE outbox (
+  request_id TEXT PRIMARY KEY NOT NULL,
+  tenant_id TEXT NOT NULL,
+  employee_id TEXT NOT NULL,
+  installation_id TEXT NOT NULL,
+  incarnation_id TEXT NOT NULL,
+  grant_id TEXT NOT NULL,
+  home_projection_seq INTEGER NOT NULL,
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('message', 'task'${calendar ? ", 'reminder'" : ''})),
+  subject_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  accepted_at INTEGER,
+  handed_off_at INTEGER,
+  FOREIGN KEY (tenant_id, employee_id, installation_id, incarnation_id)
+    REFERENCES installations(tenant_id, employee_id, installation_id, incarnation_id)
+) STRICT;
+CREATE INDEX pending_outbox ON outbox(created_at, request_id) WHERE accepted_at IS NULL;
+CREATE INDEX outbox_source ON outbox(tenant_id, subject_type, subject_id, employee_id);
 `;
 
 export const SCHEMA = `
@@ -302,22 +324,41 @@ CREATE TABLE operation_receipts (
   PRIMARY KEY (tenant_id, principal, operation_key)
 ) STRICT;
 
-CREATE TABLE outbox (
-  request_id TEXT PRIMARY KEY NOT NULL,
+${outboxSchema(false)}
+`;
+
+export const CALENDAR_MIGRATION = `
+CREATE TABLE reminders (
   tenant_id TEXT NOT NULL,
+  reminder_id TEXT NOT NULL,
   employee_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
   installation_id TEXT NOT NULL,
   incarnation_id TEXT NOT NULL,
   grant_id TEXT NOT NULL,
-  home_projection_seq INTEGER NOT NULL,
-  subject_type TEXT NOT NULL CHECK (subject_type IN ('message', 'task')),
-  subject_id TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  accepted_at INTEGER,
-  handed_off_at INTEGER,
+  trigger_at INTEGER NOT NULL,
+  note TEXT NOT NULL,
+  source_task_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('scheduled', 'due', 'acknowledged', 'cancelled')),
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  PRIMARY KEY (tenant_id, reminder_id),
   FOREIGN KEY (tenant_id, employee_id, installation_id, incarnation_id)
-    REFERENCES installations(tenant_id, employee_id, installation_id, incarnation_id)
+    REFERENCES installations(tenant_id, employee_id, installation_id, incarnation_id),
+  FOREIGN KEY (tenant_id, source_task_id) REFERENCES tasks(tenant_id, task_id)
 ) STRICT;
-CREATE INDEX pending_outbox ON outbox(created_at, request_id) WHERE accepted_at IS NULL;
-CREATE INDEX outbox_source ON outbox(tenant_id, subject_type, subject_id, employee_id);
+CREATE INDEX scheduled_reminders ON reminders(trigger_at, tenant_id, reminder_id) WHERE status = 'scheduled';
+CREATE INDEX owner_reminders ON reminders(tenant_id, employee_id, trigger_at, reminder_id);
+
+ALTER TABLE outbox RENAME TO outbox_v5;
+DROP INDEX pending_outbox;
+DROP INDEX outbox_source;
+${outboxSchema(true)}
+INSERT INTO outbox
+ (request_id, tenant_id, employee_id, installation_id, incarnation_id, grant_id,
+  home_projection_seq, subject_type, subject_id, created_at, accepted_at, handed_off_at)
+SELECT request_id, tenant_id, employee_id, installation_id, incarnation_id, grant_id,
+ home_projection_seq, subject_type, subject_id, created_at, accepted_at, handed_off_at
+FROM outbox_v5;
+DROP TABLE outbox_v5;
+CREATE UNIQUE INDEX one_reminder_occurrence ON outbox(tenant_id, subject_id) WHERE subject_type = 'reminder';
 `;

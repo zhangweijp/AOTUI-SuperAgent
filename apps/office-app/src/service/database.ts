@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import type { EmployeeRole, OfficeWorkerBinding } from '../contracts.js';
-import { GRANT_HISTORY, SCHEMA, SCHEMA_VERSION } from './schema.js';
+import { CALENDAR_MIGRATION, CALENDAR_SCHEMA_VERSION, GRANT_HISTORY, SCHEMA, SCHEMA_VERSION } from './schema.js';
 
 export const HUMAN = 'human';
 export const employeePrincipal = (employeeId: string) => 'employee:' + employeeId;
@@ -82,7 +82,7 @@ interface OperationReplay<T> {
 export class OfficeDb {
   private readonly database: Database.Database;
 
-  constructor(path: string, readonly now: () => number = Date.now) {
+  constructor(path: string, readonly now: () => number = Date.now, readonly calendarEnabled = false) {
     this.database = new Database(path, { timeout: 5000 });
     try {
       this.database.pragma('locking_mode = NORMAL');
@@ -96,10 +96,11 @@ export class OfficeDb {
           'Office storage could not establish its required SQLite settings.');
       }
       this.write(() => {
+        const supportedVersion = calendarEnabled ? CALENDAR_SCHEMA_VERSION : SCHEMA_VERSION;
         const version = this.database.pragma('user_version', { simple: true });
-        requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 && version <= SCHEMA_VERSION,
+        requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 && version <= supportedVersion,
           'OFFICE_SCHEMA_VERSION',
-          'Office storage uses an unsupported schema version.');
+          'Office storage uses an unsupported schema version for this startup configuration.');
         if (version === 0) {
           this.database.exec(SCHEMA);
         }
@@ -120,7 +121,8 @@ export class OfficeDb {
         }
         if (version > 0 && version < 5)
           this.database.exec('ALTER TABLE tenants ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)');
-        if (version !== SCHEMA_VERSION) this.database.pragma('user_version = ' + SCHEMA_VERSION);
+        if (calendarEnabled && version < CALENDAR_SCHEMA_VERSION) this.database.exec(CALENDAR_MIGRATION);
+        if (version !== supportedVersion) this.database.pragma('user_version = ' + supportedVersion);
       });
     } catch (error) {
       this.database.close();
@@ -173,7 +175,7 @@ export class OfficeDb {
     }
   }
 
-  enqueue(tenantId: string, employeeId: string, kind: 'task' | 'message', subjectId: string): void {
+  enqueue(tenantId: string, employeeId: string, kind: 'task' | 'message' | 'reminder', subjectId: string): void {
     const employee = this.employee(tenantId, employeeId);
     const installation = this.installation(tenantId, employeeId);
     requireOffice(installation, 'INSTALLATION_UNAVAILABLE', 'The recipient has no current Office installation.');
