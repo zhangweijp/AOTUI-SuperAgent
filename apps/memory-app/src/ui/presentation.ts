@@ -14,9 +14,9 @@ Persistent knowledge for future tasks, with selective recall and resident knowle
 ## How to use
 
 - **Recall:** Use MemoryHome search when previous knowledge, experience or decisions could help. Review SearchResults. If the visible information is sufficient for an answer, use it directly; otherwise use SearchResults read on the relevant candidates to open RecalledMemories. Read content by default; request full metadata only when needed.
-- **Write:** Create reusable knowledge in MemoryHome when the user asks you to remember something or you learn something worth retaining. Search for related knowledge if duplication or conflict is likely.
+- **Write:** Create reusable knowledge in MemoryHome when the user asks you to remember something or you learn something worth retaining. Include a brief reason why it will help future work. Search for related knowledge if duplication or conflict is likely.
 - **Update:** To correct or enrich stored knowledge, search for the existing memory, then read the selected candidate to bring it into RecalledMemories. Its update tool becomes available there. If the memory is already in RecalledMemories or ResidentMemories, update it directly in that View. Do not create a duplicate merely because update is not available in SearchResults.
-- **Forget:** Only when permanent deletion is intended and authorized. For a record, recall the target if needed and use forget in its RecalledMemories or ResidentMemories View. This deletes only that record, not copies of its knowledge elsewhere. If the user authorizes forgetting knowledge, search related records (including keywords and aliases), inspect their full details as needed, forget only authorized target records and update remaining records to remove only the authorized knowledge from content, keywords and sources. Preserve unrelated facts and record identities; update mixed records rather than delete unrelated knowledge. Verify affected records and search again. Search is bounded and sources are not indexed, so an empty search alone does not prove complete removal. Report remaining uncertainty without repeating the forgotten knowledge. Do not widen a record-only request to other records without authorization. This memory space does not include independent conversation history.
+- **Forget:** Only when permanent deletion is intended and authorized. For a record, recall the target if needed and use forget in its RecalledMemories or ResidentMemories View. This deletes only that record, not copies of its knowledge elsewhere. If the user authorizes forgetting knowledge, search related records (including keywords and aliases), inspect their full details as needed, forget only authorized target records and update remaining records to remove only the authorized knowledge from content, reason, keywords and sources. Preserve unrelated facts and record identities; update mixed records rather than delete unrelated knowledge. Verify affected records and search again. Search is bounded and sources and reasons are not indexed, so an empty search alone does not prove complete removal. Report remaining uncertainty without repeating the forgotten knowledge. Do not widen a record-only request to other records without authorization. This memory space does not include independent conversation history.
 - **Manage attention:** Pin recalled knowledge that deserves ongoing attention. Clear search results or use the host's page close action to close RecalledMemories when no longer needed for the current task (stored records are preserved). Unpin resident knowledge to return it to RecalledMemories by default (keepRecalled=true) so it stays visible, or set keepRecalled=false to drop it from active context immediately. These actions do not delete stored knowledge.
 
 Inspect the resulting visible View after a change. A successful receipt plus sufficient current evidence is enough to proceed or finish; do not repeat a read or search without a new information need. If an outcome is uncertain, inspect current state before retrying.
@@ -54,7 +54,7 @@ Reconcile new information with existing memories. Keep persistent knowledge accu
 
 type PublishedMemory={
   id:string;preview?:string;content?:string;occurredAt?:Timestamp;
-  keywords?:readonly string[];createdAt?:Timestamp;updatedAt?:Timestamp;sources?:readonly string[];
+  keywords?:readonly string[];createdAt?:Timestamp;updatedAt?:Timestamp;sources?:readonly string[];reason?:string;
 };
 export function publishedMemories(entries:readonly (ActiveView|CandidateView)[]):PublishedMemory[]{
   return entries.map(m=>{
@@ -96,7 +96,8 @@ function active(m:ActiveView,link:string):string {
       '- **Keywords:** '+m.metadata.keywords.map(literal).join(', '),
       '- **Created:** '+iso(m.metadata.createdAt),
       '- **Updated:** '+iso(m.metadata.updatedAt),
-      '- **Sources:** '+(m.metadata.sources?.map(literal).join(', ')||'Not supplied')
+      '- **Sources:** '+(m.metadata.sources?.map(literal).join(', ')||'Not supplied'),
+      ...(m.metadata.reason===undefined?[]:['- **Reason:** '+literal(m.metadata.reason)])
     ].join('\n'));
   }
   return fields.join('\n\n');

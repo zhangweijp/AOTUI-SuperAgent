@@ -43,7 +43,7 @@ export class MemoryService {
         const entries = [], items = [];
         for (const item of active) {
             const m = this.get(item.id);
-            entries.push({ id: m.id, content: m.content, ...(m.occurredAt === undefined ? {} : { occurredAt: m.occurredAt }), ...(item.detail === 'full' ? { metadata: { keywords: m.keywords, createdAt: m.createdAt, updatedAt: m.updatedAt, ...(m.sources === undefined ? {} : { sources: m.sources }) } } : {}) });
+            entries.push({ id: m.id, content: m.content, ...(m.occurredAt === undefined ? {} : { occurredAt: m.occurredAt }), ...(item.detail === 'full' ? { metadata: { keywords: m.keywords, createdAt: m.createdAt, updatedAt: m.updatedAt, ...(m.sources === undefined ? {} : { sources: m.sources }), ...(m.reason === undefined ? {} : { reason: m.reason }) } } : {}) });
             items.push({ id: m.id, membership: item.membership, revision: m.revision, detail: item.detail });
         }
         return { entries, evidence: { area, items } };

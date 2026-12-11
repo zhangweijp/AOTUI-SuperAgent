@@ -5,20 +5,23 @@ export type TimeField = 'createdAt' | 'updatedAt' | 'occurredAt';
 export type Sort = 'relevance' | 'newest' | 'oldest';
 export type MemoryInput = {
     content: string;
+    reason: string;
     keywords: readonly string[];
     occurredAt?: Timestamp;
     sources?: readonly string[];
 };
-export type Memory = MemoryInput & {
+export type Memory = Omit<MemoryInput, 'reason'> & {
     id: MemoryId;
     createdAt: Timestamp;
     updatedAt: Timestamp;
+    reason?: string;
 };
 export type MemoryRecord = Memory & {
     revision: number;
 };
 export type MemoryPatch = {
     content?: string;
+    reason?: string;
     keywords?: readonly string[];
     occurredAt?: Timestamp | null;
     sources?: readonly string[] | null;
@@ -51,6 +54,7 @@ export type MemoryLaunchConfig = {
 export declare const limits: {
     readonly content: 2000;
     readonly contentBytes: 8192;
+    readonly reason: 512;
     readonly keywords: 24;
     readonly keyword: 80;
     readonly sources: 8;

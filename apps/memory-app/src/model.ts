@@ -3,15 +3,15 @@ export type Timestamp = number;
 export type Disclosure = 'content' | 'full';
 export type TimeField = 'createdAt' | 'updatedAt' | 'occurredAt';
 export type Sort = 'relevance' | 'newest' | 'oldest';
-export type MemoryInput = { content: string; keywords: readonly string[]; occurredAt?: Timestamp; sources?: readonly string[] };
-export type Memory = MemoryInput & { id: MemoryId; createdAt: Timestamp; updatedAt: Timestamp };
+export type MemoryInput = { content: string; reason: string; keywords: readonly string[]; occurredAt?: Timestamp; sources?: readonly string[] };
+export type Memory = Omit<MemoryInput, 'reason'> & { id: MemoryId; createdAt: Timestamp; updatedAt: Timestamp; reason?: string };
 export type MemoryRecord = Memory & { revision: number };
-export type MemoryPatch = { content?: string; keywords?: readonly string[]; occurredAt?: Timestamp | null; sources?: readonly string[] | null };
+export type MemoryPatch = { content?: string; reason?: string; keywords?: readonly string[]; occurredAt?: Timestamp | null; sources?: readonly string[] | null };
 export type SearchOptions = { ids?: readonly MemoryId[]; query?: string; time?: { field: TimeField; from?: Timestamp; to?: Timestamp }; sort?: Sort; limit?: number };
 export type EffectiveSearchOptions = SearchOptions & { query: string; sort: Sort; limit: number };
 export type CandidateSet = { ids: readonly MemoryId[]; truncated: boolean; options: EffectiveSearchOptions };
 export type MemoryLaunchConfig = { spaceId: string; dbPath: string };
-export const limits = { content: 2000, contentBytes: 8192, keywords: 24, keyword: 80, sources: 8, source: 256, query: 256, cues: 64, page: 5, maxPage: 20, candidates: 50, batch: 20, recall: 20, recallBytes: 24*1024, resident: 10, residentBytes: 4096, residentFullBytes: 8192, frameBytes: 65536, preview: 160 } as const;
+export const limits = { content: 2000, contentBytes: 8192, reason: 512, keywords: 24, keyword: 80, sources: 8, source: 256, query: 256, cues: 64, page: 5, maxPage: 20, candidates: 50, batch: 20, recall: 20, recallBytes: 24*1024, resident: 10, residentBytes: 4096, residentFullBytes: 8192, frameBytes: 65536, preview: 160 } as const;
 export type ErrorCode = 'MEMORY_INVALID_INPUT' | 'MEMORY_UNAVAILABLE' | 'MEMORY_TARGET_STALE' | 'MEMORY_SEARCH_STALE' | 'MEMORY_NO_MORE' | 'MEMORY_CAPACITY' | 'MEMORY_SPACE_BUSY' | 'MEMORY_STORAGE_ERROR' | 'MEMORY_PROJECTION_FAILED';
 export class MemoryError extends Error {
   constructor(readonly code: ErrorCode, message: string) { super(message); this.name = 'MemoryError'; }
@@ -58,16 +58,17 @@ function keywords(value: unknown): string[] {
   });
 }
 export function inputMemory(value: unknown): MemoryInput {
-  const o = object(value, ['content','keywords','occurredAt','sources']);
-  return { content: content(o.content), keywords: keywords(o.keywords),
+  const o = object(value, ['content','reason','keywords','occurredAt','sources']);
+  return { content: content(o.content), reason: text(o.reason, limits.reason), keywords: keywords(o.keywords),
     ...(o.occurredAt === undefined ? {} : { occurredAt: timestamp(o.occurredAt) }),
     ...(o.sources === undefined ? {} : { sources: strings(o.sources, limits.sources, limits.source, false) }) };
 }
 export function inputPatch(value: unknown): MemoryPatch {
-  const o = object(value, ['content','keywords','occurredAt','sources']);
+  const o = object(value, ['content','reason','keywords','occurredAt','sources']);
   if (!Object.keys(o).length) invalid('Provide at least one field to update.');
   return {
     ...(o.content === undefined ? {} : { content: content(o.content) }),
+    ...(o.reason === undefined ? {} : { reason: text(o.reason, limits.reason) }),
     ...(o.keywords === undefined ? {} : { keywords: keywords(o.keywords) }),
     ...(o.occurredAt === undefined ? {} : { occurredAt: o.occurredAt === null ? null : timestamp(o.occurredAt) }),
     ...(o.sources === undefined ? {} : { sources: o.sources === null ? null : strings(o.sources, limits.sources, limits.source, false) })

@@ -46,6 +46,7 @@ export type ActiveView = {
         createdAt: number;
         updatedAt: number;
         sources?: readonly string[];
+        reason?: string;
     };
 };
 export type CandidateView = {

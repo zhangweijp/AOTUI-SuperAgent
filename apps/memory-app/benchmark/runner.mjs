@@ -167,7 +167,7 @@ function script(group,task,round){
   const call=(tool,args,refSlots=[])=>fixtureMemoryCall(opts.entrance,task.id+'-'+round,tool,args,refSlots);
   let calls=[],text='OK.';
   if(group==='D'){
-    if(task.id==='SMOKE.1'&&round===1)calls=[call('MemoryHome-write',{content:'Alpha project release label ALPHA-123',keywords:['Alpha','release label']})];
+    if(task.id==='SMOKE.1'&&round===1)calls=[call('MemoryHome-write',{content:'Alpha project release label ALPHA-123',reason:'The next task checks this release label.',keywords:['Alpha','release label']})];
     if(['SMOKE.2','SMOKE.3'].includes(task.id)&&round===1)calls=[call('MemoryHome-search',{query:'Alpha'})];
     if(['SMOKE.2','SMOKE.3'].includes(task.id)&&round===2)calls=[call('SearchResults-read',{memories:'memory.search.results'},['memories'])];
     if(task.id==='SMOKE.3'&&round===3)calls=[call('RecalledMemories-forget',{memory:'memory.recall.recalledMemo[0]'},['memory'])];

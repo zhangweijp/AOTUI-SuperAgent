@@ -153,7 +153,7 @@ function script(job,stage,index,round){
   const label=job.row.question_id.split('-').at(-1),old=label.toUpperCase()+'-OLD',next=label.toUpperCase()+'-NEW';
   const call=(name,args,slots=[])=>fixtureMemoryCall(o.entrance,'fixture-'+round+'-'+name,name,args,slots);
   let calls=[],text='Done.',finishReason,reasoning;
-  if(stage==='formation'&&index===0&&round===1)calls=[call('MemoryHome-write',{content:label+' label is '+old,keywords:[label,'label'],occurredAt:Date.UTC(2024,0,1,9)})];
+  if(stage==='formation'&&index===0&&round===1)calls=[call('MemoryHome-write',{content:label+' label is '+old,reason:'Preserve this label for later retrieval.',keywords:[label,'label'],occurredAt:Date.UTC(2024,0,1,9)})];
   if(stage==='formation'&&index===1){
     if(round===1)calls=[call('MemoryHome-search',{query:label})];
     if(round===2)calls=[call('SearchResults-read',{memories:'memory.search.results'},['memories'])];

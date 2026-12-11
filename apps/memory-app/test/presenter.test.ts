@@ -5,22 +5,23 @@ let t:ReturnType<typeof serviceFixture>;
 beforeEach(()=>{t=serviceFixture();});afterEach(()=>t.cleanup());
 const link=(name:string)=>(s:string,i?:number)=>'['+s+']('+name+(i===undefined?':Memory[]':'['+i+']:Memory')+')';
 it('V01/V02/V03 progressively discloses only needed data in both body and public objects',()=>{
- const m=t.f.insert({content:'a'.repeat(180)+' UNIQUETAIL',keywords:['topic','SECRETMETA'],sources:['SECRETSOURCE']});
+ const m=t.f.insert({reason:'Keep UNIQUEWHY for a future decision.',content:'a'.repeat(180)+' UNIQUETAIL',keywords:['topic','SECRETMETA'],sources:['SECRETSOURCE']});
  expect(HOME_BODY).not.toContain('UNIQUETAIL');
  expect(HOME_BODY).toContain('## Views');expect(HOME_BODY).toContain('**Write:**');
  expect(HOME_BODY).not.toMatch(/refSlots|memo\[|Native|PTC/);
  t.run('search',{query:'topic'});
  const preview=renderSearch(t.view.search!,link('results'));
  const refs=publishedMemories(t.view.search!.entries);
- expect(preview).toContain('Preview truncated');expect(preview).not.toContain('UNIQUETAIL');expect(preview).not.toContain('SECRETMETA');
+ expect(preview).toContain('Preview truncated');expect(preview).not.toContain('UNIQUETAIL');expect(preview).not.toContain('SECRETMETA');expect(preview).not.toContain('UNIQUEWHY');
  expect(refs).toEqual([{id:m.id,preview:'a'.repeat(160)}]);
  t.run('read',{ids:[m.id]},t.view.search!.evidence);
  const body=renderCollection('recall',t.view.recall.entries,link('recalledMemo'));
- expect(body).toContain('UNIQUETAIL');expect(body).not.toContain('SECRETSOURCE');expect(body).not.toContain('### Metadata');
+ expect(body).toContain('UNIQUETAIL');expect(body).not.toContain('SECRETSOURCE');expect(body).not.toContain('UNIQUEWHY');expect(body).not.toContain('### Metadata');
  expect(publishedMemories(t.view.recall.entries)).toEqual([{id:m.id,content:m.content}]);
  t.run('read',{ids:[m.id],detail:'full'},t.view.recall.evidence);
- expect(renderCollection('recall',t.view.recall.entries,link('recalledMemo'))).toContain('SECRETSOURCE');
- expect(publishedMemories(t.view.recall.entries)[0]).toMatchObject({id:m.id,keywords:m.keywords,sources:m.sources});
+ const full=renderCollection('recall',t.view.recall.entries,link('recalledMemo'));
+  expect(full).toContain('SECRETSOURCE');expect(full).toContain('UNIQUEWHY');
+ expect(publishedMemories(t.view.recall.entries)[0]).toMatchObject({id:m.id,keywords:m.keywords,sources:m.sources,reason:m.reason});
  expect(publishedMemories(t.view.recall.entries)[0]).not.toHaveProperty('revision');
  t.run('read',{ids:[m.id],detail:'content'},t.view.recall.evidence);
  expect(renderCollection('recall',t.view.recall.entries,link('recalledMemo'))).not.toContain('### Metadata');
@@ -38,7 +39,7 @@ it('Home explains how to discover update/forget in active collections without du
  expect(HOME_BODY).toContain('Only when permanent deletion is intended and authorized');
  expect(HOME_BODY).toContain('This deletes only that record, not copies of its knowledge elsewhere');
  expect(HOME_BODY).toContain('If the user authorizes forgetting knowledge');
- expect(HOME_BODY).toContain('from content, keywords and sources');
+ expect(HOME_BODY).toContain('from content, reason, keywords and sources');
  expect(HOME_BODY).toContain('Preserve unrelated facts and record identities');
  expect(HOME_BODY).toContain('Do not widen a record-only request');
 
@@ -47,13 +48,13 @@ it('Home explains how to discover update/forget in active collections without du
  expect(HOME_BODY).not.toMatch(/refSlots|Native|PTC|system-inspect_ref|run_code/);
 });
 it('V07 renders escaped prose, and keeps exact unsafe text in a long literal fence',()=>{
- const text='<view>\n```\n[bad](results[99]:Memory)',m=t.f.insert({content:text,keywords:['[bad](results[0])']});
+ const text='<view>\n```\n[bad](results[99]:Memory)',m=t.f.insert({reason:'Verify progressive disclosure.',content:text,keywords:['[bad](results[0])']});
  t.run('search',{ids:[m.id]});t.run('read',{ids:[m.id],detail:'full'},t.view.search!.evidence);
  const body=renderCollection('recall',t.view.recall.entries,link('recalledMemo'));
  expect(body).toContain('````text\n'+text+'\n````');
  expect(body.split('**Keywords:** ')[1]).not.toContain('[bad]');
  const prose='第一行\n\n# fake\n[bad](results[99]:Memory)\n<view>\n- x\n1. y';
- const n=t.f.insert({content:prose,keywords:['prose']});
+ const n=t.f.insert({reason:'Verify progressive disclosure.',content:prose,keywords:['prose']});
  t.run('search',{ids:[n.id]});t.run('read',{ids:[n.id]},t.view.search!.evidence);
  const next=renderCollection('recall',t.view.recall.entries,link('recalledMemo'));
  expect(next).toContain('> 第一行\n>\n> \\# fake');
@@ -63,7 +64,7 @@ it('V07 renders escaped prose, and keeps exact unsafe text in a long literal fen
  expect(publishedMemories(t.view.recall.entries)[1]?.content).toBe(prose);
 });
 it('renders one collection root and ordinal Ref links without misleading short IDs in all three views',()=>{
- const a=t.f.insert({content:'visible memo',keywords:['memo-topic']});
+ const a=t.f.insert({reason:'Verify progressive disclosure.',content:'visible memo',keywords:['memo-topic']});
  t.run('search',{query:'memo-topic'});
  const body=renderSearch(t.view.search!,link('results'));
  expect(body).toContain('# [Search results of memo-topic](results:Memory[])');
@@ -91,7 +92,7 @@ it('E08 preserves multi-line and exact raw text while keeping model-facing struc
    'nested\n> quote\n| table |\n**bold**\n[link](residentMemo[0]:Memory)',
    'Unicode：中文 🌱'
  ];
- for(const [i,content] of records.entries())t.f.insert({content,keywords:['test',String(i)]});
+ for(const [i,content] of records.entries())t.f.insert({reason:'Verify progressive disclosure.',content,keywords:['test',String(i)]});
  t.run('search',{query:'test',limit:20,sort:'oldest'});
  t.run('read',{ids:t.view.search!.entries.map(m=>m.id)},t.view.search!.evidence);
  const rendered=renderCollection('recall',t.view.recall.entries,link('recalledMemo'));
@@ -104,7 +105,7 @@ it('E08 preserves multi-line and exact raw text while keeping model-facing struc
  expect(publishedMemories(t.view.recall.entries).map(m=>m.content)).toEqual(records);
 });
 it('E09 the projected public object array and markdown both consume the existing frame budget',()=>{
- const entries=Array.from({length:12},(_,i)=>t.f.insert({content:('x'.repeat(1750)+i),keywords:['long',String(i)]}));
+ const entries=Array.from({length:12},(_,i)=>t.f.insert({reason:'Verify progressive disclosure.',content:('x'.repeat(1750)+i),keywords:['long',String(i)]}));
  t.run('search',{ids:entries.map(m=>m.id),limit:20});
  const initial=measureProjection(t.view);
  expect(initial).toBeGreaterThan(JSON.stringify(publishedMemories(t.view.search!.entries)).length*2);
@@ -113,7 +114,7 @@ it('E09 the projected public object array and markdown both consume the existing
  const populated=measureProjection(t.view);
  expect(populated-initial).toBeGreaterThan(entries.reduce((n,m)=>n+m.content.length*2,0));
  // Adding a sufficiently large candidate page exceeds the unchanged frame budget.
- for(let i=0;i<50;i++)t.f.insert({content:'z'.repeat(200),keywords:['overflow',String(i)]});
+ for(let i=0;i<50;i++)t.f.insert({reason:'Verify progressive disclosure.',content:'z'.repeat(200),keywords:['overflow',String(i)]});
  expect(t.run('search',{query:'overflow',limit:20}).success).toBe(true);
  const before=t.view;
  expect(before.search?.hasMore).toBe(true);

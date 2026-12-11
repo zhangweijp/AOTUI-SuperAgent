@@ -20,7 +20,7 @@ export default createApp({
             name: 'MemoryHome', id: 'home', multiplicity: 'single',
             tools: {
                 search: { description: 'Find stored memories by keyword, exact IDs, or time (Unix epoch milliseconds). Query terms use OR; ID and time filters apply together. Replaces search results only. Narrow noisy queries.', inputSchema: SearchSchema, execute: ({ input }) => run('search', input) },
-                write: { description: 'Create a persistent memory with content, retrieval keywords, optional occurrence time (Unix epoch milliseconds) and sources. Returns its ID; does not recall or pin.', inputSchema: WriteSchema, execute: ({ input }) => run('write', input) }
+                write: { description: 'Create a persistent memory with content, why it is worth keeping, retrieval keywords, optional occurrence time (Unix epoch milliseconds) and sources. Returns its ID; does not recall or pin.', inputSchema: WriteSchema, execute: ({ input }) => run('write', input) }
             }
         });
         const Search = defineViewType()({

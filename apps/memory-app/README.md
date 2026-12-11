@@ -101,7 +101,7 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
 - Each data View publishes one ordered collection of visible Memory objects.
   Search contains only the ID, candidate preview and any displayed time;
   content disclosure contains ID, full content and known event time;
-  full adds the displayed metadata. Hidden fields and private evidence are
+  full adds the displayed metadata, including the reason when supplied. Hidden fields and private evidence are
   never included in the public object. Ordinary SDK links display types
   from the named Memory schema on a matching current SDK.
 - Select objects with the ordinary AOTUI interaction contract; consult the
@@ -113,7 +113,7 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
   Handlers use only selected object IDs; storage is not overwritten by
   fields on a selection. `patch`, `detail`, and `keepRecalled` retain
   their semantics. Old `memo` Ref and Home-read routes are not compatible.
-- Write persists a record and returns its ID; search discovers candidates.
+- Write requires a short, nonblank reason (up to 512 characters) and returns the stored ID. The reason is not searched or shown without full disclosure. A reason edit uses the same observed revision as other updates; omitting it leaves it unchanged.
   Search supports optional `ids` for exact discovery, combined with other
   filters. Only currently loaded SearchResults candidates can be recalled.
   An empty result has no read Tool.
@@ -132,6 +132,15 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
 - All actions require current business membership/observation and applicable
   revision. Batch mutations are atomic. Publication failures after a durable
   mutation retain truthful receipts.
+
+### SQLite version 2
+
+The first open of a recognized version 1 store adds the nullable reason
+column in the existing transaction and verifies the trusted space first.
+Old rows keep their IDs, order, indexes, and lack of a supplied reason.
+Back up an inactive store before upgrading. Older versions cannot open v2;
+to roll back, stop the app and use the preserved v1 backup. That backup
+does not contain later v2 writes. Do not downgrade by changing user_version.
 
 See `docs/memory-interaction-design.md` and the repository
 Memory PRD and implementation/test/acceptance plans under `docs/` for product

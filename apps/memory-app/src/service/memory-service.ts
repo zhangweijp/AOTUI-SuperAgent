@@ -9,7 +9,7 @@ export type Evidence=SearchEvidence|CollectionEvidence;
 type ActiveItem={id:string;detail:Disclosure;membership:number};
 type SearchState={generation:string;pageVersion:number;options:EffectiveSearchOptions;candidates:readonly string[];cursor:number;loadedIds:string[];truncated:boolean};
 type SessionState={search:SearchState|null;recalled:ActiveItem[];resident:ActiveItem[];nextMembership:number};
-export type ActiveView={id:string;content:string;occurredAt?:number;metadata?:{keywords:readonly string[];createdAt:number;updatedAt:number;sources?:readonly string[]}};
+export type ActiveView={id:string;content:string;occurredAt?:number;metadata?:{keywords:readonly string[];createdAt:number;updatedAt:number;sources?:readonly string[];reason?:string}};
 export type CandidateView={id:string;preview:string;clipped:boolean;matchedKeywords:readonly string[];relevantTime?:{field:TimeField;value?:number};resident:boolean;recalled:boolean;noLongerMatches:boolean};
 export type RenderSnapshot={
   resident:{entries:readonly ActiveView[];evidence:CollectionEvidence};
@@ -54,7 +54,7 @@ export class MemoryService {
     const entries:ActiveView[]=[],items:ItemEvidence[]=[];
     for(const item of active){
       const m=this.get(item.id);
-      entries.push({id:m.id,content:m.content,...(m.occurredAt===undefined?{}:{occurredAt:m.occurredAt}),...(item.detail==='full'?{metadata:{keywords:m.keywords,createdAt:m.createdAt,updatedAt:m.updatedAt,...(m.sources===undefined?{}:{sources:m.sources})}}:{})});
+      entries.push({id:m.id,content:m.content,...(m.occurredAt===undefined?{}:{occurredAt:m.occurredAt}),...(item.detail==='full'?{metadata:{keywords:m.keywords,createdAt:m.createdAt,updatedAt:m.updatedAt,...(m.sources===undefined?{}:{sources:m.sources}),...(m.reason===undefined?{}:{reason:m.reason})}}:{})});
       items.push({id:m.id,membership:item.membership,revision:m.revision,detail:item.detail});
     }
     return {entries,evidence:{area,items}};

@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { MemoryError, fail, normalize, limits } from '../model.js';
-import { ddl } from './schema.js';
+import { ddl, reasonColumn } from './schema.js';
 import { fuse, indexProfile, indexText, matchedKeywords, queryPlan, searchFilter, timeOrder } from './search.js';
-const record = (r) => ({ id: r.id, content: r.content, keywords: JSON.parse(r.keywords_json), createdAt: r.created_at, updatedAt: r.updated_at, revision: r.revision, ...(r.occurred_at === null ? {} : { occurredAt: r.occurred_at }), ...(r.sources_json === null ? {} : { sources: JSON.parse(r.sources_json) }) });
+const record = (r) => ({ id: r.id, content: r.content, keywords: JSON.parse(r.keywords_json), createdAt: r.created_at, updatedAt: r.updated_at, revision: r.revision, ...(r.reason === null ? {} : { reason: r.reason }), ...(r.occurred_at === null ? {} : { occurredAt: r.occurred_at }), ...(r.sources_json === null ? {} : { sources: JSON.parse(r.sources_json) }) });
 export class MemoryRepository {
     clock;
     db;
@@ -33,13 +33,20 @@ export class MemoryRepository {
                         fail('MEMORY_STORAGE_ERROR', 'Unrecognized memory database.');
                     this.db.exec(ddl);
                     this.db.prepare('INSERT INTO memory_meta VALUES(1,?,?)').run(config.spaceId, indexProfile);
-                    this.db.pragma('user_version = 1');
+                    this.db.pragma('user_version = 2');
                 }
-                else if (version !== 1)
+                else if (version !== 1 && version !== 2)
                     fail('MEMORY_STORAGE_ERROR', 'Unsupported memory schema.');
                 const meta = this.db.prepare('SELECT space_id,index_profile FROM memory_meta WHERE singleton=1').get();
                 if (!meta || meta.space_id !== config.spaceId)
                     fail('MEMORY_UNAVAILABLE', 'Memory space does not match trusted configuration.');
+                if (version === 1) {
+                    const columns = this.db.pragma('table_info(memories)').map(({ name }) => name).join(',');
+                    if (columns !== 'rowid,id,content,keywords_json,created_at,updated_at,occurred_at,sources_json,revision')
+                        fail('MEMORY_STORAGE_ERROR', 'Unrecognized version 1 memory layout.');
+                    this.db.exec('ALTER TABLE memories ADD COLUMN ' + reasonColumn);
+                    this.db.pragma('user_version = 2');
+                }
                 if (meta.index_profile !== indexProfile) {
                     this.db.exec('DELETE FROM memory_keywords; DELETE FROM memory_fts');
                     const batch = this.db.prepare('SELECT * FROM memories WHERE rowid>? ORDER BY rowid LIMIT 100');
@@ -85,7 +92,7 @@ export class MemoryRepository {
     insert(input) {
         this.requireTransaction();
         const id = randomUUID(), time = this.clock();
-        const result = this.db.prepare('INSERT INTO memories(id,content,keywords_json,created_at,updated_at,occurred_at,sources_json) VALUES(?,?,?,?,?,?,?)').run(id, input.content, JSON.stringify(input.keywords), time, time, input.occurredAt ?? null, input.sources === undefined ? null : JSON.stringify(input.sources));
+        const result = this.db.prepare('INSERT INTO memories(id,content,keywords_json,created_at,updated_at,occurred_at,sources_json,reason) VALUES(?,?,?,?,?,?,?,?)').run(id, input.content, JSON.stringify(input.keywords), time, time, input.occurredAt ?? null, input.sources === undefined ? null : JSON.stringify(input.sources), input.reason);
         this.index(Number(result.lastInsertRowid), input);
         return this.get(id);
     }
@@ -103,9 +110,10 @@ export class MemoryRepository {
         const c = patch.content ?? r.content, k = patch.keywords === undefined ? r.keywords_json : JSON.stringify(patch.keywords);
         const o = patch.occurredAt === undefined ? r.occurred_at : patch.occurredAt;
         const s = patch.sources === undefined ? r.sources_json : patch.sources === null ? null : JSON.stringify(patch.sources);
-        if (c === r.content && k === r.keywords_json && o === r.occurred_at && s === r.sources_json)
+        const why = patch.reason ?? r.reason;
+        if (c === r.content && k === r.keywords_json && o === r.occurred_at && s === r.sources_json && why === r.reason)
             return record(r);
-        const result = this.db.prepare('UPDATE memories SET content=?,keywords_json=?,occurred_at=?,sources_json=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?').run(c, k, o, s, Math.max(this.clock(), r.updated_at), id, expectedRevision);
+        const result = this.db.prepare('UPDATE memories SET content=?,keywords_json=?,occurred_at=?,sources_json=?,reason=?,updated_at=?,revision=revision+1 WHERE id=? AND revision=?').run(c, k, o, s, why, Math.max(this.clock(), r.updated_at), id, expectedRevision);
         if (result.changes !== 1)
             fail('MEMORY_TARGET_STALE', 'Memory changed.');
         const next = this.get(id);
