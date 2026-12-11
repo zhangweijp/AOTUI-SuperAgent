@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Building2, CheckCircle2, KeyRound, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import type {
@@ -32,10 +32,15 @@ export const ModelProfileModal: React.FC<{
   const [apiKey, setApiKey] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedExample, setCopiedExample] = useState(false);
+  const saveKey = useRef<string | null>(null);
 
   const OPENROUTER_VERIFIED_EXAMPLE = 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
+  const resetSaveKey = () => {
+    saveKey.current = null;
+  };
   const discardCredential = () => {
+    resetSaveKey();
     setApiKey('');
     setErrorMsg(null);
   };
@@ -45,10 +50,10 @@ export const ModelProfileModal: React.FC<{
   };
 
   const mutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (operationKey: string) => {
       if (!client) throw new Error('本地后台服务尚未连接。');
       return client.upsertModelProfile({
-        operationKey: createOperationKey(),
+        operationKey,
         label: label.trim() || `${providerId.trim()} · ${modelId.trim()}`,
         providerId: providerId.trim(),
         modelId: modelId.trim(),
@@ -141,9 +146,10 @@ export const ModelProfileModal: React.FC<{
         </div>
 
         <form
+          onChange={resetSaveKey}
           onSubmit={(e) => {
             e.preventDefault();
-            mutation.mutate();
+            mutation.mutate(saveKey.current ??= createOperationKey());
           }}
           className="mt-4 space-y-3.5"
         >
@@ -225,7 +231,11 @@ export const ModelProfileModal: React.FC<{
                   </button>
                   <button
                     type="button"
-                    onClick={() => setModelId(OPENROUTER_VERIFIED_EXAMPLE)}
+                    onClick={() => {
+                      if (modelId === OPENROUTER_VERIFIED_EXAMPLE) return;
+                      resetSaveKey();
+                      setModelId(OPENROUTER_VERIFIED_EXAMPLE);
+                    }}
                     className="font-medium underline underline-offset-2 cursor-pointer"
                     style={{ color: 'var(--text-primary)' }}
                   >
