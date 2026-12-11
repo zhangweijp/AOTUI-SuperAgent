@@ -71,6 +71,12 @@ export function runnableAgent(db, agentId) {
 function getAgent(db, agentId) {
   return asAgent(db.prepare(agentQuery + ' WHERE a.agentId=?').get(id(agentId, 'agentId')));
 }
+function canSetInitialModel(db, agent) {
+  if (!agent?.enabled || !agent.paused || agent.recoveryBlocked || agent.revocationConverging) return false;
+  const unused = db.prepare("SELECT sessionId FROM sessions WHERE agentId=? AND continuation='idle' AND publicationSeq=0 AND sourceRequestId IS NULL AND activeCheckpointId IS NULL").get(agent.agentId);
+  return Boolean(unused && !db.prepare('SELECT 1 FROM modelRequests WHERE sessionId=? LIMIT 1').get(unused.sessionId) &&
+    !db.prepare("SELECT 1 FROM resourceRuns WHERE agentId=? AND status<>'released' LIMIT 1").get(agent.agentId));
+}
 function continuationInstallations(db, agentId) {
   // Keep the business source when the latest Tool was supplied by a passive App.
   return db.prepare(`WITH RECURSIVE chain(sessionId,seq,requestId) AS (
@@ -348,6 +354,34 @@ export function registryMethods({ read, write }) {
           .all(id(agentId))
           .map(asInstallation),
       );
+    },
+    initialModelControlRevision(tenantId, agentId) {
+      return read(db => {
+        const agent = getAgent(db, agentId);
+        return agent?.tenantId === tenantId && canSetInitialModel(db, agent) ? agent.controlRevision : null;
+      });
+    },
+    setInitialEmployeeModel({tenantId,agentId,operationKey,modelProfileId,expectedControlRevision,expectedProfileRevision}, available) {
+      [tenantId,agentId,modelProfileId].forEach(value=>id(value));
+      for(const revision of [expectedControlRevision,expectedProfileRevision])
+        if(!Number.isSafeInteger(revision)||revision<1) invalid('Use current control and model configuration revisions.');
+      return write(db=>{
+        const agent=getAgent(db,agentId);
+        if(!agent || agent.tenantId!==tenantId) unavailable();
+        const scope='initial-model:'+tenantId;
+        return managementResult(db,scope,operationKey,{agentId,modelProfileId,expectedControlRevision,expectedProfileRevision},()=>{
+          if(agent.controlRevision!==expectedControlRevision) conflict('The employee control revision changed.','REVISION_CONFLICT');
+          if(!canSetInitialModel(db,agent)) conflict('首次调用前须暂停员工且确认旧资源已释放。');
+          const profile=db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(modelProfileId);
+          if(!profile || !available(profile)) invalid('Choose an existing valid model configuration.');
+          if(profile.revision!==expectedProfileRevision) conflict('The selected model configuration changed.','REVISION_CONFLICT');
+          if(agent.modelProfileId===modelProfileId) return {agentId,modelProfileId,controlRevision:expectedControlRevision};
+          db.prepare('UPDATE agents SET modelProfileId=?,controlRevision=controlRevision+1 WHERE agentId=?').run(modelProfileId,agentId);
+          db.prepare("INSERT INTO controlChanges (scope,operationKey,agentId,kind,reason,status) VALUES(?,?,?,'set_initial_model',?,'converged')")
+            .run(scope,operationKey,agentId,'Owner changed supervised model selection before any send.');
+          return {agentId,modelProfileId,controlRevision:expectedControlRevision+1};
+        });
+      });
     },
     setControl(input) {
       const {

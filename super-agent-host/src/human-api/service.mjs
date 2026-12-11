@@ -141,8 +141,20 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const member = org.employees.find(e => e.employeeId === employeeId);
       if (!member) throw apiError('NOT_FOUND', 'Employee unavailable.');
       const work = await officeCall('getEmployeeWork', tenantId, employeeId);
-      return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}), createdAt: member.createdAt },
+      const initialModelControlRevision=member.active&&store.initialModelControlRevision?.(tenantId,member.agentId);
+      return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}),
+          ...(initialModelControlRevision && {initialModelControlRevision}), createdAt: member.createdAt },
         tasks: work.tasks, recentConversations: work.recentConversations, asOf: work.asOf };
+    },
+    async setInitialEmployeeModel({tenantId,employeeId}, _q, {operationKey,modelProfileId,expectedControlRevision,expectedProfileRevision}) {
+      system.company(tenantId);
+      const org=await office.readOrganization(tenantId);
+      const member=org.employees.find(row=>row.active&&row.employeeId===employeeId);
+      if(!member) throw apiError('NOT_FOUND','Employee unavailable.');
+      const result=store.setInitialEmployeeModel({tenantId,agentId:member.agentId,operationKey,modelProfileId,
+        expectedControlRevision,expectedProfileRevision},profile=>vault.available(profile.credentialRef));
+      events.invalidate(tenantId,['overview','organization','governance_host']);
+      return result;
     },
     async governance({ tenantId }) {
       const org = await office.readOrganization(tenantId);

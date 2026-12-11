@@ -83,5 +83,6 @@ export function readFreeTestCredential(file) {
 
 export function publicProfile(record, vault) {
   return { profileId: record.profileId, label: record.label ?? record.modelId, providerId: record.providerId,
+    ...(Number.isSafeInteger(record.revision) && record.revision>0 && {configurationRevision:record.revision}),
     modelId: record.modelId, baseURL: record.baseURL, status: vault.available(record.credentialRef) ? 'valid' : 'invalid_or_revoked', updatedAt: record.updatedAt };
 }
