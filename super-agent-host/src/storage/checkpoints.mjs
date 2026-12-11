@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { maxAttentionAttempts } from './journal.mjs';
 import { conflict, id, invalid, json } from './validation.mjs';
 
 function active(db, agentId) {
@@ -10,7 +11,7 @@ function active(db, agentId) {
   return row ? { ...row, messages: JSON.parse(row.messages) } : null;
 }
 
-export function checkpointMethods({ read, write }) {
+export function checkpointMethods({ read, write, hostEpoch }) {
   return {
     getActiveCheckpoint(agentId) {
       return read((db) => active(db, agentId));
@@ -25,6 +26,7 @@ export function checkpointMethods({ read, write }) {
       requestId = null,
       controlRevision,
       profileRevision,
+      confirmedOverflow,
     }) {
       if (
         !Number.isSafeInteger(expectedPublicationSeq) ||
@@ -75,6 +77,7 @@ export function checkpointMethods({ read, write }) {
           (profileRevision !== undefined && s.profileRevision !== profileRevision)
         )
           conflict('Checkpoint source or effective pointer changed.');
+        if (confirmedOverflow && requestId === null) invalid('An accepted compaction request is required.');
         if (requestId !== null) {
           const r = db.prepare('SELECT * FROM modelRequests WHERE requestId=?').get(id(requestId));
           if (
@@ -87,6 +90,25 @@ export function checkpointMethods({ read, write }) {
             r.status !== 'accepted'
           )
             conflict('No original accepted compaction request owns this checkpoint.');
+          if (confirmedOverflow) {
+            const prior=db.prepare(`SELECT q.*,a.inputDigest FROM modelRequests q
+              JOIN modelAttempts a ON a.requestId=q.requestId AND a.attemptOrdinal=1
+              WHERE q.requestId=? AND NOT EXISTS(SELECT 1 FROM modelAttempts b WHERE b.requestId=q.requestId AND b.attemptOrdinal<>1)`)
+              .get(id(confirmedOverflow.requestId));
+            if (!prior || prior.purpose!=='business' || prior.status!=='send_armed' || prior.hostEpoch!==hostEpoch ||
+              r.hostEpoch!==hostEpoch || !r.runId || !r.permitId || prior.runId!==r.runId || prior.permitId!==r.permitId ||
+              prior.sessionId!==s.sessionId || prior.controlRevision!==s.controlRevision || prior.profileRevision!==s.profileRevision ||
+              prior.originalPublicationSeq!==s.publicationSeq || prior.checkpointId!==baseCheckpointId ||
+              prior.inputDigest!==confirmedOverflow.inputDigest)
+              conflict('The confirmed context refusal does not match the original in-flight business send.');
+            // Preserve the original attempted C and its budget. Only its exact still-pending
+            // candidates can be seen by the one smaller rebuild in the same Run.
+            db.prepare("UPDATE modelRequests SET status='interrupted' WHERE requestId=?").run(prior.requestId);
+            db.prepare(`UPDATE attention SET blockedReason=CASE WHEN attempts>=? THEN 'context_blocked' ELSE NULL END, retryAtMs=NULL
+              WHERE status='Pending' AND blockedReason='attempt_in_flight' AND
+                attentionId IN (SELECT attentionId FROM requestMembers WHERE requestId=? AND covered=0)`)
+              .run(maxAttentionAttempts,prior.requestId);
+          }
         }
         if (
           db

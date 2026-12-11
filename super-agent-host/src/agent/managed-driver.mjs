@@ -414,12 +414,20 @@ export function createManagedDriver({ store, agent, sources, llm, acquireRunPerm
   }
 
   const recovery = budgetRecovery ?? {
-    choose({ normalAttempt, reason }) {
+    choose({ run, normalAttempt, reason }) {
       if (reason === 'source-presentation-rebuild')
         return sources.some(s => typeof s.resetStaticPresentation === 'function') ? { kind: 'presentation_rebuild', hint: {} } :
           { kind: 'no_progress', issue: issue('HOST_PRESENTATION_BLOCKED', 'The captured source requires a rebuild it cannot perform.') };
       const prefix = historyPrefix(normalAttempt);
-      if (prefix) return { kind: 'history_compaction', hint: prefix };
+      if (prefix) {
+        // Only this pinned Driver reason comes from a confirmed HTTP 400 context refusal.
+        const refused = reason === 'confirmed-provider-overflow' ? [...requests.values()].map(entry=>entry.attempt)
+          .filter(attempt=>attempt.purpose==='business' && attempt.run.runId===run.runId && attempt.run.permitId===run.permitId) : [];
+        const attempt = refused.length===1 && refused[0].attemptOrdinal===1 ? refused[0] : null;
+        return {kind:'history_compaction',hint:{...prefix,...(attempt&&{
+          confirmedOverflow:{requestId:attempt.requestCorrelation,inputDigest:attempt.inputDigest},
+        })}};
+      }
       return sources.some(s => typeof s.resetStaticPresentation === 'function') ? { kind: 'presentation_rebuild', hint: {} } :
         { kind: 'no_progress', issue: issue('HOST_BUDGET_BLOCKED', 'No verified input reduction is available.') };
     },
@@ -443,7 +451,8 @@ export function createManagedDriver({ store, agent, sources, llm, acquireRunPerm
         const messages = [...hint.anchors.map(anchor => ({role:'user',content:settledAttentionPrefix+anchor})), {role:'user',content}];
         const checkpoint = store.commitCheckpoint({ agentId, sessionId: hint.snapshot.sessionId, baseCheckpointId: hint.snapshot.checkpointId,
           expectedPublicationSeq: hint.snapshot.publicationSeq, coveredThroughSeq: hint.through, controlRevision: agent.controlRevision,
-          profileRevision: profile.revision, requestId: summary.attempt.requestCorrelation, messages });
+          profileRevision: profile.revision, requestId: summary.attempt.requestCorrelation, messages,
+          confirmedOverflow: hint.confirmedOverflow });
         for (const source of sources) source.resetStaticPresentation?.();
         return { status: 'checkpoint-committed', checkpointRef: checkpoint.checkpointId };
       } catch (error) { return { status: 'rejected', issue: publicIssue(error) }; }

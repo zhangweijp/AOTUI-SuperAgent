@@ -178,6 +178,43 @@ test('an old delivered Attention anchor is retained, not sent to the independent
   assert.doesNotMatch(JSON.stringify(store.listInteractionHistory(binding.agentId)),new RegExp(member.requestId));
 });
 
+test('confirmed overflow compacts and retries once in the same Run without losing the original delivery',async t=>{
+  const {db,store,binding}=storeFixture(); t.after(()=>db.close());
+  for(const text of ['OLD LONG FINDINGS '+ 'x'.repeat(2600),'MOST RECENT']) {
+    const request=store.beginModelRequest({agentId:binding.agentId});
+    store.recordAcceptedResponse({requestId:request.requestId,finishReason:'stop',parts:[{type:'text',text}]});
+  }
+  const member=store.acceptAttention(binding,{agentId:binding.agentId,installationId:binding.installationId,
+    incarnationId:binding.incarnationId,grantId:binding.grantId,requestId:createAttentionRequestId(binding.grantId)});
+  const handed=[], errors=[], wires=[];
+  const {driver}=ownedDriver(store,binding,{currentSample:()=> 'Current authorized app body.',
+    covers:actual=>actual,onHandoff:event=>handed.push(event),onRunFailure:error=>errors.push(error)});
+  t.after(()=>driver.closeAndDrain());
+  t.mock.method(globalThis,'fetch',async(_url,init)=>{
+    wires.push({bytes:Buffer.byteLength(init.body),wire:JSON.parse(init.body)});
+    if(wires.length===1) return new Response(JSON.stringify({error:{code:'context_length_exceeded',
+      message:'Maximum context length exceeded'}}),{status:400,headers:{'content-type':'application/json'}});
+    return response(false,wires.length===2?'Summarized old findings.':'Reviewed current request.');
+  });
+  driver.start();await driver.trigger();assert.equal((await wait(driver)).status,'quiescent');
+  assert.deepEqual(errors,[]);
+  assert.equal(wires.length,3);
+  const [old,summary,next]=wires;
+  assert.ok(next.bytes<old.bytes);
+  assert.equal(summary.wire.tools?.length??0,0);
+  assert.ok(summary.wire.messages[0].content.includes('OLD LONG FINDINGS'));
+  assert.ok(!summary.wire.messages[0].content.includes(member.requestId));
+  assert.equal(handed.length,1);
+  assert.deepEqual(handed[0].requestIds,[member.requestId]);
+  const lineage=db.prepare('SELECT requestId,runId,permitId,purpose,status FROM modelRequests WHERE runId IS NOT NULL ORDER BY rowid').all();
+  assert.deepEqual(lineage.map(row=>[row.purpose,row.status]),[['business','interrupted'],['compaction','accepted'],['business','accepted']]);
+  assert.equal(new Set(lineage.map(row=>row.runId)).size,1);
+  assert.equal(new Set(lineage.map(row=>row.permitId)).size,1);
+  assert.equal(handed[0].requestId,lineage[2].requestId);
+  assert.deepEqual(db.prepare('SELECT status,attempts FROM attention WHERE attentionId=?').get(member.attentionId),{status:'HandedOff',attempts:2});
+  assert.equal(store.getActiveCheckpoint(binding.agentId).coveredThroughSeq,1);
+});
+
 test('a bounded independent no-tool summary commits J before business input is rebuilt, retaining the original units',async t=>{
   const {db,store,binding}=storeFixture(); t.after(()=>db.close());
   const previous=['PREVIOUS '+ 'x'.repeat(2300),'MOST RECENT'];
