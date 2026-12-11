@@ -83,11 +83,20 @@ async function provisioningReplayFixture(root,phase) {
         baseURL:'http://127.0.0.1:1/v1',apiKey:'synthetic-provisioning-fixture'});
       const input={name:'复核公司',overview:'仅限合成材料',departmentName:'交付部',modelProfileId:profile.profileId,
         employeeNames:{chief:'乔',router:'林',executor:'元'}};
+      const {profile:alternate}=companies.modelProfile(null,null,{operationKey:'alternate-profile',providerId:'fixture-local',modelId:'alternate-model',
+        baseURL:'http://127.0.0.1:1/v1',apiKey:'synthetic-alternate-fixture'});
+      const freshInput={...input,roleModelProfileIds:{chief:alternate.profileId}};
+      const blockedRef=store.getModelProfile(alternate.profileId).credentialRef;
+      const unavailable=createCompanies({store,events,vault:{...vault,available:ref=>ref!==blockedRef&&vault.available(ref)},
+        office:{provisionTenant:()=>assert.fail('No Office writes with an unavailable selection')}});
+      assert.throws(()=>unavailable.createCompany(null,null,toBody(freshInput,'fresh')),{code:'VALIDATION_ERROR'});
+      assert.equal(store.getProvisioning(owner,'fresh'),null);
 
       let committedBeforeAck=false;
       const loseAck=createCompanies({store,vault,events,office:{...office,async provisionTenant(request) {
-        const {allocation,stage}=store.getProvisioning(owner,request.operationKey);
+        const {allocation,stage,input:recordedInput}=store.getProvisioning(owner,request.operationKey);
         assert.equal(stage,null);
+        assert.deepEqual(recordedInput,freshInput);
         const seeds=allocation.employeeSeeds;
         assert.deepEqual(Object.keys(seeds).sort(),slots.slice().sort());
         assert.equal(new Set(slots.map(slot=>seeds[slot].instructions)).size,3);
@@ -103,7 +112,7 @@ async function provisioningReplayFixture(root,phase) {
         committedBeforeAck=true;
         throw new Error('Fixture lost the committed Office reply');
       }}});
-      const first=await loseAck.createCompany(null,null,toBody(input,'fresh'));
+      const first=await loseAck.createCompany(null,null,toBody(freshInput,'fresh'));
       assert.equal(committedBeforeAck,true,'Office must commit using a persisted seed before the lost reply');
       assert.equal(first.status,'unknown');
       assert.equal(first.stage,null);
@@ -174,6 +183,19 @@ async function provisioningReplayFixture(root,phase) {
           assert.equal(Object.hasOwn(allocation,'employeeSeeds'),false);
           assert.equal(priorHistory.employees.find(row=>row.role==='chief').profile,editedLegacyProfile);
         }
+        let unavailable;
+        if (key==='fresh') {
+          assert.ok(input.roleModelProfileIds.chief);
+          assert.notEqual(input.roleModelProfileIds.chief,input.modelProfileId);
+          const blockedRef=store.getModelProfile(input.roleModelProfileIds.chief).credentialRef;
+          unavailable=createCompanies({store,events,vault:{...vault,available:ref=>ref!==blockedRef&&vault.available(ref)},
+            office:{provisionTenant:()=>assert.fail('No resumed Office writes with an unavailable selection')}});
+          assert.throws(()=>unavailable.createCompany(null,null,body),{code:'VALIDATION_ERROR'});
+          assert.throws(()=>companies.createCompany(null,null,{...body,roleModelProfileIds:{chief:input.modelProfileId}}),
+            {publicCode:'IDEMPOTENCY_CONFLICT'});
+          assert.deepEqual(store.getProvisioning(owner,key),persisted);
+          assert.deepEqual(store.listAgents(tenantId),[]);
+        }
         const result=await companies.createCompany(null,null,body);
         assert.equal(result.tenantId,tenantId);
         assert.deepEqual(store.getProvisioning(owner,key).allocation,allocation);
@@ -202,6 +224,7 @@ async function provisioningReplayFixture(root,phase) {
           const agent=store.getAgent(agentId);
           assert.equal(agent.desktopId,desktopId);
           assert.equal(agent.instructions,seed.instructions);
+          assert.equal(agent.modelProfileId,input.roleModelProfileIds?.[slot]??input.modelProfileId);
           assert.deepEqual(store.listInstallations(agentId).map(row=>row.installationId).sort(),installIds);
           return installIds.map(installationId=>{
             const grant=store.getInstallation(agentId,installationId);
@@ -215,6 +238,7 @@ async function provisioningReplayFixture(root,phase) {
           assert.deepEqual(bindings[0][1],[existing.grantId,existing.incarnationId]);
         }
         assert.equal((await companies.createCompany(null,null,body)).status,'ready');
+        if (unavailable) assert.equal((await unavailable.createCompany(null,null,body)).status,'ready');
         if (priorHistory) {
           assert.deepEqual(await legacyHistory(),priorHistory,'Same-key replay must keep the previous Profile, delivery, and grants');
           assert.deepEqual(store.getProvisioning(owner,key),persisted);
@@ -241,15 +265,27 @@ test('blank desktop launch, provision replay, tenant isolation, Chief DM and reo
     server=await start(parent);
     assert.equal((await server.call('system/bootstrap-status',null,'invalid')).status,403);
     const boot=await server.call('system/bootstrap-status'); assert.equal(boot.status,200); assert.deepEqual(boot.data.companies,[]);
+    assert.equal(boot.data.supportsRoleModelProfileIds,true);
     const response=await server.call('system/model-profiles',{operationKey:'first-profile',providerId:'fixture-local',modelId:'test-model',
       baseURL:'http://127.0.0.1:1/v1',apiKey:'synthetic-local-test-value'});
     assert.equal(response.status,200,JSON.stringify(response.data)); assert.equal(response.data.profile.status,'valid');
     assert.ok(!JSON.stringify(response.data).includes('synthetic-local-test-value'));
     const input={operationKey:'first-company',name:'验收公司',overview:'本地联调',modelProfileId:response.data.profile.profileId,
       employeeNames:{chief:'乔',router:'林',executor:'元'}};
+    const key='rejected-company';
+    const selected={...input,operationKey:key,roleModelProfileIds:{chief:input.modelProfileId}};
+    assert.equal((await server.call('companies',selected,'invalid')).status,403);
+    for (const roleModelProfileIds of [null,[],{owner:input.modelProfileId},{router:''},{executor:'missing-model-profile'}]) {
+      const r=await server.call('companies',{...selected,roleModelProfileIds});
+      assert.equal(r.status,400);
+      assert.equal(r.data.error.code,'VALIDATION_ERROR');
+    }
+    assert.equal((await server.call('companies/provisioning/'+key)).status,404);
+    assert.deepEqual((await server.call('system/bootstrap-status')).data.companies,[]);
     const pair=await Promise.all([server.call('companies',input),server.call('companies',input)]);
     assert.equal(pair[0].data.status,'ready',JSON.stringify(pair[0].data)); assert.equal(pair[0].data.tenantId,pair[1].data.tenantId);
     const tenant=pair[0].data.tenantId; const url='tenants/'+tenant+'/';
+    assert.equal((await server.call('companies',{...input,roleModelProfileIds:{}})).data.tenantId,tenant);
     assert.equal((await server.call('companies',{...input,name:'另一家公司'})).status,409);
     assert.equal((await server.call('tenants/no-such-company/tasks')).status,404);
     const org=await server.call(url+'organization');
@@ -282,7 +318,7 @@ test('blank desktop launch, provision replay, tenant isolation, Chief DM and reo
   } finally {try {await server?.close();} finally {await rm(parent,{recursive:true,force:true});}}
 });
 
-test('company seeds survive lost Office acknowledgement and ready legacy company history remains intact', {timeout:45000}, async()=>{
+test('seeds and role model choices survive lost Office acknowledgement; ready legacy company history stays intact', {timeout:45000}, async()=>{
   const parent=await realpath(await mkdtemp(join(tmpdir(),'aotui-provisioning-replay-')));
   const root=join(parent,'space'), entry=fileURLToPath(import.meta.url);
   let run;
