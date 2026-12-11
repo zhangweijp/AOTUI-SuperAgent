@@ -1,6 +1,6 @@
 # SuperAgent 新组织方案验收计划
 
-状态：拟议，待 Astra 联审。本文定义怎么判定，不授权实施、模型调用或发布。依据[新组织与认知设计](../decisions/agent-organization-and-cognition-design.md)、[D01](01-integration-acceptance.md)、[IM07](batches/07-c0-system-acceptance.md)和 [G5-Human](07-prestart-friction-resolution-and-mvp-plan.md)。核对基线 `b4b4e93566b67a4a1b172a4819a458227dd54a90`；运行过的验收范围见文末「首片实测记录」；未列出的范围不算通过。
+状态：本轮候选离线核验完毕，未正式签发。本文记录验收证据，不授权真实模型调用或发布。依据[新组织与认知设计](../decisions/agent-organization-and-cognition-design.md)、[D01](01-integration-acceptance.md)、[IM07](batches/07-c0-system-acceptance.md)和 [G5-Human](07-prestart-friction-resolution-and-mvp-plan.md)。核对基线 `b4b4e93566b67a4a1b172a4819a458227dd54a90`；运行过的验收范围见文末「首片实测记录」；未列出的范围不算通过。
 
 ## 先分开两道门
 
@@ -74,7 +74,7 @@ OAC-01/02 是首增量硬门，OAC-03 是已有受影响工作路径的回归。
 
 - **Owner 新建部门和一名主管。** `a83fa44`/ `e54faf1`。真实 Office 在同一事务加入两者与 Office 安装；Chief 可按 A03 给新主管正常根任务，主管向另部派子任务被拒，成员不因新增而醒来。Linux Chromium 的实际编译 Console 连真实 Host：旧能力下隐藏入口；成功写入后人为丢回复，换到另一公司不串单；停启 Host 并移除本次合成模型凭据后，按原参数仍取回原来的部门、员工和 Agent 三个 ID，且没有重复。
 - **Owner 更正显示名称。** `f88abca`/ `1c5c466`。现有团队界面能更正部门/在职员工名称，不混同普通资料；Office 只更新确实引用名称的 MyRole。实际 Linux Chromium 证实旧 Host 不显示更名，但原普通资料仍可写；丢回执后精确重放读原结果与当前新名称，过期员工资料 revision 拒绝后重读可继续。身份、任务与 App grant 不变，不修改 System。
-- **Knowledge 可在旧版仍可读时修订和复审。** `788f4bd`/ `cfe64dc`，用现有启动器显式 `--office-knowledge`。真实 Agent Native 少一个无需的新应用：员工整理获准的 SOP，当前主管退回，作者修改再提交；发布 v1 后两笔并发首改只留一份草稿，普通部门读者保持 v1，复审后可读不可变 v2。旧 v7 已发布内容及通知接纳/交接在 v8 原样，旧程序拒读升级库；非成员 Chief 无读扩张。不是公开的全公司知识、自动抓个人 Memory 或公司政策。
+- **Knowledge 可在旧版仍可读时修订和复审。** `788f4bd`/ `cfe64dc`，用现有启动器显式 `--office-knowledge`。通过实际 Native 工具，员工整理获准的 SOP，当前主管退回，作者修改再提交；发布 v1 后两笔并发首改只留一份草稿，普通部门读者保持 v1，复审后可读不可变 v2。旧 v7 已发布内容及通知接纳/交接在 v8 原样，旧程序拒读升级库；非成员 Chief 无读扩张。不是公开的全公司知识、自动抓个人 Memory 或公司政策。
 - **私有 Channel 和零回复 Thread 可用。** `60e758a`，默认不启用，受信本机配置方式见 [A02](../apps/02-chat.md#私有频道先行验收边界)。原有公司迁移后，真实 Host、Office Worker 和 Native 消息请求核对同一根帖产生唯一 Thread；合法成员未订阅也可打开并首答，普通帖子、回复和订阅不唤醒。非成员 Chief 不经搜索、已知 Ref 或人类旧审计看到；撤成员／缩限后，旧详情、搜索、同键回执不可取原文，更改历史起点后旧读水位不能跳过新可见消息。错误配置升级原子拒绝。v8 现有发布 SOP、原 Owner 任务来源和提醒完整迁 v9；先启用 Channel 的库也能在明确开启后分别加入 Calendar/Knowledge。已获准的普通协作不是自助邀请、正式交付或跨部门任务改授。
 - **整合回归：** `60e758a0a8539a462a3f848e782fbca29e7fb985` Node 24.24.0 / pnpm 10.15.1 `pnpm check` 248 项通过，1 项原生 Mac 窗口在 Linux 跳过。所有运行数据是合成的；短旅途使用真实产品 Host/Worker 与脚本回环模型，不代表外部模型质量、Mac 签发或 F02 已过。
 
@@ -84,3 +84,10 @@ OAC-01/02 是首增量硬门，OAC-03 是已有受影响工作路径的回归。
 2. 先按真实桌面操作核对 **团队**：编辑普通资料、新建部门和主管、在该部增员、显示名称更正；随后从合法任务／原会话核对身份、授权及原记录没有移动。人工 UI 验证不能由 Fixture 或 Chromium 代替原生 Mac 项。
 3. 分开证明 **Memory、Calendar、Knowledge、私有频道**；只开该域才跑该域。Memory 看个人隔离、Resident R 版本和明确 full reason；Calendar 看独立到期与单次已交接；Knowledge 看旧版可读及复审；频道看授权、Thread 首答和没有自动通知。以上各项可用已有定向真实 Host 测试复查，不用真实 Provider。
 4. 原 D01/IM07 的真实模型、同一件 F02 的修订与正式回执以及 Mac 原生签发单列。只有 Owner 明确授权的 Provider、模型、合成材料和运行上限，才执行[原有桌面入口](validation/desktop-acceptance-handoff.md)。未证明真实 Provider 或原生窗口就保留 `NOT_RUN/BLOCKED`，不开会话迁移捷径。
+
+### 最新统一候选核验
+
+- **首次调用前更正模型**（`3b00f3d`、`05bee1d`）：真实本机 Host、持久日志和编译后的 Linux Chromium Console。只给暂停、资源已释放、且尚无任何发送准入的员工作更正；控制或目标配置旧版本拒绝。丢响应时同键原参取回回执，实际保持暂停、待办与 App 授权；手动恢复后，第一笔实际回环请求只到选定配置。普通在职、缺能力的旧 Host、已发过的员工都不开放。不是已用会话热换或跨账号历史迁移。
+- **私有会话显式单人 Attention**（`aa17980`）：真实原生 Tool 发 Thread @，冷态接收人从原 Home Ref 打开指定消息；资源真正释放后，再用私有频道 @ 唤醒同一 Agent，新 Office Worker 从正确原消息交接。两笔各一条原接纳/交接，订阅及普通帖仍零广播。权限、移除后同历史起点重加、丢 ACK 负例均核对；Host 若先接纳后失权，原接纳事实保留，未见合法来源不算交接。
+- **正常办公历史预算恢复**（`d9b984e`、`8b97731`）：实际 daemon/Office 与合成回环先复现旧码 20,536 字节的相同业务请求三次 400、零摘要，第三原消息一直未交接。候选在**同一 Run/许可**保留实际 400 及其原请求证据，用 2,993 字节无工具独立摘要产生有效 checkpoint。真正较小的 17,961 字节业务请求接纳后，只交接一次第三笔原通知，无第四次发送。原两笔持久业务记录不动、旧 Attention 原锚点只作为历史保存；摘要不含旧/当前 Note、当前 App 或静态内容，最近原历史与工作页保留。只证明这个明确 400/已结算纯文本旧前缀，不称任意工具历史或已撤权跨域上下文都可继续压缩。
+- **全部分域联跑：** 运行时代码 `8b97731fd8239a330502029ab4069058165d78fb` 以 Node 24.24.0 / pnpm 10.15.1 执行 `pnpm check`，254 项通过（36 验收、54 Memory、42 Console、36 Office、86 Host），Linux 跳过 1 项 Mac 原生窗口；没有用真实模型、用户 Mac 或用户数据库。原版验收的 F02、OAC-04、自主角色质量与 Mac 签发仍未通过本轮证明。
