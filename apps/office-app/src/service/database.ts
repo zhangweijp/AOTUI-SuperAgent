@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import type { EmployeeRole, OfficeWorkerBinding } from '../contracts.js';
-import { CALENDAR_MIGRATION, CALENDAR_SCHEMA_VERSION, GRANT_HISTORY, SCHEMA, SCHEMA_VERSION } from './schema.js';
+import { CALENDAR_MIGRATION, CALENDAR_SCHEMA, CALENDAR_SCHEMA_VERSION, GRANT_HISTORY, KNOWLEDGE_MIGRATION, KNOWLEDGE_SCHEMA_VERSION, SCHEMA, SCHEMA_VERSION } from './schema.js';
 
 export const HUMAN = 'human';
 export const employeePrincipal = (employeeId: string) => 'employee:' + employeeId;
@@ -82,7 +82,7 @@ interface OperationReplay<T> {
 export class OfficeDb {
   private readonly database: Database.Database;
 
-  constructor(path: string, readonly now: () => number = Date.now, readonly calendarEnabled = false) {
+  constructor(path: string, readonly now: () => number = Date.now, readonly calendarEnabled = false, readonly knowledgeEnabled = false) {
     this.database = new Database(path, { timeout: 5000 });
     try {
       this.database.pragma('locking_mode = NORMAL');
@@ -96,11 +96,17 @@ export class OfficeDb {
           'Office storage could not establish its required SQLite settings.');
       }
       this.write(() => {
-        const supportedVersion = calendarEnabled ? CALENDAR_SCHEMA_VERSION : SCHEMA_VERSION;
+        const supportedVersion = knowledgeEnabled ? KNOWLEDGE_SCHEMA_VERSION : calendarEnabled ? CALENDAR_SCHEMA_VERSION : SCHEMA_VERSION;
         const version = this.database.pragma('user_version', { simple: true });
         requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 && version <= supportedVersion,
           'OFFICE_SCHEMA_VERSION',
           'Office storage uses an unsupported schema version for this startup configuration.');
+        const hasTable = (name: string) => Boolean(this.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", name));
+        const hasCalendar = hasTable('reminders'), hasKnowledge = hasTable('knowledge');
+        requireOffice((!hasCalendar || (calendarEnabled && version >= CALENDAR_SCHEMA_VERSION)) &&
+          (version !== CALENDAR_SCHEMA_VERSION || hasCalendar) &&
+          hasKnowledge === (version === KNOWLEDGE_SCHEMA_VERSION) && hasKnowledge === hasTable('knowledge_versions'),
+        'OFFICE_SCHEMA_VERSION', 'Stored Office domains do not match this startup configuration.');
         if (version === 0) {
           this.database.exec(SCHEMA);
         }
@@ -121,7 +127,10 @@ export class OfficeDb {
         }
         if (version > 0 && version < 5)
           this.database.exec('ALTER TABLE tenants ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)');
-        if (calendarEnabled && version < CALENDAR_SCHEMA_VERSION) this.database.exec(CALENDAR_MIGRATION);
+        if (knowledgeEnabled) {
+          if (!hasKnowledge) this.database.exec(KNOWLEDGE_MIGRATION);
+          if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_SCHEMA);
+        } else if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_MIGRATION);
         if (version !== supportedVersion) this.database.pragma('user_version = ' + supportedVersion);
       });
     } catch (error) {
@@ -175,17 +184,20 @@ export class OfficeDb {
     }
   }
 
-  enqueue(tenantId: string, employeeId: string, kind: 'task' | 'message' | 'reminder', subjectId: string): void {
+  enqueue(tenantId: string, employeeId: string, kind: 'task' | 'message' | 'reminder' | 'knowledge', subjectId: string, revision?: number): void {
     const employee = this.employee(tenantId, employeeId);
     const installation = this.installation(tenantId, employeeId);
     requireOffice(installation, 'INSTALLATION_UNAVAILABLE', 'The recipient has no current Office installation.');
     const now = this.now();
     const requestId = installation.grant_id + ':' + now + ':' + randomUUID();
+    requireOffice(kind !== 'knowledge' || (this.knowledgeEnabled && Number.isSafeInteger(revision) && revision! > 0),
+      'INVALID_INPUT', 'A Knowledge event requires its exact revision.');
     this.run(`INSERT INTO outbox
       (request_id, tenant_id, employee_id, installation_id, incarnation_id, grant_id,
-       home_projection_seq, subject_type, subject_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, requestId, tenantId, employeeId, installation.installation_id,
-    installation.incarnation_id, installation.grant_id, employee.home_projection_seq, kind, subjectId, now);
+       home_projection_seq, subject_type, subject_id, created_at${this.knowledgeEnabled ? ', subject_revision' : ''})
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${this.knowledgeEnabled ? ', ?' : ''})`, requestId, tenantId, employeeId, installation.installation_id,
+    installation.incarnation_id, installation.grant_id, employee.home_projection_seq, kind, subjectId, now,
+    ...(this.knowledgeEnabled ? [revision ?? null] : []));
   }
 
   configureInstallation(binding: OfficeWorkerBinding): void {

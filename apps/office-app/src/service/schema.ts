@@ -1,5 +1,6 @@
 export const SCHEMA_VERSION = 5;
 export const CALENDAR_SCHEMA_VERSION = 6;
+export const KNOWLEDGE_SCHEMA_VERSION = 7;
 
 export const GRANT_HISTORY = `
 CREATE TABLE revoked_installation_grants (
@@ -16,7 +17,7 @@ CREATE TABLE revoked_installation_grants (
 ) STRICT;
 `;
 
-const outboxSchema = (calendar: boolean) => `
+const outboxSchema = (mode: 'core' | 'calendar' | 'knowledge') => `
 CREATE TABLE outbox (
   request_id TEXT PRIMARY KEY NOT NULL,
   tenant_id TEXT NOT NULL,
@@ -25,11 +26,13 @@ CREATE TABLE outbox (
   incarnation_id TEXT NOT NULL,
   grant_id TEXT NOT NULL,
   home_projection_seq INTEGER NOT NULL,
-  subject_type TEXT NOT NULL CHECK (subject_type IN ('message', 'task'${calendar ? ", 'reminder'" : ''})),
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('message', 'task'${mode === 'core' ? '' : ", 'reminder'"}${mode === 'knowledge' ? ", 'knowledge'" : ''})),
   subject_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   accepted_at INTEGER,
-  handed_off_at INTEGER,
+  handed_off_at INTEGER,${mode === 'knowledge' ? `
+  subject_revision INTEGER CHECK (subject_revision > 0),
+  CHECK ((subject_type = 'knowledge') = (subject_revision IS NOT NULL)),` : ''}
   FOREIGN KEY (tenant_id, employee_id, installation_id, incarnation_id)
     REFERENCES installations(tenant_id, employee_id, installation_id, incarnation_id)
 ) STRICT;
@@ -324,10 +327,10 @@ CREATE TABLE operation_receipts (
   PRIMARY KEY (tenant_id, principal, operation_key)
 ) STRICT;
 
-${outboxSchema(false)}
+${outboxSchema('core')}
 `;
 
-export const CALENDAR_MIGRATION = `
+export const CALENDAR_SCHEMA = `
 CREATE TABLE reminders (
   tenant_id TEXT NOT NULL,
   reminder_id TEXT NOT NULL,
@@ -349,16 +352,59 @@ CREATE TABLE reminders (
 CREATE INDEX scheduled_reminders ON reminders(trigger_at, tenant_id, reminder_id) WHERE status = 'scheduled';
 CREATE INDEX owner_reminders ON reminders(tenant_id, employee_id, trigger_at, reminder_id);
 
-ALTER TABLE outbox RENAME TO outbox_v5;
+`;
+
+const migrateOutbox = (mode: 'calendar' | 'knowledge') => `
+ALTER TABLE outbox RENAME TO previous_outbox;
 DROP INDEX pending_outbox;
 DROP INDEX outbox_source;
-${outboxSchema(true)}
+DROP INDEX IF EXISTS one_reminder_occurrence;
+${outboxSchema(mode)}
 INSERT INTO outbox
  (request_id, tenant_id, employee_id, installation_id, incarnation_id, grant_id,
   home_projection_seq, subject_type, subject_id, created_at, accepted_at, handed_off_at)
 SELECT request_id, tenant_id, employee_id, installation_id, incarnation_id, grant_id,
  home_projection_seq, subject_type, subject_id, created_at, accepted_at, handed_off_at
-FROM outbox_v5;
-DROP TABLE outbox_v5;
+FROM previous_outbox;
+DROP TABLE previous_outbox;
 CREATE UNIQUE INDEX one_reminder_occurrence ON outbox(tenant_id, subject_id) WHERE subject_type = 'reminder';
 `;
+
+export const CALENDAR_MIGRATION = CALENDAR_SCHEMA + migrateOutbox('calendar');
+
+export const KNOWLEDGE_MIGRATION = `
+CREATE TABLE knowledge (
+  tenant_id TEXT NOT NULL,
+  knowledge_id TEXT NOT NULL,
+  department_id TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  aggregate_revision INTEGER NOT NULL CHECK (aggregate_revision > 0),
+  status TEXT NOT NULL CHECK (status IN ('pending_review', 'revision_requested', 'published')),
+  working_body TEXT,
+  working_sources TEXT,
+  feedback TEXT,
+  published_version INTEGER CHECK (published_version > 0),
+  PRIMARY KEY (tenant_id, knowledge_id),
+  FOREIGN KEY (tenant_id, department_id) REFERENCES departments(tenant_id, department_id),
+  FOREIGN KEY (tenant_id, author_id) REFERENCES employees(tenant_id, employee_id),
+  CHECK ((status = 'published') = (published_version IS NOT NULL)),
+  CHECK ((status <> 'published') = (working_body IS NOT NULL)),
+  CHECK ((status <> 'published') = (working_sources IS NOT NULL)),
+  CHECK ((status = 'revision_requested') = (feedback IS NOT NULL))
+) STRICT;
+CREATE INDEX knowledge_in_department ON knowledge(tenant_id, department_id, status, knowledge_id);
+
+CREATE TABLE knowledge_versions (
+  tenant_id TEXT NOT NULL,
+  knowledge_id TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK (version > 0),
+  body TEXT NOT NULL,
+  source_tasks TEXT NOT NULL,
+  reviewer_id TEXT NOT NULL,
+  published_at INTEGER NOT NULL,
+  PRIMARY KEY (tenant_id, knowledge_id, version),
+  FOREIGN KEY (tenant_id, knowledge_id) REFERENCES knowledge(tenant_id, knowledge_id),
+  FOREIGN KEY (tenant_id, reviewer_id) REFERENCES employees(tenant_id, employee_id)
+) STRICT;
+` + migrateOutbox('knowledge');
