@@ -47,6 +47,8 @@ Owner 已确认当前仅一名人类用户，砍掉 Human Membership；不新增
 
 **Owner 创建一个新部门。** 仅在自己的就绪公司，输入部门名、主管名及已有可用模型。只创建一个部门与唯一 Department Router，沿同一 Host 预分配、Office 同事务入职及精确回执路线；初始简介为空并经现有普通资料入口维护。已有部门、员工、任务、授权、身份及 Session 不改；无自动 Attention。Chief 经已有 A03 可以委托这位合法主管；新主管只能向自己部门员工分派子任务。新增执行人仍是独立已有操作，不隐式组队或跨部门提权。
 
+**Owner 更正部门或在职员工的显示名称。** 仅限已认证本机 Owner，经当前 Tenant 及现有资源 revision 校验。Office 的现行名称是目录、任务显示和会话人员展示的唯一来源；不改历史作者/绑定/任务/会话/记忆 ID、原建司或增员回执、Host 初始注册记录、授权或 System。姓名不参与准入、不得伪装为可信指令。实质变化按现有操作账本只写一次，Home 在本租户失效；MyRole 只对确实引用该名称的在职员工推进（部名影响部门成员，员工名影响本人和直接下属）。不发 Attention、不增 Worker Tool；同键原参回原 revision，未知/离任/跨租户或较新 revision 下的迟到新请求拒绝，无变化不推进。
+
 ## 4. 各角色视角与操作
 
 Root 介绍应用工作方式；MyRole 供应稳定背景；Home 按 Chief 部门/负责人、Router 团队 Profile 摘要、Executor 自己/主管提供 Ref。目录可按需 search/open_detail；OrganizationDetail 为 multiple key=kind+id，Employee 或 Department 模式。复用同一 View 实例，不要求打开主管 Profile 才能用已知 Ref 委托；从 Task 可反向打开员工资料。
