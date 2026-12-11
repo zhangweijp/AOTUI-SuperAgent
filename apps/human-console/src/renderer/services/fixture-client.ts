@@ -1223,6 +1223,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     return {
       hostOnline: this.hostOnline,
       hostVersion: '0.1.0-fixture',
+      supportsRoleModelProfileIds: true,
       hasValidModelProfile: this.modelProfiles.some((p) => p.status === 'valid'),
       modelProfiles: [...this.modelProfiles],
       companies: Array.from(this.tenants.values()).map((t) => t.company),
@@ -1260,10 +1261,19 @@ export class FixtureHumanApiClient implements HumanApiClient {
   }
 
   async createCompany(input: CreateCompanyInput): Promise<CompanyProvisioningResult> {
+    const overrides = input.roleModelProfileIds;
+    const roleProfileIds = Object.fromEntries((['chief', 'router', 'executor'] as const)
+      .filter((slot) => overrides?.[slot] !== undefined)
+      .map((slot) => [slot, overrides![slot]]));
+    if (overrides !== undefined && (!overrides || typeof overrides !== 'object' || Array.isArray(overrides) ||
+      Object.keys(overrides).length !== Object.keys(roleProfileIds).length)) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '无效的岗位模型配置。' });
+    }
     const inputHash = JSON.stringify({
       name: input.name.trim(),
       overview: input.overview.trim(),
       modelProfileId: input.modelProfileId,
+      ...(Object.keys(roleProfileIds).length > 0 && { roleModelProfileIds: roleProfileIds }),
       employeeNames: input.employeeNames,
       departmentName: input.departmentName?.trim() || '核心业务部',
     });
@@ -1279,13 +1289,21 @@ export class FixtureHumanApiClient implements HumanApiClient {
       return existing.result;
     }
 
-    const profile = this.modelProfiles.find((p) => p.profileId === input.modelProfileId);
-    if (!profile) {
-      throw new ApiClientError(400, {
-        code: 'VALIDATION_ERROR',
-        message: '所选模型配置不存在，请先配置有效 ModelProfile。',
-      });
-    }
+    const validProfile = (id: string) => {
+      const profile = this.modelProfiles.find((p) => p.profileId === id && p.status === 'valid');
+      if (!profile) {
+        throw new ApiClientError(400, {
+          code: 'VALIDATION_ERROR',
+          message: '所选模型配置不存在，请先配置有效 ModelProfile。',
+        });
+      }
+      return profile;
+    };
+    const profile = validProfile(input.modelProfileId);
+    const profileForRole = (role: 'chief' | 'department_router' | 'executor') => {
+      const id = roleProfileIds[role === 'department_router' ? 'router' : role];
+      return id === undefined ? profile : validProfile(id);
+    };
 
     const tenantId = `tenant_${Date.now().toString(36)}`;
     const deptName = input.departmentName?.trim() || '核心业务部';
@@ -1310,7 +1328,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       departmentId: role === 'chief' ? null : `dept_${tenantId}_1`,
       departmentName: role === 'chief' ? null : deptName,
       employmentStatus: 'active',
-      modelProfile: profile,
+      modelProfile: profileForRole(role),
       activity: {
         employeeId: `emp_${tenantId}_${suffix}`,
         agentId: `agt_${tenantId}_${suffix}`,

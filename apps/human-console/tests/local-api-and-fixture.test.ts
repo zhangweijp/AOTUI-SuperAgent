@@ -1,11 +1,60 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { CreateCompanyInput } from '../src/renderer/contracts/api';
 import { FixtureHumanApiClient } from '../src/renderer/services/fixture-client';
 import { ApiClientError, LocalHumanApiClient } from '../src/renderer/services/local-api-client';
+
+const companyDraft: CreateCompanyInput = {
+  operationKey: 'stored/setup',
+  name: '组织建司',
+  overview: '合成参数',
+  employeeNames: { chief: '甲', router: '乙', executor: '丙' },
+  departmentName: '交付部',
+  modelProfileId: 'original-default',
+};
+const overrideDraft: CreateCompanyInput = {
+  ...companyDraft,
+  roleModelProfileIds: { chief: 'original-chief', executor: 'original-executor' },
+};
 
 describe('LocalHumanApiClient route parity & security', () => {
   it('refuses non-127.0.0.1 base URLs', () => {
     expect(() => new LocalHumanApiClient('http://10.0.0.5:43120/api/v1')).toThrow();
     expect(() => new LocalHumanApiClient('https://127.0.0.1:43120/api/v1')).toThrow();
+  });
+
+  it('never sends an overridden draft to an old Host; reconnect resends exactly the original body', async () => {
+    const calls: Array<{ path: string; method?: string; body: unknown }> = [];
+    let supportsRoleModelProfileIds: true | undefined = true;
+    const client = new LocalHumanApiClient('http://127.0.0.1:43120/api/v1', async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      calls.push({ path, method: init?.method, body: init?.body });
+      return Response.json(path.endsWith('bootstrap-status')
+        ? { supportsRoleModelProfileIds }
+        : { status: 'unknown' });
+    });
+
+    await client.createCompany(overrideDraft);
+    supportsRoleModelProfileIds = undefined;
+    await expect(client.createCompany(overrideDraft)).rejects.toMatchObject({ code: 'PROVISIONING_CONFLICT' });
+    await client.getCompanyProvisioning(overrideDraft.operationKey);
+    supportsRoleModelProfileIds = true;
+    await client.createCompany(overrideDraft);
+    supportsRoleModelProfileIds = undefined;
+    await client.createCompany(companyDraft);
+
+    expect(calls.map(({ path, method }) => [method, path])).toEqual([
+      ['GET', '/api/v1/system/bootstrap-status'],
+      ['POST', '/api/v1/companies'],
+      ['GET', '/api/v1/system/bootstrap-status'],
+      ['GET', '/api/v1/companies/provisioning/stored%2Fsetup'],
+      ['GET', '/api/v1/system/bootstrap-status'],
+      ['POST', '/api/v1/companies'],
+      ['POST', '/api/v1/companies'],
+    ]);
+    expect(calls.filter(({ method }) => method === 'GET').every(({ body }) => body === undefined)).toBe(true);
+    expect(calls.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual([
+      JSON.stringify(overrideDraft), JSON.stringify(overrideDraft), JSON.stringify(companyDraft),
+    ]);
   });
 
   it('calls exact aligned /api/v1 routes and sends content field for Chief POST', async () => {
@@ -59,7 +108,61 @@ describe('LocalHumanApiClient route parity & security', () => {
   });
 });
 
+describe('pending company draft', () => {
+  it('reopens and preserves the original key and model IDs for legacy and per-role drafts', async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+    try {
+      for (const draft of [companyDraft, overrideDraft]) {
+        vi.resetModules();
+        const { useUiStore } = await import('../src/renderer/stores/ui-preferences');
+        useUiStore.getState().setPendingProvisioningDraft(draft);
+        vi.resetModules();
+        const { useUiStore: reopened } = await import('../src/renderer/stores/ui-preferences');
+        expect(reopened.getState().createCompanyModalOpen).toBe(true);
+        expect(reopened.getState().pendingProvisioningDraft).toEqual(draft);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+});
+
 describe('FixtureHumanApiClient idempotency & A03 §4 invariants', () => {
+  it('reports the actual role selections, rejects an unavailable override, and keeps the original input fingerprint', async () => {
+    const fx = new FixtureHumanApiClient();
+    const bootstrap = await fx.getBootstrapStatus();
+    expect(bootstrap.supportsRoleModelProfileIds).toBe(true);
+    const defaultId = bootstrap.modelProfiles[0].profileId;
+    const { profile: chief } = await fx.upsertModelProfile({
+      operationKey: 'model-chief', profileId: 'configured-chief', providerId: 'fixture',
+      modelId: 'reviewer', baseURL: 'http://127.0.0.1:1/v1', apiKey: 'synthetic-fixture-only',
+    });
+    const draft = {
+      ...companyDraft, modelProfileId: defaultId,
+      roleModelProfileIds: { chief: chief.profileId },
+    };
+    await expect(fx.createCompany({
+      ...draft, operationKey: 'missing-override', roleModelProfileIds: { executor: 'revoked-model' },
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect((await fx.getBootstrapStatus()).companies).toEqual(bootstrap.companies);
+
+    const result = await fx.createCompany(draft);
+    const org = await fx.getOrganization(result.tenantId!);
+    expect(org.chief?.modelProfile?.profileId).toBe(chief.profileId);
+    expect(org.departments[0].router?.modelProfile?.profileId).toBe(defaultId);
+    expect(org.departments[0].executors[0].modelProfile?.profileId).toBe(defaultId);
+    expect(await fx.createCompany(draft)).toEqual(result);
+    await expect(fx.createCompany({
+      ...draft, roleModelProfileIds: { chief: defaultId },
+    })).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  });
+
   it('enforces createCompany idempotency: same operationKey + same params returns same tenantId; different params throws 409', async () => {
     const fx = new FixtureHumanApiClient();
     const bootstrap = await fx.getBootstrapStatus();
