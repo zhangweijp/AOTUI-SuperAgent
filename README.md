@@ -35,4 +35,4 @@ Start at docs/index.md. H01–H06 and A00–A06 are the product design authoriti
 
 ## Status
 
-The public GitHub repository is initialized. Platform package publication and Registry consumer verification are complete. The Host, Office C0 and three-Agent system are not yet implemented; follow the IM00–IM09 plan and its evidence gates.
+The Electron app starts a bundled Node 24 Host and an Office workspace with three employees. Build with `pnpm run package:mac`. The desktop guide records first launch, live model results and the current three-employee acceptance outcome. [Mac setup and acceptance](docs/delivery/validation/desktop-c0.md)

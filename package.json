@@ -9,13 +9,16 @@
     "node": ">=24.0.0 <25"
   },
   "scripts": {
-    "build": "pnpm --filter @aotui/system-memory build",
-    "test": "pnpm --filter @aotui/system-memory test:run",
-    "check": "pnpm run build && pnpm run test"
+    "build": "pnpm --filter @aotui/system-memory --filter @aotui/office-app build && pnpm --filter @aotui/super-agent-host --filter @aotui/human-console build",
+    "test": "pnpm -r --if-present run test:run",
+    "check": "pnpm run build && pnpm --filter @aotui/super-agent-host run check:platform-types && pnpm --filter @aotui/human-console check:boundaries && pnpm --filter @aotui/human-console typecheck && node --experimental-import-meta-resolve scripts/acceptance/probe-driver.mjs super-agent-host --require-usage && node --test scripts/acceptance/*.test.mjs && pnpm run test",
+    "package:mac": "pnpm run build && node scripts/package-mac.mjs",
+    "start:host": "node super-agent-host/src/desktop-launch.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
       "better-sqlite3",
+      "electron",
       "esbuild"
     ],
     "patchedDependencies": {
