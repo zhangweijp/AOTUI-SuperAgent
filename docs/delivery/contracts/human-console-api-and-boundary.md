@@ -184,6 +184,7 @@ export interface CursorPage<T> {
 | 提交清理动作 | `POST /api/v1/tenants/:tenantId/tasks/:taskId/cleanup-actions` | `submitAuthorizedCleanupAction(tenantId, taskId, input, opts?)` | `operationKey` + `expectedTaskRevision`；强校验报告者 ≠ 确认者 | `A03 §4.2` |
 | 组织架构 | `GET /api/v1/tenants/:tenantId/organization` | `getOrganization(tenantId, opts?)` | C0 只读；含离任/撤权态标注 | `A01` / `D05 §6` |
 | Owner 公司资料（组织增量） | `POST /api/v1/tenants/:tenantId/organization/company` | `editCompany(tenantId, input, opts?)` | 只更新名称和简介；当前 revision 与原 `operationKey` | `A01 §3.1` |
+| Owner 部门简介／员工资料（AD-023） | `POST /api/v1/tenants/:tenantId/organization/text` | `editOrganizationText(tenantId, input, opts?)` | 只更新普通资料；沿用资源 revision 与人类原操作键，不改权限 | `A01 §3` |
 | 员工主页 | `GET /api/v1/tenants/:tenantId/organization/employees/:employeeId` | `getEmployeeInspector(tenantId, employeeId, opts?)` | C0 只读；仅点亮 `Profile / Tasks / Chat` | `D05 §6`（策略 A） |
 | Host 治理快照 | `GET /api/v1/tenants/:tenantId/governance/host` | `getGovernanceSnapshot(tenantId, opts?)` | 只读；含容量、控制态、授权、`CloseReport` | `H02 §10.2` / `H05` |
 | Host 控制动作 | `POST /api/v1/tenants/:tenantId/governance/host/actions` | `executeHostControl(tenantId, input, opts?)` | `operationKey` + 可选 `expectedControlRevision`；返回真实收敛态 | `H02 §10` / `H05` |
@@ -913,7 +914,21 @@ interface EditCompanyInput {
 // editCompany(tenantId, input, opts?): Promise<CompanySummary>
 ```
 
-成功返回写入回执对应的当前版本；同键同参可能读回较早的原回执，页面应重查当前组织、概览及公司列表，不拿原回执覆盖更新更晚的记录。编辑期间保留原租户与原意图；同键变参或过期 revision 各按现有错误码冲突。这里只是公司资料，不新增员工/部门/权限编辑。
+成功返回写入回执对应的当前版本；同键同参可能读回较早的原回执，页面应重查当前组织、概览及公司列表，不拿原回执覆盖更新更晚的记录。编辑期间保留原租户与原意图；同键变参或过期 revision 各按现有错误码冲突。上面的建司资料入口不修改员工、部门或权限。
+
+**AD-023 普通组织资料。** 可信 Owner 可写本公司部门简介或在职员工普通 Profile（非 System 指令）。`DepartmentNode` 新增可选 `overview`、`revision`；`EmployeeInspectorResponse.profile` 新增仅在在职时可用的 `profileRevision`。旧 Host 缺少版本时不显示写入口。重新读取较新版本，不用旧回执覆盖它。
+
+```ts
+interface EditOrganizationTextInput {
+  operationKey: string;
+  expectedRevision: number;
+  target: { entity_type: 'department' | 'employee'; id: string };
+  text: string;
+}
+// editOrganizationText(tenantId, input, opts?): Promise<{ revision: number }>
+```
+
+Tenant 取当前受信路径，主体只取已认证本机 Owner；跨租户、未知或离任对象不得写。仅变动当前普通文本，空值合法，最多 8192 UTF-8 字节。过期 revision 不推进，原键原参读原回执，原键变参冲突。错误回复不允许把草稿隐式套到另一资源。
 
 ```ts
 export interface EmployeeProfileSummary {
