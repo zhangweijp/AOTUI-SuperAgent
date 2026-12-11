@@ -352,13 +352,34 @@ test('Owner company metadata stays current across both displays, conflicts and H
     assert.equal(current.departments[0].executors[0].agentId,original.departments[0].executors[0].agentId);
     assert.equal((await server.call(base+'overview')).data.tenant.name,second.name);
     assert.equal((await server.call('tenants/'+other+'/organization')).data.tenant.name,'Other company');
+    const textRoute=base+'organization/text', depart=current.departments[0], executor=depart.executors[0];
+    const editDept={operationKey:'department-overview',expectedRevision:depart.revision,text:'New department background.',
+      target:{entity_type:'department',id:depart.departmentId}};
+    const editProfile={operationKey:'ordinary-profile',expectedRevision:1,text:'  Ordinary study background.  ',
+      target:{entity_type:'employee',id:executor.employeeId}};
+    assert.equal((await server.call('tenants/'+other+'/organization/text',editProfile)).status,404);
+    assert.equal((await server.call(textRoute,editProfile,'invalid')).status,403);
+    assert.equal((await server.call(textRoute,{...editProfile,target:{entity_type:'department',id:executor.employeeId}})).status,404);
+    assert.equal((await server.call(textRoute,{...editProfile,target:{entity_type:'position',id:executor.employeeId}})).status,400);
+    for(const edit of [editDept,editProfile]) assert.deepEqual((await server.call(textRoute,edit)).data,{revision:2});
+    const updateAgain=await server.call(textRoute,{...editProfile,operationKey:'profile-again'});
+    assert.equal(updateAgain.status,409); assert.equal(updateAgain.data.error.code,'REVISION_CONFLICT');
+    assert.deepEqual((await server.call(textRoute,editProfile)).data,{revision:2});
+    const agent=(await server.call(base+'organization/employees/'+executor.employeeId)).data.profile;
+    assert.equal(agent.bioOrInstructionsSummary,editProfile.text);
+    assert.equal(agent.agentId,executor.agentId);
     await server.close();server=undefined;
     server=await start(parent);
     const {data:{companies}}=await server.call('system/bootstrap-status');
     assert.deepEqual(companies.find(c=>c.tenantId===tenantId),current.tenant);
     assert.deepEqual((await server.call(route,first)).data,changed.data);
     assert.equal((await server.call('companies',seed)).data.tenantId,tenantId);
-    assert.equal((await server.call(base+'organization')).data.tenant.name,second.name);
+    const reopened=(await server.call(base+'organization')).data;
+    assert.equal(reopened.tenant.name,second.name);
+    assert.equal(reopened.departments[0].overview,editDept.text);
+    const reopenedProfile=(await server.call(base+'organization/employees/'+executor.employeeId)).data.profile;
+    assert.equal(reopenedProfile.profileRevision,2);
+    assert.equal(reopenedProfile.bioOrInstructionsSummary,editProfile.text);
   } finally {try {await server?.close();} finally {await rm(parent,{recursive:true,force:true});}}
 });
 

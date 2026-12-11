@@ -124,6 +124,28 @@ describe('Company profile editing', () => {
     ]));
   });
 
+  it('pins ordinary text edits to one tenant/target/revision and does not repurpose a key', async () => {
+    const fx = new FixtureHumanApiClient();
+    const { companies: [first, other] } = await fx.getBootstrapStatus();
+    const current = await fx.getOrganization(first.tenantId);
+    const department = current.departments[0]!;
+    const target = { entity_type: 'department' as const, id: department.departmentId };
+    const intent = { operationKey: 'dept-text', expectedRevision: department.revision!, target, text: '  **Review receipts.**\n' };
+    const [one, repeated] = await Promise.all([
+      fx.editOrganizationText(first.tenantId, intent), fx.editOrganizationText(first.tenantId, intent),
+    ]);
+    expect(one).toEqual({ revision: 2 });
+    expect(repeated).toEqual(one);
+    await expect(fx.editOrganizationText(other.tenantId, intent)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(fx.editOrganizationText(first.tenantId, { ...intent, operationKey: 'other', text: '' })).rejects
+      .toMatchObject({ code: 'REVISION_CONFLICT' });
+    const chief = current.chief!;
+    await expect(fx.editOrganizationText(first.tenantId, { ...intent, target: { entity_type: 'employee', id: chief.employeeId } }))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+    expect((await fx.getOrganization(first.tenantId)).departments[0]).toMatchObject({ revision: 2, overview: intent.text });
+    expect((await fx.getEmployeeInspector(first.tenantId, chief.employeeId)).profile.profileRevision).toBe(1);
+  });
+
   it('keeps edits tenant-scoped, returns the original receipt, and rejects an old revision', async () => {
     const fx = new FixtureHumanApiClient();
     const { companies } = await fx.getBootstrapStatus();

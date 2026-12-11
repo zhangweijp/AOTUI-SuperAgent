@@ -141,6 +141,32 @@ describe('Office service consumer', () => {
     expect(await office.listPendingAttentions()).toEqual([]);
     expect((await office.readOrganization('test')).employees).toEqual(original.employees);
     expect(await office.provisionTenant(seed)).toEqual(original);
+
+    const department = { operationKey: 'dept-text', expectedRevision: 1, text: 'Approved department introduction.',
+      target: { entity_type: 'department' as const, id: 'finance' } };
+    expect(await calls[0]!('editOwnerOrganizationText', 'test', department)).toMatchObject({ ok: false, code: 'INVALID_OPERATION' });
+    await expect(office.editOwnerOrganizationText('test', { ...department, target: { entity_type: 'department', id: 'other' } }))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await getViews()).toEqual(after);
+    expect(await office.editOwnerOrganizationText('test', department)).toEqual({ revision: 2 });
+    const afterDepartment = await getViews();
+    for (const [i, view] of afterDepartment.entries()) {
+      expect(view.result!.vstatic.snapshotRevision).toBe(after[i]!.result!.vstatic.snapshotRevision + Number(i !== 0));
+      expect(view.result!.vstatic.entries[0]!.content.includes(department.text)).toBe(i !== 0);
+    }
+    const profile = { operationKey: 'profile-text', expectedRevision: 1, text: 'Ordinary employee background only.',
+      target: { entity_type: 'employee' as const, id: 'executor' } };
+    expect(await office.editOwnerOrganizationText('test', profile)).toEqual({ revision: 2 });
+    const afterEmployee = await getViews();
+    for (const [i, view] of afterEmployee.entries()) {
+      expect(view.result!.vstatic.snapshotRevision).toBe(afterDepartment[i]!.result!.vstatic.snapshotRevision + Number(i === 2));
+      expect(view.result!.vstatic.entries[0]!.content.includes(profile.text)).toBe(i === 2);
+    }
+    expect(await office.editOwnerOrganizationText('test', profile)).toEqual({ revision: 2 });
+    await expect(office.editOwnerOrganizationText('test', { ...profile, operationKey: department.operationKey }))
+      .rejects.toMatchObject({ code: 'OPERATION_KEY_CONFLICT' });
+    expect(await getViews()).toEqual(afterEmployee);
+    expect(await office.listPendingAttentions()).toEqual([]);
   });
 
   it('deduplicates parallel employee sends across read frontiers while checking sender and conversation', async () => {
