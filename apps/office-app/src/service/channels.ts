@@ -1,5 +1,5 @@
 import type { ChannelRef, PrivateChannelSeed } from '../contracts.js';
-import { employeePrincipal, requireOffice, text, type OfficeDb } from './database.js';
+import { digest, employeePrincipal, OfficeError, requireOffice, text, type EmployeeRow, type OfficeDb } from './database.js';
 
 const missing = 'The requested object is unavailable.';
 
@@ -56,6 +56,7 @@ export function configurePrivateChannels(db: OfficeDb, spaceId: string, entries:
     const changed = [...new Set([...oldMembers.keys(),...nextMembers.keys()])]
       .filter(id=>oldMembers.get(id)!==nextMembers.get(id));
     for(const id of changed) {
+      if (oldMembers.has(id)) withdrawChannelMentions(db,tenantId,channelId,id);
       if (!nextMembers.has(id)) db.run('DELETE FROM channel_members WHERE tenant_id=? AND channel_id=? AND employee_id=?',
         tenantId,channelId,id);
       else db.run(`INSERT INTO channel_members VALUES (?,?,?,?) ON CONFLICT (tenant_id,channel_id,employee_id)
@@ -106,6 +107,45 @@ export function channelReaders(db: OfficeDb, tenantId: string, room: Room, seq: 
   return db.all<{employee_id:string}>(`SELECT m.employee_id FROM channel_members m JOIN employees e
     ON e.tenant_id=m.tenant_id AND e.employee_id=m.employee_id AND e.active=1
     WHERE m.tenant_id=? AND m.channel_id=? AND m.read_from_seq<=?`,tenantId,channelId,visibleRoot).map(r=>r.employee_id);
+}
+
+const mentionAuthority = 'service:channel-mention';
+
+function withdrawChannelMentions(db: OfficeDb, tenantId: string, channelId: string, employeeId: string) {
+  const requests = db.all<{ request_id: string }>(`SELECT o.request_id FROM outbox o
+    JOIN messages m ON m.tenant_id=o.tenant_id AND m.message_id=o.subject_id
+    JOIN conversations c ON c.tenant_id=m.tenant_id AND c.conversation_id=m.conversation_id
+    WHERE o.tenant_id=? AND o.employee_id=? AND o.subject_type='message' AND o.handed_off_at IS NULL
+      AND (c.kind='channel' AND c.conversation_id=? OR c.kind='thread' AND c.channel_id=?)`,
+  tenantId,employeeId,channelId,channelId);
+  for(const {request_id} of requests) {
+    db.operation(tenantId,mentionAuthority,digest(request_id),{kind:'withdraw_private_mention',requestId:request_id},()=>({withdrawn:true}));
+  }
+}
+
+export function privateMentions(db: OfficeDb, actor: EmployeeRow) {
+  if (!db.channelsEnabled) return [];
+  const principal=employeePrincipal(actor.employee_id);
+  const rows=db.all<{requestId:string;messageId:string;conversationId:string;seq:number;author:string;mentions:string;content:string}>(
+    `SELECT o.request_id AS requestId,m.message_id AS messageId,m.conversation_id AS conversationId,m.seq,m.author,m.mentions,m.content
+      FROM outbox o JOIN installations i ON i.tenant_id=o.tenant_id AND i.employee_id=o.employee_id AND i.revoked_at IS NULL
+        AND i.installation_id=o.installation_id AND i.incarnation_id=o.incarnation_id AND i.grant_id=o.grant_id
+      JOIN messages m ON m.tenant_id=o.tenant_id AND m.message_id=o.subject_id
+      JOIN conversations c ON c.tenant_id=m.tenant_id AND c.conversation_id=m.conversation_id AND c.kind IN ('channel','thread')
+      WHERE o.tenant_id=? AND o.employee_id=? AND o.subject_type='message' AND o.handed_off_at IS NULL
+      ORDER BY o.created_at,o.request_id`,actor.tenant_id,actor.employee_id);
+  return rows.flatMap(row=>{
+    if (row.author===principal || db.receipt(actor.tenant_id,mentionAuthority,digest(row.requestId))) return [];
+    const targets: unknown=JSON.parse(row.mentions);
+    if (!Array.isArray(targets) || targets.length!==1 || targets[0]!==actor.employee_id) return [];
+    try {
+      const room=channelScope(db,actor.tenant_id,row.conversationId,principal);
+      return row.seq<room.readFromSeq ? [] : [{...row,roomTitle:room.displayTitle+(room.kind==='thread'?' · Thread':'')}];
+    } catch(error) {
+      if (error instanceof OfficeError && error.code==='NOT_FOUND') return [];
+      throw error;
+    }
+  });
 }
 
 export function setSubscription(db: OfficeDb, tenantId: string, conversationId: string, principal: string, subscribed: boolean) {

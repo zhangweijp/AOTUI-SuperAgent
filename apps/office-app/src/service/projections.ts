@@ -2,7 +2,7 @@ import type { ChannelRef, EntityRef, EntityType, KnowledgeRef, OfficeRef, Remind
 import { ownReminders, readReminder, type ReminderView } from './calendar.js';
 import { cancellationAction, cancellationDetail } from './cleanup.js';
 import { otherEmployee } from './chat.js';
-import { channelScope, isChannelConversation } from './channels.js';
+import { channelScope, isChannelConversation, privateMentions } from './channels.js';
 import { conversationView, emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeePrincipal, HUMAN, OfficeError, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 import { readKnowledge, visibleKnowledge, type KnowledgeView } from './knowledge.js';
@@ -115,12 +115,24 @@ function priorities(db: OfficeDb, actor: EmployeeRow): Set<string> {
     JOIN installations i ON i.tenant_id = o.tenant_id AND i.employee_id = o.employee_id AND i.installation_id = o.installation_id
       AND i.incarnation_id = o.incarnation_id AND i.grant_id = o.grant_id AND i.revoked_at IS NULL
     LEFT JOIN messages m ON o.subject_type = 'message' AND m.tenant_id = o.tenant_id AND m.message_id = o.subject_id
-    WHERE o.tenant_id = ? AND o.employee_id = ? AND o.handed_off_at IS NULL`, actor.tenant_id, actor.employee_id);
+    WHERE o.tenant_id = ? AND o.employee_id = ? AND o.handed_off_at IS NULL${db.channelsEnabled ?
+    " AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.tenant_id=m.tenant_id AND c.conversation_id=m.conversation_id AND c.kind<>'dm')" : ''}`,
+  actor.tenant_id, actor.employee_id);
   return new Set(rows.map(row => row.id));
 }
 
 function priorityFirst<T>(items: T[], ids: Set<string>, idOf: (item: T) => string): T[] {
   return items.sort((left, right) => Number(ids.has(idOf(right))) - Number(ids.has(idOf(left))));
+}
+
+function privateMentionItem(item: ReturnType<typeof privateMentions>[number]) {
+  return { ref: ref('message', item.messageId), label: 'Mention in ' + item.roomTitle, summary: teaser(item.content),
+    requestId: item.requestId };
+}
+
+export function privateMentionHome(db: OfficeDb, actor: EmployeeRow) {
+  const mentions=privateMentions(db,actor);
+  return { items: mentions.slice(0,5).map(privateMentionItem), total: mentions.length };
 }
 
 function home(db: OfficeDb, actor: EmployeeRow) {
@@ -159,6 +171,7 @@ function home(db: OfficeDb, actor: EmployeeRow) {
   const reminders = db.calendarEnabled ? ownReminders(db, actor, true) : null;
   const knowledge = db.knowledgeEnabled ? visibleKnowledge(db, actor, true) : null;
   return {
+    ...(db.channelsEnabled ? { privateMentions: privateMentionHome(db,actor) } : {}),
     ...(reminders ? { reminders: { items: reminders.slice(0, 5).map(reminderItem), total: reminders.length } } : {}),
     ...(knowledge ? { knowledge: { items: knowledge.slice(0, 5).map(knowledgeItem), total: knowledge.length } } : {}),
     actorName: actor.name, role: actor.role,
@@ -301,6 +314,10 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
         })));
       }
     }
+  }
+  if (db.channelsEnabled && scope==='actionable' && selected.includes('message') && input.within?.entity_type!=='dm') {
+    items.push(...privateMentions(db,actor).filter(row=>!input.within || row.conversationId===input.within.id)
+      .filter(row=>matches(row.roomTitle,row.content)).map(privateMentionItem));
   }
   if (db.channelsEnabled && (scope==='all' || scope==='mine' || scope==='unread') && input.within?.entity_type!=='dm' &&
     selected.some(type=>type==='channel'||type==='thread'||type==='message')) {

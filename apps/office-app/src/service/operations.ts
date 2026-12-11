@@ -12,7 +12,7 @@ import { emptyWindow, extendConversation, type ConversationWindow } from './conv
 import { employeeOperation, type EmployeeOperation } from './employee-operations.js';
 import { currentKnowledgeNotice } from './knowledge.js';
 import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
-import { officeSnapshot, openDetail, type DetailNavigation, type Navigation } from './projections.js';
+import { officeSnapshot, privateMentionHome, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
   pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, workerActor,
   type PublishedAttentionFilter } from './workers.js';
@@ -25,6 +25,16 @@ export function officeOperations(options: OfficeServiceOptions) {
     'INVALID_INPUT', 'Office requires a trusted positive Host epoch.');
   const db = new OfficeDb(options.dbPath, Date.now, options.calendarEnabled === true, options.knowledgeEnabled === true, options.channelsEnabled === true,
     options.channelSeeds === undefined ? undefined : db=>configurePrivateChannels(db,options.spaceId,options.channelSeeds!));
+  function attentionSource(requestId: string) {
+    return db.get<{ tenantId:string; employeeId:string; kind:string; subjectId:string; revision?:number; room?:string|null; handedOff:number|null }>(
+      `SELECT o.tenant_id AS tenantId,o.employee_id AS employeeId,o.subject_type AS kind,o.subject_id AS subjectId,
+      o.handed_off_at AS handedOff${db.knowledgeEnabled ? ',o.subject_revision AS revision' : ''}${db.channelsEnabled ? ',c.kind AS room' : ''}
+      FROM outbox o${db.channelsEnabled ? `
+        LEFT JOIN messages m ON o.subject_type='message' AND m.tenant_id=o.tenant_id AND m.message_id=o.subject_id
+        LEFT JOIN conversations c ON c.tenant_id=m.tenant_id AND c.conversation_id=m.conversation_id` : ''}
+      WHERE o.request_id=?`,requestId);
+  }
+
   return {
     ready: () => true,
     close: () => db.close(),
@@ -78,28 +88,51 @@ export function officeOperations(options: OfficeServiceOptions) {
     expireReminders: () => expireReminders(db),
     listPendingAttentions: (limit?: number, after?: OfficeAttentionCursor) => db.read(() => pendingAttentions(db, limit, after)),
     canForwardAttention: (requestId: string) => db.read(() => {
-      const original = db.get<{ subject_type: string; subject_id: string; subject_revision?: number }>(
-        'SELECT subject_type, subject_id' + (db.knowledgeEnabled ? ', subject_revision' : '') + ' FROM outbox WHERE request_id = ?', requestId);
-      if (!original) return false;
-      if (original.subject_type !== 'reminder' && original.subject_type !== 'knowledge') return true;
+      const original = attentionSource(requestId);
+      if (!original || (db.channelsEnabled && original.kind==='message' && original.room===null)) return false;
+      const privateNotice=original.room==='channel'||original.room==='thread';
+      if (!privateNotice && original.kind !== 'reminder' && original.kind !== 'knowledge') return true;
       const [candidate] = pendingAttentions(db, 1, undefined, requestId);
       if (!candidate) return false;
       const { tenantId, employeeId, homeProjectionSeq } = candidate;
       const actor = db.employee(tenantId, employeeId);
-      if (original.subject_type === 'reminder') {
-        if (!db.calendarEnabled || !dueReminderIsCurrent(db, candidate, original.subject_id)) return false;
-      } else if (!db.knowledgeEnabled || original.subject_revision === undefined ||
-        !currentKnowledgeNotice(db, actor, original.subject_id, original.subject_revision)) return false;
-      const launched = db.get('SELECT 1 FROM worker_launches WHERE tenant_id = ? AND employee_id = ? AND released_at IS NULL',
-        tenantId, employeeId);
-      // A live candidate has already proved the current registration and its Home watermark.
-      if (launched) return true;
+      if (privateNotice) {
+        if (!privateMentionHome(db,actor).items.some(item=>item.requestId===requestId)) return false;
+      } else if (original.kind === 'reminder') {
+        if (!db.calendarEnabled || !dueReminderIsCurrent(db, candidate, original.subjectId)) return false;
+      } else if (!db.knowledgeEnabled || original.revision === undefined ||
+        !currentKnowledgeNotice(db, actor, original.subjectId, original.revision)) return false;
+      const launched = db.get<{asOfSeq:number|null}>(`SELECT r.last_published_seq AS asOfSeq FROM worker_launches l
+        LEFT JOIN worker_registrations r ON r.binding_id=l.binding_id AND r.state='ready' AND r.healthy=1 AND r.lease_expires_at>?
+        WHERE l.tenant_id=? AND l.employee_id=? AND l.released_at IS NULL`,db.now(),tenantId,employeeId);
+      if (launched) return !privateNotice || (launched.asOfSeq??-1)>=actor.home_projection_seq;
       // A verified-cold candidate must also have a sound, complete business snapshot before a Host wake.
       return officeSnapshot(db, actor, { details: [] }).asOfSeq >= homeProjectionSeq;
     }),
     acknowledgeAttention: (requestId: string) => db.write(() => acknowledgeAttention(db, requestId)),
-    acknowledgeHandoff: (requestId: string) => db.write(() => acknowledgeAttention(db, requestId, true)),
-    readPublishedAttention: (filter: PublishedAttentionFilter) => db.read(() => readPublishedAttention(db, options, filter)),
+    acknowledgeHandoff: (requestId: string) => db.write(() => {
+      const original=db.channelsEnabled ? attentionSource(requestId) : undefined;
+      acknowledgeAttention(db, requestId, true);
+      if(original?.handedOff===null && (original.room==='channel'||original.room==='thread'))
+        db.bumpHome(original.tenantId,[original.employeeId]);
+    }),
+    readPublishedAttention: (filter: PublishedAttentionFilter) => db.read(() => {
+      const proof=readPublishedAttention(db,options,filter);
+      if(!db.channelsEnabled || !proof) return proof;
+      let mentionCoverage: Set<string>|undefined;
+      const eligible=proof.requestIds.filter(id=>{
+        const row=attentionSource(id);
+        if (!row || row.kind==='message' && row.room===null) return false;
+        if (row.room!=='channel' && row.room!=='thread') return true;
+        if (!mentionCoverage) {
+          const actor=db.employee(row.tenantId,row.employeeId);
+          mentionCoverage=new Set(actor.home_projection_seq>proof.homeProjectionSeq ? [] :
+            privateMentionHome(db,actor).items.map(item=>item.requestId));
+        }
+        return mentionCoverage.has(id);
+      });
+      return {...proof,requestIds:eligible};
+    }),
     prepareWorker: (input: OfficeWorkerBinding) => db.write(() => prepareWorker(db, options, input)),
     bindWorkerInstance: (bindingId: string, runtimeInstanceId: string) => db.write(() => bindWorkerInstance(db, options, bindingId, runtimeInstanceId)),
     discardUnstartedWorker: (bindingId: string) => db.write(() => discardUnstartedWorker(db, options, bindingId)),

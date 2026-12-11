@@ -26,9 +26,10 @@ const seedChannel = {
   members:[{employeeId:'router',readFromSeq:1},{employeeId:'executor',readFromSeq:1}],
 };
 
-async function worker(office:OfficeService,id:string,enabled=true) {
-  const launch=await office.prepareWorker(binding(id));
-  await office.bindWorkerInstance(launch.bindingId,'actual-'+id);
+async function worker(office:OfficeService,id:string,enabled=true,route:OfficeWorkerBinding=binding(id)) {
+  const launch=await office.prepareWorker(route);
+  const runtimeInstanceId='actual-'+route.tenantId+'-'+id;
+  await office.bindWorkerInstance(launch.bindingId,runtimeInstanceId);
   const {endpoint,credential,channelsEnabled}=launch.config.office;
   expect(channelsEnabled).toBe(enabled?true:undefined);
   async function request<T>(method:string,args:unknown[]=[]):Promise<{ok:boolean;code?:string;result?:T}> {
@@ -38,7 +39,8 @@ async function worker(office:OfficeService,id:string,enabled=true) {
   }
   const registered=await request<{registrationId:string}>('register');
   expect(registered.ok).toBe(true);
-  return <T>(method:string,...args:unknown[])=>request<T>(method,[registered.result!.registrationId,...args]);
+  const call=<T>(method:string,...args:unknown[])=>request<T>(method,[registered.result!.registrationId,...args]);
+  return Object.assign(call,{bindingId:launch.bindingId,runtimeInstanceId});
 }
 
 it('upgrades existing DM facts, atomically opens a zero-reply Thread, and fences old history at the Worker boundary', async ()=>{
@@ -199,4 +201,106 @@ it('composes independent Calendar and Knowledge domains before and after the Cha
     expect(after.knowledge).toEqual([]);
     expect(after.reminders).toEqual([]);
   } finally {await office?.close();await rm(root,{recursive:true,force:true});}
+});
+
+it('routes a private mention to exactly one current recipient, proving the source and suppressing old regrants', async ()=>{
+  const root=await mkdtemp(join(tmpdir(),'office-channel-mentions-'));
+  const path=join(root,'office.sqlite'), options={dbPath:path,spaceId:'space',launchId:'mentions',hostEpoch:1,channelsEnabled:true as const};
+  const office=await openOfficeService(options);
+  try {
+    await office.provisionTenant(seed);
+    for(const id of ['chief','router','executor']) await office.configureInstallation(binding(id));
+    await office.addExecutor('tenant',{operationKey:'unbound-employee',employee:{employeeId:'unbound',agentId:'unbound-agent',
+      departmentId:'review',name:'Unbound',role:'executor',profile:''}});
+    await office.provisionTenant({...seed,tenant:{...seed.tenant,tenantId:'foreign'},
+      employees:seed.employees.map(e=>({...e,agentId:'foreign-'+e.agentId}))});
+    const foreignBinding={...binding('router'),tenantId:'foreign',agentId:'foreign-router-agent'};
+    await office.configureInstallation(foreignBinding);
+    const config={...seedChannel,members:[...seedChannel.members,{employeeId:'unbound',readFromSeq:1}]};
+    await office.configurePrivateChannels!([config]);
+    const sender=await worker(office,'executor');
+    const foreigner=await worker(office,'router',true,foreignBinding);
+    const mention=(id:string)=>({entity_type:'employee',id});
+    const input={content:'Authorized private follow-up',requestAttention:true,mentions:[mention('router')]};
+    const operation=(operationKey:string,changes:Record<string,unknown>={})=>({kind:'send_message',conversationId:'research',observed:0,
+      observedFloor:1,input:{...input,operationKey,...changes}});
+    for(const [key,changes,code] of [
+      ['missing',{mentions:[]},'INVALID_INPUT'],
+      ['self',{mentions:[mention('executor')]},'INVALID_INPUT'],
+      ['two',{mentions:[mention('router'),mention('unbound')]},'INVALID_INPUT'],
+      ['nonmember',{mentions:[mention('chief')]},'NOT_FOUND'],
+      ['no-install',{mentions:[mention('unbound')]},'NOT_FOUND'],
+      ['not-delivery',{deliveryFor:{entity_type:'task',id:'not-allowed'}},'INVALID_INPUT'],
+    ] as const) expect(await sender('execute',operation(key,changes))).toMatchObject({ok:false,code});
+    expect(await office.listPendingAttentions()).toEqual([]);
+    const ordinary=await sender<AgentMessageReceipt>('execute',operation('ordinary',{requestAttention:false}));
+    expect(ordinary.ok).toBe(true);
+    expect(await office.listPendingAttentions()).toEqual([]);
+
+    const [first,replay]=await Promise.all([sender<AgentMessageReceipt>('execute',operation('first')),
+      sender<AgentMessageReceipt>('execute',operation('first'))]);
+    expect(first.ok).toBe(true);
+    expect(replay).toEqual(first);
+    expect(await sender('execute',operation('first',{requestAttention:false}))).toMatchObject({ok:false,code:'OPERATION_KEY_CONFLICT'});
+    const second=await sender<AgentMessageReceipt>('execute',operation('second',{content:'Second private follow-up'}));
+    expect(second.ok).toBe(true);
+    const list=await office.listPendingAttentions();
+    expect(list).toEqual(Array.from({length:2},()=>expect.objectContaining({tenantId:'tenant',
+      employeeId:'router',grantId:'grant-router',incarnationId:'incarnation-router'})));
+    expect(await foreigner('open_detail',first.result!.message,[])).toMatchObject({ok:false,code:'NOT_FOUND'});
+    expect((await foreigner<OfficeSnapshot>('snapshot',{details:[]})).result!.home.privateMentions).toMatchObject({total:0});
+    expect((await sender<OfficeSnapshot>('snapshot',{details:[]})).result!.home.privateMentions).toMatchObject({total:0});
+    const db=new Database(path,{readonly:true});
+    db.pragma('busy_timeout=3000');
+    try {
+      const lookup=(subjectId:string)=>(db.prepare("SELECT request_id FROM outbox WHERE subject_type='message' AND subject_id=?").get(subjectId) as
+        {request_id:string}).request_id;
+      const firstId=lookup(first.result!.messageId), secondId=lookup(second.result!.messageId);
+      expect(await office.canForwardAttention!(firstId)).toBe(true);
+
+      const receiver=await worker(office,'router');
+      const snapshot=async()=>(await receiver<OfficeSnapshot>('snapshot',{details:[]})).result!;
+      const projection=async(attemptNo:number)=>{
+        const shown=await snapshot();
+        expect(await receiver('projection',{attemptNo,asOfSeq:shown.asOfSeq,healthy:true,sourceEpoch:attemptNo})).toMatchObject({ok:true});
+        return shown;
+      };
+      expect(await office.canForwardAttention!(firstId)).toBe(false); // Registered, not published.
+      const shown=await projection(1);
+      expect(shown.home.privateMentions?.items.map(row=>row.ref.id)).toEqual(expect.arrayContaining([first.result!.messageId,second.result!.messageId]));
+      expect(await office.canForwardAttention!(firstId)).toBe(true);
+      await office.acknowledgeAttention(firstId); // Simulate original Host ACK; this test is the Office proof boundary.
+      const pub=()=>office.readPublishedAttention({bindingId:receiver.bindingId,runtimeInstanceId:receiver.runtimeInstanceId,requestIds:[firstId,secondId]});
+      expect((await pub())?.requestIds).toEqual([firstId]);
+      await office.configurePrivateChannels!([{...config,members:config.members.filter(m=>m.employeeId!=='router')}]);
+      expect(await office.canForwardAttention!(secondId)).toBe(false);
+      expect((await pub())?.requestIds).toEqual([]);
+      await office.configurePrivateChannels!([config]); // Explicitly restore the same history floor, not the old notice.
+      expect(await receiver('open_detail',first.result!.message,[])).toMatchObject({ok:true});
+      expect((await projection(2)).home.privateMentions).toMatchObject({total:0});
+      expect(await office.canForwardAttention!(secondId)).toBe(false);
+      expect((await pub())?.requestIds).toEqual([]);
+      expect(await sender('execute',operation('first'))).toEqual(first);
+      expect(db.prepare('SELECT accepted_at,handed_off_at FROM outbox WHERE request_id=?').get(firstId))
+        .toEqual({accepted_at:expect.any(Number),handed_off_at:null});
+      expect(db.prepare('SELECT accepted_at,handed_off_at FROM outbox WHERE request_id=?').get(secondId))
+        .toEqual({accepted_at:null,handed_off_at:null});
+
+      const dm=await sender<{conversationId:string}>('execute',{kind:'open_dm',employeeId:'router'});
+      const plain=await sender<AgentMessageReceipt>('execute',{kind:'send_message',conversationId:dm.result!.conversationId,observed:0,
+        input:{operationKey:'dm',content:'Legitimate separate DM',requestAttention:true}});
+      const dmId=lookup(plain.result!.messageId);
+      const fresh=await sender<AgentMessageReceipt>('execute',operation('fresh',{content:'Fresh after explicit regrant'}));
+      const freshId=lookup(fresh.result!.messageId);
+      expect(await office.canForwardAttention!(freshId)).toBe(false);
+      expect((await projection(3)).home.privateMentions?.items.map(row=>row.ref.id)).toEqual([fresh.result!.messageId]);
+      expect(await office.canForwardAttention!(dmId)).toBe(true);
+      expect(await office.canForwardAttention!(freshId)).toBe(true);
+      await office.acknowledgeAttention(dmId);
+      await office.acknowledgeAttention(freshId);
+      const mixed=await office.readPublishedAttention({bindingId:receiver.bindingId,runtimeInstanceId:receiver.runtimeInstanceId,
+        requestIds:[firstId,secondId,dmId,freshId]});
+      expect(mixed?.requestIds).toEqual([dmId,freshId]);
+    } finally {db.close();}
+  } finally {await office.close();await rm(root,{recursive:true,force:true});}
 });

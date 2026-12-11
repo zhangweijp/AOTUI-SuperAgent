@@ -197,15 +197,22 @@ function sendPrivateMessage(db: OfficeDb, actor: EmployeeRow, conversationId: st
   const tenantId=actor.tenant_id, principal=employeePrincipal(actor.employee_id);
   const room=channelScope(db,tenantId,conversationId,principal);
   text(input.content,'message content',16384);
-  requireOffice(input.requestAttention===false && input.deliveryFor===undefined,'INVALID_INPUT',
-    'Private channel messages cannot request attention or deliver work to the Owner in this release.');
+  requireOffice(typeof input.requestAttention==='boolean' && input.deliveryFor===undefined,'INVALID_INPUT',
+    'Specify attention explicitly. Formal delivery only uses the original Owner DM.');
   const links=checkedLinks(db,tenantId,principal,input.links);
   const mentions=checkedLinks(db,tenantId,principal,input.mentions);
   requireOffice(typeof input.operationKey==='string' && /^[!-~]{1,128}$/.test(input.operationKey),'INVALID_INPUT','A valid operation key is required.');
-  const nextReaders=channelReaders(db,tenantId,room,room.last_seq+1);
-  requireOffice(mentions.every(ref=>ref.entity_type==='employee' && nextReaders.includes(ref.id)),'NOT_FOUND','The selected member is unavailable.');
-  const intent={kind:'private_channel_send',conversationId,content:input.content,links,mentions};
+  const attention=input.requestAttention;
+  const recipient=attention ? mentions[0]?.id : undefined;
+  if (attention) requireOffice(mentions.length===1 && recipient!==actor.employee_id,'INVALID_INPUT',
+    'Request attention for one other authorized member.');
+  const intent={kind:'private_channel_send',conversationId,content:input.content,links,mentions,
+    ...(attention && {requestAttention:true})};
   return db.operation<AgentMessageReceipt>(tenantId,principal,input.operationKey,intent,()=>{
+    const nextReaders=channelReaders(db,tenantId,room,room.last_seq+1);
+    requireOffice(mentions.every(ref=>ref.entity_type==='employee' && nextReaders.includes(ref.id)),
+      'NOT_FOUND','The selected member is unavailable.');
+    if (recipient) requireOffice(db.installation(tenantId,recipient),'NOT_FOUND','The selected member is unavailable.');
     const row=writeMessage(db,room,principal,input.content,links,mentions.map(ref=>ref.id));
     let thread:ChannelRef|undefined;
     if(room.kind==='channel') {
@@ -215,6 +222,7 @@ function sendPrivateMessage(db: OfficeDb, actor: EmployeeRow, conversationId: st
     }
     if(observedFloor===room.readFromSeq && row.seq===Math.max(observed,room.readFromSeq-1)+1) markRead(db,{...room,last_seq:row.seq},principal,row.seq);
     db.bumpHome(tenantId,nextReaders);
+    if (recipient) db.enqueue(tenantId,recipient,'message',row.message_id);
     return {messageId:row.message_id,seq:row.seq-room.readFromSeq+1,message:{entity_type:'message',id:row.message_id},...(thread&&{thread})};
   }, {recheck(saved) {
     const visible=getVisibleMessage(db,tenantId,saved.messageId,principal);

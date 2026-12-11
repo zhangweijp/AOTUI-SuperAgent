@@ -220,7 +220,7 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
     onClose: { execute: ({ context }) => actions.close({ entity_type: context.roomKind??'dm', id: context.conversationId }) },
     tools: {
       send_message: {
-        description: channelsEnabled ? 'Send to this conversation. Private channels and threads require request_attention=false; formal delivery only uses the original Owner DM.' :
+        description: channelsEnabled ? 'Send to this conversation. In a private channel or thread, request_attention=true requires exactly one other authorized member in mentions. Use false for ordinary posts. Formal delivery only uses the original Owner DM.' :
           'Send a message in this conversation. Request attention when the recipient should act. In the original Owner DM, select an eligible root task for a formal delivery.',
         enabled: ({ context }) => context.canSend, inputSchema: sendSchema,
         execute: ({ input, context }) => actions.execute({ kind: 'send_message', conversationId: context.conversationId,
@@ -266,6 +266,7 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
       const directory = ref('people', home.directory.items.map(item => item.ref), { schema: entityRefs });
       const reminders = home.reminders && ref('reminders', home.reminders.items.map(item => item.ref), { schema: schemas.refs });
       const knowledge = home.knowledge && ref('knowledge', home.knowledge.items.map(item => item.ref), { schema: schemas.refs });
+      const mentions = home.privateMentions && ref('private_mentions',home.privateMentions.items.map(item=>item.ref),{schema:entityRefs});
       const reminderSources = home.reminders && ref('reminder_sources',
         home.reminders.items.flatMap(item => item.reminder?.linkedEntity ? [item.reminder.linkedEntity] : []), { schema: entityRefs });
       const reminderRevisions = home.reminders && Object.fromEntries(
@@ -274,6 +275,8 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
       return { context: { canCreateTask: home.canCreateTask, ...(home.knowledge ? { canSubmitKnowledge: home.role === 'executor' } : {}),
         ...(reminderRevisions ? { reminders: reminderRevisions } : {}) }, body: [
         '# Office · ' + label(home.actorName), '',
+        ...(mentions && home.privateMentions ? renderSection('Private mentions requiring attention', home.privateMentions,
+          mentions.link, 'Use search with scope=actionable and entity_types=[message].') : []),
         ...renderSection('Conversations requiring attention', home.conversations, conversations.link,
           'Use search with scope=actionable and entity_types=[dm].'),
         ...renderSection('Tasks requiring action', home.tasks, tasks.link, 'Use search with scope=actionable and entity_types=[task].'),
