@@ -214,6 +214,7 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
       case 'update_requirements':
         text(command.brief, 'task requirements', 16384);
         text(command.reason, 'change reason', 8192);
+        checkedLinks(db, tenantId, employeePrincipal(current.assignee_id), links);
         reqVersion += 1;
         db.run(`INSERT INTO requirements (tenant_id, task_id, req_version, author_id, brief, reason, links, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, tenantId, current.task_id, reqVersion, actor.employee_id, command.brief,

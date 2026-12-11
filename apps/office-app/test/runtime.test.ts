@@ -684,6 +684,74 @@ it('hands off approved source rows through two tasks and keeps the original DM p
     expect((await office.readTask('test', childId)).submissions).toMatchObject([{ resultMarkdown: checked }]);
   }), 25_000);
 
+it('rejects a requirement evidence link its assignee cannot read and allows explicitly shared rows',
+  () => withOfficeRuntime(async (runtime, office) => {
+    const chief = await startActor(runtime, office, chiefRoute);
+    const router = await startActor(runtime, office, routerRoute);
+    const executor = await startActor(runtime, office, executorRoute);
+    const rootTitle = 'Review invoice source records';
+    const childTitle = 'Check PO and GR quantities';
+    const rootId = await createTask(chief, rootTitle, { internal_only: true,
+      assignee: { entity_type: 'employee', id: routerRoute.employeeId } });
+    const childId = await createTask(router, childTitle, { parent_task: { entity_type: 'task', id: rootId },
+      assignee: { entity_type: 'employee', id: executorRoute.employeeId } });
+    const rows = [
+      'INV04 | PO04: 30 ordered at RMB 3,000 | GR04: 30 received | invoiced: 33',
+      'INV07 | PO07: 26 ordered at RMB 2,600 | GR07: 26 received | invoiced: 28',
+    ];
+    const privateNote = 'Private routing note PVT-147';
+    await sendEmployeeDm(chief, routerRoute.employeeId, 'private-invoice-source',
+      ['The two invoice rows below are approved for this company task. Do not forward the routing note.', ...rows, privateNote].join('\n'));
+    const [dm] = (await office.listAuditConversations('test')).items;
+    const [source] = (await office.readAuditMessages('test', dm!.conversationId)).items;
+    const privateSource = { entity_type: 'message', id: source!.messageId };
+    expect((await invoke(await turnWithTool(router, 'Home', 'open_detail'), { target: privateSource })).success).toBe(true);
+    await openTask(router, childId);
+    await openTask(executor, childId);
+    const before = await office.readTask('test', childId);
+    const pendingBefore = await office.listPendingAttentions();
+    const missingSource = { entity_type: 'message', id: 'missing-invoice-source' };
+    const deniedOpen = { success: false, error: { code: 'NOT_FOUND', message: 'The requested object is unavailable.' } };
+    expect(await invoke(await turnWithTool(executor, 'Home', 'open_detail'), { target: privateSource })).toEqual(deniedOpen);
+
+    const target = await nativeTool(router, 'TaskDetail', 'update_requirements');
+    try {
+      const sourceRef = address(target.observation, 'Conversation', 'messages[0]', privateNote);
+      expect(target.turn.inspectRef(sourceRef, 'value')).toEqual({ status: 'ready', value: privateSource });
+      const args = { brief: 'Check both source rows.', reason: 'Supply the missing evidence.' };
+      const missing = await target.invoke({ view_id: target.view.id, args: { ...args, operation_key: 'missing-source-link', links: [missingSource] }, refSlots: [] });
+      const inaccessible = await target.invoke({ view_id: target.view.id, args: { ...args, operation_key: 'reviewer-only-source-link', links: [sourceRef] },
+        refSlots: ['links[0]'] });
+      for (const attempt of [missing, inaccessible]) {
+        expect(attempt).toMatchObject({ kind: 'invocation', result: { status: 'completed', result: deniedOpen } });
+      }
+    } finally { target.turn.release(); }
+    const unchanged = await office.readTask('test', childId);
+    expect(unchanged.task).toEqual(before.task);
+    expect(unchanged.requirements).toEqual(before.requirements);
+    expect(await office.listPendingAttentions()).toEqual(pendingBefore);
+
+    const parentLink = { entity_type: 'task', id: rootId };
+    await taskAction(router, 'update_requirements', childTitle, {
+      operation_key: 'approved-source-rows', brief: ['Approved invoice extracts:', ...rows].join('\n'),
+      reason: 'Provide only the two rows approved for the task.', links: [parentLink],
+    });
+    const updated = await office.readTask('test', childId);
+    expect(updated.task).toMatchObject({ revision: before.task.revision + 1, currentReqVersion: 2 });
+    expect(updated.requirements.at(-1)?.links).toEqual([parentLink]);
+    (await turnWithTool(executor, 'TaskDetail', 'submit_work', 'Requirements v2')).turn.release();
+    const present = await nativeTool(executor, 'TaskDetail', 'submit_work');
+    try {
+      expect(present.view.body).toContain('Requirements v2');
+      for (const row of rows) expect(present.view.body).toContain(row);
+      for (const view of present.modelViews) expect(view.content).not.toContain(privateNote);
+      expect(present.turn.inspectRef(address(present.observation, 'TaskDetail', 'related[3]', childTitle), 'value'))
+        .toEqual({ status: 'ready', value: parentLink });
+    } finally { present.turn.release(); }
+    expect((await office.listPendingAttentions()).filter(({requestId}) =>
+      !pendingBefore.some(item => item.requestId === requestId))).toHaveLength(1);
+  }), 25_000);
+
 it('B01 delegates and reviews entirely in Task, and a later DM creates no task', () => withOfficeRuntime(async (runtime, office) => {
   const chief = await startActor(runtime, office, chiefRoute);
   const rootId = await createTask(chief, 'Internal checks', { internal_only: true,
