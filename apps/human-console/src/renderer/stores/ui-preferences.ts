@@ -1,0 +1,294 @@
+import { create } from 'zustand';
+import type { ThemePreference } from '../../shared/bridge';
+import type { ChiefQuotedContextInput } from '../contracts/api';
+
+export type MainTab =
+  | 'chief'
+  | 'overview'
+  | 'conversations'
+  | 'tasks'
+  | 'organization'
+  | 'governance';
+
+export type ChiefFloatingMode = 'orb' | 'panel';
+
+export interface FloatingPosition {
+  x: number;
+  y: number;
+}
+
+export interface PendingProvisioningDraft {
+  operationKey: string;
+  name: string;
+  overview: string;
+  modelProfileId: string;
+  employeeNames: {
+    chief: string;
+    router: string;
+    executor: string;
+  };
+  departmentName?: string;
+}
+
+export interface ScopedQuoteDraft {
+  tenantId: string;
+  quote: ChiefQuotedContextInput;
+}
+
+const STORAGE_PREFIX = 'human-console:v1';
+
+export function pinnedConversationsStorageKey(tenantId: string): string {
+  return `${STORAGE_PREFIX}:tenant:${tenantId}:pinned-conversations`;
+}
+
+export function readPinnedConversations(
+  tenantId: string,
+  storage: Pick<Storage, 'getItem'> | undefined = typeof localStorage !== 'undefined'
+    ? localStorage
+    : undefined,
+): string[] {
+  if (!storage || !tenantId) return [];
+  try {
+    const raw = storage.getItem(pinnedConversationsStorageKey(tenantId));
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function writePinnedConversations(
+  tenantId: string,
+  ids: string[],
+  storage: Pick<Storage, 'setItem'> | undefined = typeof localStorage !== 'undefined'
+    ? localStorage
+    : undefined,
+): void {
+  if (!storage || !tenantId) return;
+  try {
+    storage.setItem(pinnedConversationsStorageKey(tenantId), JSON.stringify(Array.from(new Set(ids))));
+  } catch {
+    // 忽略受限环境存储异常
+  }
+}
+
+function readStoredString(key: string): string | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredString(key: string, value: string | null): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (value === null) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export interface UiState {
+  // 主题与外观
+  themePreference: ThemePreference;
+  // 当前租户与切户代际令牌（防慢响应跨租户覆盖）
+  activeTenantId: string | null;
+  tenantSwitchGeneration: number;
+  // 主导航
+  activeTab: MainTab;
+  governanceSubTab: 'host' | 'watchdog';
+  // Chief 主入口与跨 Tab 悬浮球/浮窗互斥状态
+  chiefFloatingMode: ChiefFloatingMode;
+  chiefPanelPinned: boolean;
+  chiefOrbPos: FloatingPosition;
+  chiefPanelPos: FloatingPosition;
+  chiefDraftTextByTenant: Record<string, string>;
+  chiefQuoteDraft: ScopedQuoteDraft | null;
+  // 租户绑定的临时详情抽屉/选中态（switchTenant 必须原子清空）
+  selectedTaskId: string | null;
+  selectedConversationId: string | null;
+  selectedEmployeeId: string | null;
+  // 按 tenantId 隔离的本地 Pin 缓存
+  pinnedConversationsByTenant: Record<string, string[]>;
+  // 首启/建司弹窗与未结建司草稿（绝不存 apiKey）
+  createCompanyModalOpen: boolean;
+  modelConfigModalOpen: boolean;
+  pendingProvisioningDraft: PendingProvisioningDraft | null;
+
+  // Actions
+  setThemePreference: (theme: ThemePreference) => void;
+  setActiveTab: (tab: MainTab) => void;
+  setGovernanceSubTab: (sub: 'host' | 'watchdog') => void;
+  switchTenant: (nextTenantId: string | null) => number;
+  setChiefFloatingMode: (mode: ChiefFloatingMode) => void;
+  setChiefPanelPinned: (pinned: boolean) => void;
+  setChiefOrbPos: (pos: FloatingPosition) => void;
+  setChiefPanelPos: (pos: FloatingPosition) => void;
+  setChiefDraftText: (tenantId: string, text: string) => void;
+  stageQuoteForChief: (tenantId: string, quote: ChiefQuotedContextInput) => void;
+  clearQuoteDraft: () => void;
+  openTaskDrawer: (taskId: string | null) => void;
+  selectConversation: (conversationId: string | null) => void;
+  selectEmployee: (employeeId: string | null) => void;
+  togglePinConversation: (tenantId: string, conversationId: string) => void;
+  loadPinsForTenant: (tenantId: string) => void;
+  setCreateCompanyModalOpen: (open: boolean) => void;
+  setModelConfigModalOpen: (open: boolean) => void;
+  setPendingProvisioningDraft: (draft: PendingProvisioningDraft | null) => void;
+}
+
+/**
+ * 纯派生：当前是否应当展示跨 Tab 的 Chief 悬浮入口（球或浮窗）。
+ * 规则（D05 §8.1）：处于 Chief 主 Tab 时悬浮球与浮窗严格隐藏，切到非 Chief Tab 时立即呈现。
+ */
+export function isChiefFloatingVisible(activeTab: MainTab): boolean {
+  return activeTab !== 'chief';
+}
+
+export const useUiStore = create<UiState>((set, get) => ({
+  themePreference:
+    (readStoredString(`${STORAGE_PREFIX}:theme`) as ThemePreference | null) ?? 'system',
+  activeTenantId: readStoredString(`${STORAGE_PREFIX}:active-tenant`),
+  tenantSwitchGeneration: 1,
+  activeTab: 'overview',
+  governanceSubTab: 'host',
+  chiefFloatingMode: 'orb',
+  chiefPanelPinned: false,
+  chiefOrbPos: { x: 22, y: 18 },
+  chiefPanelPos: { x: 22, y: 18 },
+  chiefDraftTextByTenant: {},
+  chiefQuoteDraft: null,
+  selectedTaskId: null,
+  selectedConversationId: null,
+  selectedEmployeeId: null,
+  pinnedConversationsByTenant: {},
+  createCompanyModalOpen: false,
+  modelConfigModalOpen: false,
+  pendingProvisioningDraft: (() => {
+    const raw = readStoredString(`${STORAGE_PREFIX}:pending-provisioning`);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as PendingProvisioningDraft;
+    } catch {
+      return null;
+    }
+  })(),
+
+  setThemePreference: (theme) => {
+    writeStoredString(`${STORAGE_PREFIX}:theme`, theme);
+    set({ themePreference: theme });
+  },
+
+  setActiveTab: (tab) => {
+    set((state) => ({
+      activeTab: tab,
+      // 切至 Chief 主入口时若未 Pin 则默认收回浮窗到 orb，离开时保持清爽
+      chiefFloatingMode: tab === 'chief' && !state.chiefPanelPinned ? 'orb' : state.chiefFloatingMode,
+    }));
+  },
+
+  setGovernanceSubTab: (sub) => set({ governanceSubTab: sub }),
+
+  /**
+   * switchTenant 原子清理（对齐契约 §2.4.8 步骤 2 & 4）：
+   * 同步递增 tenantSwitchGeneration、清空旧租户 Task 抽屉 / 选中审计会话 / 员工主页 / 未发送引用草稿。
+   */
+  switchTenant: (nextTenantId) => {
+    const prev = get();
+    if (prev.activeTenantId === nextTenantId) {
+      return prev.tenantSwitchGeneration;
+    }
+    const nextGen = prev.tenantSwitchGeneration + 1;
+    writeStoredString(`${STORAGE_PREFIX}:active-tenant`, nextTenantId);
+    const loadedPins = nextTenantId ? readPinnedConversations(nextTenantId) : [];
+
+    set((state) => ({
+      activeTenantId: nextTenantId,
+      tenantSwitchGeneration: nextGen,
+      selectedTaskId: null,
+      selectedConversationId: null,
+      selectedEmployeeId: null,
+      chiefQuoteDraft: null,
+      pinnedConversationsByTenant: nextTenantId
+        ? {
+            ...state.pinnedConversationsByTenant,
+            [nextTenantId]: loadedPins,
+          }
+        : state.pinnedConversationsByTenant,
+    }));
+    return nextGen;
+  },
+
+  setChiefFloatingMode: (mode) => set({ chiefFloatingMode: mode }),
+  setChiefPanelPinned: (pinned) => set({ chiefPanelPinned: pinned }),
+  setChiefOrbPos: (pos) => set({ chiefOrbPos: pos }),
+  setChiefPanelPos: (pos) => set({ chiefPanelPos: pos }),
+
+  setChiefDraftText: (tenantId, text) =>
+    set((state) => ({
+      chiefDraftTextByTenant: {
+        ...state.chiefDraftTextByTenant,
+        [tenantId]: text,
+      },
+    })),
+
+  /**
+   * 两段式引用分享阶段一（零副作用）：仅写入当前 tenantId 的内存草稿，不发请求、不授原会话读权。
+   */
+  stageQuoteForChief: (tenantId, quote) =>
+    set((state) => ({
+      chiefQuoteDraft: { tenantId, quote },
+      chiefFloatingMode: state.activeTab === 'chief' ? state.chiefFloatingMode : 'panel',
+    })),
+
+  clearQuoteDraft: () => set({ chiefQuoteDraft: null }),
+
+  openTaskDrawer: (taskId) => set({ selectedTaskId: taskId }),
+  selectConversation: (conversationId) => set({ selectedConversationId: conversationId }),
+  selectEmployee: (employeeId) => set({ selectedEmployeeId: employeeId }),
+
+  togglePinConversation: (tenantId, conversationId) => {
+    const current =
+      get().pinnedConversationsByTenant[tenantId] ?? readPinnedConversations(tenantId);
+    const exists = current.includes(conversationId);
+    const updated = exists
+      ? current.filter((id) => id !== conversationId)
+      : [conversationId, ...current];
+    writePinnedConversations(tenantId, updated);
+    set((state) => ({
+      pinnedConversationsByTenant: {
+        ...state.pinnedConversationsByTenant,
+        [tenantId]: updated,
+      },
+    }));
+  },
+
+  loadPinsForTenant: (tenantId) => {
+    const loaded = readPinnedConversations(tenantId);
+    set((state) => ({
+      pinnedConversationsByTenant: {
+        ...state.pinnedConversationsByTenant,
+        [tenantId]: loaded,
+      },
+    }));
+  },
+
+  setCreateCompanyModalOpen: (open) => set({ createCompanyModalOpen: open }),
+  setModelConfigModalOpen: (open) => set({ modelConfigModalOpen: open }),
+
+  setPendingProvisioningDraft: (draft) => {
+    writeStoredString(
+      `${STORAGE_PREFIX}:pending-provisioning`,
+      draft ? JSON.stringify(draft) : null,
+    );
+    set({ pendingProvisioningDraft: draft });
+  },
+}));

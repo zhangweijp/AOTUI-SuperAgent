@@ -1,0 +1,456 @@
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronRight, MessageCircle } from 'lucide-react';
+import type { EmployeeProfileSummary } from '../../contracts/api';
+import {
+  describeBlockingReason,
+  describeHostStatus,
+  formatRoleLabel,
+  formatUtcTime,
+} from '../../contracts/status-mapping';
+import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
+import { useUiStore } from '../../stores/ui-preferences';
+import { GlassToolbar, SegmentedControl } from '../../components/glass';
+import {
+  AvatarMonogram,
+  BlockingReasonBadge,
+  FailClosedBanner,
+  getToneDotColor,
+  HostStatusBadge,
+  TaskStatusBadge,
+} from '../../components/status/StatusBadges';
+
+/**
+ * 团队与员工档案（C0 只读 + 策略 A 零空壳）：
+ * 仅展示 档案 / 任务 / 会话 三个真实 C0 分区。
+ */
+export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
+  const { client, getTenantSignal } = useAppRuntime();
+  const selectedEmployeeId = useUiStore((s) => s.selectedEmployeeId);
+  const selectEmployee = useUiStore((s) => s.selectEmployee);
+  const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
+  const selectConversation = useUiStore((s) => s.selectConversation);
+  const setActiveTab = useUiStore((s) => s.setActiveTab);
+
+  const [inspectorTab, setInspectorTab] = useState<'profile' | 'tasks' | 'chat'>('profile');
+
+  const orgQuery = useQuery({
+    queryKey: tenantQueryKey(tenantId, 'organization'),
+    enabled: Boolean(client && tenantId),
+    queryFn: ({ signal }) =>
+      client!.getOrganization(tenantId, { signal: signal ?? getTenantSignal() }),
+  });
+
+  const activeEmployeeId = selectedEmployeeId ?? orgQuery.data?.chief?.employeeId ?? null;
+
+  const inspectorQuery = useQuery({
+    queryKey: tenantQueryKey(tenantId, 'organization', 'employee', activeEmployeeId),
+    enabled: Boolean(client && tenantId && activeEmployeeId),
+    queryFn: ({ signal }) =>
+      client!.getEmployeeInspector(tenantId, activeEmployeeId!, {
+        signal: signal ?? getTenantSignal(),
+      }),
+  });
+
+  return (
+    <div className="flex h-full min-h-0">
+      {/* Left: Grouped Organization Roster */}
+      <aside
+        className="w-[276px] shrink-0 overflow-y-auto border-r flex flex-col"
+        style={{ borderColor: 'var(--canvas-hairline)' }}
+      >
+        <div
+          className="titlebar-drag border-b px-4 pt-3.5 pb-3"
+          style={{ borderColor: 'var(--canvas-hairline)' }}
+        >
+          <h1 className="font-display text-[17px] font-semibold tracking-[-0.02em]">团队</h1>
+          {orgQuery.data && (
+            <p
+              className="mt-1 line-clamp-2 text-[12px] leading-relaxed"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {orgQuery.data.tenant.overview}
+            </p>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
+          {orgQuery.isError && (
+            <FailClosedBanner
+              title="组织架构不可用"
+              error={{
+                code: 'HOST_UNAVAILABLE',
+                message: orgQuery.error instanceof Error ? orgQuery.error.message : '读取失败',
+              }}
+              onRetry={() => void orgQuery.refetch()}
+            />
+          )}
+
+          {orgQuery.data?.chief && (
+            <div>
+              <div
+                className="px-2.5 pb-1 text-[11px] font-medium"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                公司负责人
+              </div>
+              <EmployeeListButton
+                employee={orgQuery.data.chief}
+                selected={activeEmployeeId === orgQuery.data.chief.employeeId}
+                onClick={() => selectEmployee(orgQuery.data!.chief!.employeeId)}
+              />
+            </div>
+          )}
+
+          {(orgQuery.data?.departments ?? []).map((dept) => (
+            <div key={dept.departmentId} className="space-y-1">
+              <div
+                className="px-2.5 pb-0.5 text-[11px] font-medium"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                {dept.name}
+              </div>
+              <div className="space-y-0.5">
+                {dept.router && (
+                  <EmployeeListButton
+                    employee={dept.router}
+                    selected={activeEmployeeId === dept.router.employeeId}
+                    onClick={() => selectEmployee(dept.router!.employeeId)}
+                  />
+                )}
+                {dept.executors.map((ex) => (
+                  <EmployeeListButton
+                    key={ex.employeeId}
+                    employee={ex}
+                    selected={activeEmployeeId === ex.employeeId}
+                    onClick={() => selectEmployee(ex.employeeId)}
+                  />
+                ))}
+                {dept.inactiveMembers.map((inact) => (
+                  <EmployeeListButton
+                    key={inact.employeeId}
+                    employee={inact}
+                    selected={activeEmployeeId === inact.employeeId}
+                    onClick={() => selectEmployee(inact.employeeId)}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      {/* Right: Employee Inspector */}
+      <section className="flex flex-1 flex-col min-w-0 min-h-0">
+        <GlassToolbar
+          bordered
+          title={inspectorQuery.data?.profile.displayName ?? '成员详情'}
+          subtitle={
+            inspectorQuery.data
+              ? `${formatRoleLabel(inspectorQuery.data.profile.role)}${
+                  inspectorQuery.data.profile.departmentName
+                    ? ` · ${inspectorQuery.data.profile.departmentName}`
+                    : ''
+                }`
+              : undefined
+          }
+          right={
+            inspectorQuery.data && (
+              <SegmentedControl
+                ariaLabel="员工主页视图"
+                size="sm"
+                value={inspectorTab}
+                onChange={setInspectorTab}
+                options={[
+                  { id: 'profile', label: '档案' },
+                  { id: 'tasks', label: '任务' },
+                  { id: 'chat', label: '会话' },
+                ]}
+              />
+            )
+          }
+        />
+
+        <div className="flex-1 overflow-y-auto px-8 pt-6 pb-24">
+          {!activeEmployeeId ? (
+            <div className="py-16 text-center text-[13px]" style={{ color: 'var(--text-tertiary)' }}>
+              从左侧选择成员查看运行状态、任务与会话。
+            </div>
+          ) : inspectorQuery.isError ? (
+            <FailClosedBanner
+              title="无法读取成员详情"
+              error={{
+                code: 'HOST_UNAVAILABLE',
+                message:
+                  inspectorQuery.error instanceof Error ? inspectorQuery.error.message : '读取失败',
+              }}
+              onRetry={() => void inspectorQuery.refetch()}
+            />
+          ) : !inspectorQuery.data ? (
+            <div className="py-12 text-center text-[13px]" style={{ color: 'var(--text-tertiary)' }}>
+              正在读取成员档案…
+            </div>
+          ) : (
+            <div className="mx-auto max-w-[740px] space-y-6">
+              {/* Profile Summary Banner */}
+              <div className="flex items-center gap-4">
+                <AvatarMonogram
+                  name={inspectorQuery.data.profile.displayName}
+                  tone={inspectorQuery.data.profile.role === 'chief' ? 'accent' : 'neutral'}
+                  size="lg"
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="font-display text-[21px] font-semibold tracking-[-0.025em]">
+                      {inspectorQuery.data.profile.displayName}
+                    </h2>
+                    <HostStatusBadge
+                      status={inspectorQuery.data.profile.activity.hostStatus}
+                      pendingAttentionCount={
+                        inspectorQuery.data.profile.activity.pendingAttentionCount
+                      }
+                      emphasis="subtle"
+                    />
+                    <BlockingReasonBadge
+                      reason={inspectorQuery.data.profile.activity.blockingReason}
+                      blockingDetail={inspectorQuery.data.profile.activity.blockingDetail}
+                      nextRetryAt={inspectorQuery.data.profile.activity.nextRetryAt}
+                    />
+                  </div>
+                  <p className="mt-0.5 text-[13px]" style={{ color: 'var(--text-secondary)' }}>
+                    {formatRoleLabel(inspectorQuery.data.profile.role)}
+                    {inspectorQuery.data.profile.departmentName
+                      ? ` · ${inspectorQuery.data.profile.departmentName}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+
+              {inspectorTab === 'profile' && (
+                <div className="apple-grouped-list-subtle divide-y text-[13px]" style={{ borderColor: 'var(--canvas-hairline)' }}>
+                  <div className="p-4">
+                    <div className="text-[12px]" style={{ color: 'var(--text-tertiary)' }}>
+                      运行态详情
+                    </div>
+                    <div className="mt-1 font-semibold">
+                      {
+                        describeHostStatus(
+                          inspectorQuery.data.profile.activity.hostStatus,
+                          inspectorQuery.data.profile.activity.pendingAttentionCount,
+                        ).inspectorLabel
+                      }
+                    </div>
+                    <p className="mt-1 text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+                      {
+                        describeBlockingReason(
+                          inspectorQuery.data.profile.activity.blockingReason,
+                          inspectorQuery.data.profile.activity.blockingDetail,
+                        ).inspectorDetail
+                      }
+                    </p>
+                    {inspectorQuery.data.profile.activity.blockingDetail && (
+                      <p className="mt-1 text-[12px]" style={{ color: 'var(--text-tertiary)' }}>
+                        {inspectorQuery.data.profile.activity.blockingDetail}
+                      </p>
+                    )}
+                  </div>
+
+                  <div
+                    className="grid grid-cols-2 gap-4 p-4 text-[12.5px]"
+                    style={{ borderColor: 'var(--canvas-hairline)' }}
+                  >
+                    <div>
+                      <span style={{ color: 'var(--text-tertiary)' }}>绑定模型</span>
+                      <div className="mt-0.5 font-medium">
+                        {inspectorQuery.data.profile.modelProfile
+                          ? `${inspectorQuery.data.profile.modelProfile.label}（${inspectorQuery.data.profile.modelProfile.modelId}）`
+                          : '未绑定有效模型'}
+                      </div>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-tertiary)' }}>在职与授权</span>
+                      <div className="mt-0.5 font-medium">
+                        {inspectorQuery.data.profile.employmentStatus === 'active'
+                          ? '在职有效'
+                          : inspectorQuery.data.profile.employmentStatus === 'revoked'
+                            ? '已撤权'
+                            : '已离任'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {inspectorQuery.data.profile.bioOrInstructionsSummary && (
+                    <div className="p-4" style={{ borderColor: 'var(--canvas-hairline)' }}>
+                      <div className="text-[12px]" style={{ color: 'var(--text-tertiary)' }}>
+                        职责说明
+                      </div>
+                      <p
+                        className="mt-1 text-[13px] leading-relaxed"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {inspectorQuery.data.profile.bioOrInstructionsSummary}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {inspectorTab === 'tasks' && (
+                <div className="space-y-5">
+                  {(
+                    [
+                      ['负责执行', inspectorQuery.data.tasks.asAssignee],
+                      ['负责验收', inspectorQuery.data.tasks.asReviewer],
+                      ['待处理取消清理', inspectorQuery.data.tasks.cleanupResponsibilities],
+                    ] as const
+                  ).map(([groupTitle, list]) => (
+                    <div key={groupTitle}>
+                      <h3 className="mb-2 text-[13px] font-semibold">
+                        {groupTitle}（{list.length}）
+                      </h3>
+                      {list.length === 0 ? (
+                        <p className="text-[12.5px]" style={{ color: 'var(--text-tertiary)' }}>
+                          暂无记录
+                        </p>
+                      ) : (
+                        <div className="apple-grouped-list divide-y" style={{ borderColor: 'var(--canvas-hairline)' }}>
+                          {list.map((tk) => (
+                            <button
+                              key={tk.taskId}
+                              type="button"
+                              onClick={() => {
+                                setActiveTab('tasks');
+                                openTaskDrawer(tk.taskId);
+                              }}
+                              className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-[13px] transition-colors hover:bg-[var(--canvas-row-hover)] cursor-pointer"
+                              style={{ borderColor: 'var(--canvas-hairline)' }}
+                            >
+                              <span className="truncate font-medium">{tk.title}</span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <TaskStatusBadge
+                                  status={tk.status}
+                                  cleanupStatus={tk.cancellationCleanupStatus}
+                                />
+                                <ChevronRight
+                                  className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                                  style={{ color: 'var(--text-tertiary)' }}
+                                  aria-hidden="true"
+                                />
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {inspectorTab === 'chat' && (
+                <div>
+                  <h3 className="mb-2 text-[13px] font-semibold">
+                    最近活跃私聊（只读 · {inspectorQuery.data.recentConversations.length}）
+                  </h3>
+                  {inspectorQuery.data.recentConversations.length === 0 ? (
+                    <p className="text-[12.5px]" style={{ color: 'var(--text-tertiary)' }}>
+                      暂无相关私聊记录
+                    </p>
+                  ) : (
+                    <div className="apple-grouped-list divide-y" style={{ borderColor: 'var(--canvas-hairline)' }}>
+                      {inspectorQuery.data.recentConversations.map((c) => (
+                        <button
+                          key={c.conversationId}
+                          type="button"
+                          onClick={() => {
+                            selectConversation(c.conversationId);
+                            setActiveTab('conversations');
+                          }}
+                          className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--canvas-row-hover)] cursor-pointer"
+                          style={{ borderColor: 'var(--canvas-hairline)' }}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[13px] font-medium">
+                              <MessageCircle
+                                className="h-3.5 w-3.5 shrink-0"
+                                style={{ color: 'var(--text-secondary)' }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">
+                                {c.participants.map((p) => p.displayName).join(' · ')}
+                              </span>
+                            </div>
+                            <p
+                              className="mt-0.5 truncate text-[12px]"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {c.latestMessagePreview ?? '暂无消息'}
+                            </p>
+                          </div>
+                          <span
+                            className="text-[11.5px] tabular-nums shrink-0"
+                            style={{ color: 'var(--text-tertiary)' }}
+                          >
+                            {formatUtcTime(c.latestActivityAt)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};
+
+const EmployeeListButton: React.FC<{
+  employee: EmployeeProfileSummary;
+  selected: boolean;
+  onClick: () => void;
+}> = ({ employee, selected, onClick }) => {
+  const tone =
+    employee.activity.blockingReason !== 'none'
+      ? describeBlockingReason(employee.activity.blockingReason, employee.activity.blockingDetail)
+          .tone
+      : describeHostStatus(employee.activity.hostStatus).tone;
+  const dotColor = getToneDotColor(tone);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--canvas-row-hover)] cursor-pointer"
+      style={{
+        backgroundColor: selected ? 'var(--canvas-row-selected)' : 'transparent',
+      }}
+    >
+      <AvatarMonogram
+        name={employee.displayName}
+        tone={employee.role === 'chief' ? 'accent' : 'neutral'}
+        size="sm"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 text-[13px] font-medium">
+          <span className="truncate">{employee.displayName}</span>
+          {employee.employmentStatus !== 'active' && (
+            <span className="text-[11px]" style={{ color: 'var(--state-danger)' }}>
+              {employee.employmentStatus === 'revoked' ? '已撤权' : '离任'}
+            </span>
+          )}
+        </div>
+        <div className="text-[11.5px]" style={{ color: 'var(--text-tertiary)' }}>
+          {formatRoleLabel(employee.role)}
+        </div>
+      </div>
+      <span
+        className="h-2 w-2 rounded-full shrink-0"
+        style={{ backgroundColor: dotColor }}
+        title={describeHostStatus(employee.activity.hostStatus).overviewLabel}
+        aria-hidden="true"
+      />
+    </button>
+  );
+};

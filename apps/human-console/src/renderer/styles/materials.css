@@ -1,0 +1,327 @@
+/* ============================================================================
+ * Optical Liquid Glass & Architectural Surface Primitives
+ * Standard unprefixed `backdrop-filter` ONLY for LightningCSS / Chromium 45+.
+ * ============================================================================ */
+
+/* Layer 0 · Outer Shell letting native NSGlassEffectView shine through */
+.tahoe-window-shell {
+  background: var(--window-shell-tint);
+}
+
+/* Non-macOS fallback subtle architectural atmosphere */
+[data-glass-capability='web-refraction-only'] .tahoe-window-shell {
+  background: linear-gradient(145deg, #e7eaf0 0%, #f4f5f8 52%, #e6e9f0 100%);
+}
+
+[data-theme='dark'][data-glass-capability='web-refraction-only'] .tahoe-window-shell {
+  background: linear-gradient(145deg, #050507 0%, #0d0e13 52%, #040406 100%);
+}
+
+/* Layer 1 · Floating Optical Liquid Glass Sidebar */
+.glass-sidebar {
+  background: var(--glass-sidebar-bg);
+  border: 1px solid var(--glass-sidebar-border);
+  box-shadow: var(--glass-sidebar-shadow);
+  border-radius: var(--radius-panel);
+  backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
+  transition:
+    background var(--duration-normal) var(--ease-apple),
+    border-color var(--duration-normal) var(--ease-apple);
+}
+
+/* Layer 2 · Architectural High-Contrast Content Canvas */
+.content-canvas {
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--canvas-shadow);
+}
+
+.toolbar-glass {
+  background: var(--toolbar-glass-bg);
+  backdrop-filter: blur(24px) saturate(185%);
+}
+
+/* Subtle Tahoe Scroll-Edge Fade under Glass Toolbars */
+.scroll-edge-mask {
+  position: relative;
+}
+
+.scroll-edge-fade-top {
+  pointer-events: none;
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  height: 22px;
+  margin-bottom: -22px;
+  background: var(--canvas-scroll-fade);
+}
+
+/* Architectural 1px-Hairlined Container (Zero ghost shadow clutter) */
+.vercel-frame,
+.apple-grouped-list {
+  background: var(--canvas-surface-elevated);
+  border: 1px solid var(--canvas-hairline);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.vercel-frame-subtle,
+.apple-grouped-list-subtle {
+  background: var(--canvas-surface-grouped);
+  border: 1px solid var(--canvas-hairline);
+  border-radius: var(--radius-card);
+}
+
+/* Architectural Unified Telemetry Rail */
+.vercel-telemetry-rail {
+  background: var(--canvas-surface-grouped);
+  border: 1px solid var(--canvas-hairline);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+/* Layer 3 · Floating Refractive Liquid Glass Controls */
+.glass-control {
+  background: var(--glass-control-bg);
+  border: 1px solid var(--glass-control-border);
+  box-shadow: var(--glass-control-shadow);
+  backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
+  transition:
+    background-color var(--duration-fast) var(--ease-apple),
+    border-color var(--duration-fast) var(--ease-apple),
+    box-shadow var(--duration-fast) var(--ease-apple),
+    transform var(--duration-fast) var(--ease-out-expo);
+}
+
+.glass-control-interactive:hover:not(:disabled) {
+  background: var(--glass-control-bg-hover);
+  border-color: var(--canvas-hairline-strong);
+}
+
+.glass-control-interactive:active:not(:disabled) {
+  background: var(--glass-control-bg-active);
+  transform: scale(0.975);
+}
+
+/* Floating Refractive Liquid Glass Dock / Composer Bar */
+.glass-floating-bar {
+  background: var(--glass-floating-bar-bg);
+  border: 1px solid var(--glass-floating-bar-border);
+  box-shadow: var(--glass-floating-bar-shadow);
+  backdrop-filter: blur(36px) saturate(210%);
+  transition:
+    transform var(--duration-fast) var(--ease-out-expo),
+    box-shadow var(--duration-fast) var(--ease-apple),
+    border-color var(--duration-fast) var(--ease-apple),
+    background-color var(--duration-fast) var(--ease-apple);
+}
+
+.glass-floating-bar-interactive:hover {
+  transform: translateY(-1px);
+  border-color: var(--canvas-hairline-strong);
+}
+
+.glass-floating-bar-interactive:active {
+  transform: scale(0.98);
+}
+
+/* Floating Refractive Liquid Glass Popover */
+.glass-popover {
+  background: var(--glass-popover-bg);
+  border: 1px solid var(--glass-popover-border);
+  border-radius: 12px;
+  box-shadow: var(--glass-popover-shadow);
+  backdrop-filter: blur(var(--blur-popover)) saturate(205%);
+  animation: apple-popover-in 160ms var(--ease-out-expo) both;
+}
+
+/* Floating Refractive Liquid Glass Sheet (Inspector Drawer, Floating Panel, Modals) */
+.glass-sheet {
+  background: var(--glass-sheet-bg);
+  border: 1px solid var(--glass-sheet-border);
+  border-radius: var(--radius-sheet);
+  box-shadow: var(--glass-sheet-shadow);
+  backdrop-filter: blur(var(--blur-sheet)) saturate(200%);
+  animation: apple-sheet-in 210ms var(--ease-out-expo) both;
+}
+
+/* Frosted Modal Backdrop Scrim */
+.modal-scrim {
+  background: var(--modal-scrim);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* High-Contrast Inverted Monochrome Primary Button */
+.vercel-btn-primary,
+.apple-btn-prominent {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  box-shadow: var(--cta-shadow);
+  transition:
+    background-color var(--duration-fast) var(--ease-apple),
+    transform var(--duration-fast) var(--ease-out-expo),
+    opacity var(--duration-fast) ease;
+}
+
+.vercel-btn-primary:hover:not(:disabled),
+.apple-btn-prominent:hover:not(:disabled) {
+  background: var(--cta-hover);
+}
+
+.vercel-btn-primary:active:not(:disabled),
+.apple-btn-prominent:active:not(:disabled) {
+  background: var(--cta-active);
+  transform: scale(0.975);
+}
+
+.vercel-btn-primary:disabled,
+.apple-btn-prominent:disabled {
+  background: var(--canvas-surface-subtle);
+  color: var(--text-tertiary);
+  border: 1px solid var(--canvas-hairline);
+  box-shadow: none;
+  opacity: 1;
+}
+
+/* Architectural Segmented Control */
+.apple-segmented {
+  background: var(--segmented-track);
+  border: 1px solid var(--segmented-border);
+  border-radius: var(--radius-pill);
+  padding: 2px;
+}
+
+.apple-segmented-item {
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  transition:
+    background-color var(--duration-fast) var(--ease-apple),
+    color var(--duration-fast) var(--ease-apple),
+    box-shadow var(--duration-fast) var(--ease-apple);
+}
+
+.apple-segmented-item:hover:not([aria-selected='true']):not([data-active='true']) {
+  color: var(--text-primary);
+}
+
+.apple-segmented-item[aria-selected='true'],
+.apple-segmented-item[data-active='true'] {
+  background: var(--segmented-thumb);
+  color: var(--text-primary);
+  box-shadow: var(--segmented-thumb-shadow);
+}
+
+/* Precision Architectural Text Input */
+.apple-input {
+  background: var(--input-bg);
+  border: 1px solid var(--canvas-hairline-strong);
+  box-shadow: var(--input-shadow);
+  color: var(--text-primary);
+  border-radius: var(--radius-control);
+  transition:
+    border-color var(--duration-fast) var(--ease-apple),
+    box-shadow var(--duration-fast) var(--ease-apple);
+}
+
+.apple-input::placeholder {
+  color: var(--text-tertiary);
+  opacity: 1;
+}
+
+.apple-input:focus {
+  outline: none;
+  border-color: var(--text-primary);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+/* Precision Keyboard Hint Keycap */
+.vercel-kbd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--kbd-bg);
+  border: 1px solid var(--kbd-border);
+  color: var(--text-tertiary);
+}
+
+/* Sidebar Navigation Item (Luminous Crystal Active Pill) */
+.sidebar-nav-item {
+  border-radius: var(--radius-row);
+  border: 1px solid transparent;
+  color: var(--sidebar-text);
+  transition:
+    background var(--duration-fast) var(--ease-apple),
+    border-color var(--duration-fast) var(--ease-apple),
+    color var(--duration-fast) var(--ease-apple),
+    transform var(--duration-fast) var(--ease-out-expo);
+}
+
+.sidebar-nav-item:hover:not([aria-current='page']) {
+  background: var(--sidebar-item-hover);
+  color: var(--text-primary);
+}
+
+.sidebar-nav-item[aria-current='page'] {
+  background: var(--sidebar-item-active-bg);
+  border-color: var(--sidebar-item-active-border);
+  color: var(--sidebar-item-active-fg);
+  box-shadow: inset 0 1px 0 var(--sidebar-item-active-rim);
+}
+
+.sidebar-nav-item:active {
+  transform: scale(0.985);
+}
+
+.sidebar-nav-item[data-shortcut]::after {
+  content: attr(data-shortcut);
+  width: 22px;
+  flex-shrink: 0;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--sidebar-text-muted);
+}
+
+.sidebar-nav-item[aria-current='page'][data-shortcut]::after {
+  color: var(--sidebar-text);
+}
+
+/* Reduced Transparency Overrides — strictly zero backdrop-filter */
+[data-reduced-transparency='true'] .glass-sidebar,
+[data-reduced-transparency='true'] .toolbar-glass,
+[data-reduced-transparency='true'] .glass-control,
+[data-reduced-transparency='true'] .glass-floating-bar,
+[data-reduced-transparency='true'] .glass-popover,
+[data-reduced-transparency='true'] .glass-sheet,
+[data-reduced-transparency='true'] .modal-scrim {
+  backdrop-filter: none !important;
+}
+
+@keyframes apple-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes apple-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}

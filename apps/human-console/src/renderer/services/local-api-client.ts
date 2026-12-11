@@ -1,0 +1,507 @@
+import type {
+  ApiErrorDetail,
+  ApiErrorResponse,
+  AuditConversationsQuery,
+  AuditConversationSummary,
+  AuditMessagesWindowQuery,
+  AuditMessagesWindowResponse,
+  BootstrapStatusResponse,
+  ChiefMessageItem,
+  ChiefMessagesQuery,
+  CompanyOverviewResponse,
+  CompanyProvisioningResult,
+  CreateCompanyInput,
+  CursorPage,
+  EmployeeInspectorResponse,
+  GovernanceHostSnapshot,
+  GrantCleanupRoleInput,
+  HostControlActionInput,
+  HostControlActionResult,
+  HumanApiClient,
+  OrganizationSnapshot,
+  RecordHumanVerificationInput,
+  RequestOptions,
+  RevokeCleanupRoleInput,
+  SendChiefMessageInput,
+  SendChiefMessageResponse,
+  SubmitAuthorizedCleanupActionInput,
+  TaskDetailResponse,
+  TaskTreeFilter,
+  TaskTreeItem,
+  TenantEventHandlers,
+  TenantEventSubscription,
+  UpsertModelProfileInput,
+  UpsertModelProfileResponse,
+  WatchdogReportsQuery,
+  WatchdogReportsResponse,
+} from '../contracts/api';
+import { isValidInvalidationEvent, TenantStreamTracker } from './sse-manager';
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly retryable: boolean;
+  readonly details?: Record<string, unknown>;
+
+  constructor(status: number, detail: ApiErrorDetail) {
+    super(detail.message);
+    this.name = 'ApiClientError';
+    this.status = status;
+    this.code = detail.code;
+    this.retryable = Boolean(detail.retryable);
+    this.details = detail.details;
+  }
+}
+
+export function createOperationKey(): string {
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function buildQuery(params: Record<string, string | number | boolean | undefined>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') {
+      sp.set(k, String(v));
+    }
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+function assertLoopbackBaseUrl(baseUrl: string): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, '');
+  const parsed = new URL(normalized);
+  if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1') {
+    throw new Error(`HumanApiClient 仅允许连接 127.0.0.1 本地后端，拒绝: ${baseUrl}`);
+  }
+  return normalized;
+}
+
+export class LocalHumanApiClient implements HumanApiClient {
+  readonly mode = 'local-api' as const;
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(baseUrl: string, fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)) {
+    this.baseUrl = assertLoopbackBaseUrl(baseUrl);
+    this.fetchImpl = fetchImpl;
+  }
+
+  private async requestJson<T>(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    opts?: RequestOptions,
+  ): Promise<T> {
+    const url = `${this.baseUrl}${path}`;
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json; charset=utf-8';
+    }
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: opts?.signal,
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw error;
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+      throw new ApiClientError(0, {
+        code: 'HOST_UNAVAILABLE',
+        message: '无法连接本地 Node 24 后台守护进程，请确认后台已启动且端口可达。',
+        retryable: true,
+      });
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    let parsed: unknown = null;
+    if (contentType.includes('application/json')) {
+      try {
+        parsed = await response.json();
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!response.ok) {
+      const apiErr = (parsed as ApiErrorResponse | null)?.error;
+      throw new ApiClientError(
+        response.status,
+        apiErr ?? {
+          code: response.status === 503 ? 'HOST_UNAVAILABLE' : 'INTERNAL_ERROR',
+          message: `请求失败（HTTP ${response.status}）`,
+          retryable: response.status >= 500,
+        },
+      );
+    }
+
+    return parsed as T;
+  }
+
+  getBootstrapStatus(opts?: RequestOptions): Promise<BootstrapStatusResponse> {
+    return this.requestJson('GET', '/system/bootstrap-status', undefined, opts);
+  }
+
+  upsertModelProfile(
+    input: UpsertModelProfileInput,
+    opts?: RequestOptions,
+  ): Promise<UpsertModelProfileResponse> {
+    return this.requestJson('POST', '/system/model-profiles', input, opts);
+  }
+
+  createCompany(
+    input: CreateCompanyInput,
+    opts?: RequestOptions,
+  ): Promise<CompanyProvisioningResult> {
+    return this.requestJson('POST', '/companies', input, opts);
+  }
+
+  getCompanyProvisioning(
+    operationKey: string,
+    opts?: RequestOptions,
+  ): Promise<CompanyProvisioningResult> {
+    return this.requestJson(
+      'GET',
+      `/companies/provisioning/${encodeURIComponent(operationKey)}`,
+      undefined,
+      opts,
+    );
+  }
+
+  getCompanyOverview(
+    tenantId: string,
+    opts?: RequestOptions,
+  ): Promise<CompanyOverviewResponse> {
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/overview`,
+      undefined,
+      opts,
+    );
+  }
+
+  listChiefMessages(
+    tenantId: string,
+    query?: ChiefMessagesQuery,
+    opts?: RequestOptions,
+  ): Promise<CursorPage<ChiefMessageItem>> {
+    const qs = buildQuery({
+      cursor: query?.cursor,
+      limit: query?.limit,
+      direction: query?.direction,
+    });
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/chief/messages${qs}`,
+      undefined,
+      opts,
+    );
+  }
+
+  sendChiefMessage(
+    tenantId: string,
+    input: SendChiefMessageInput,
+    opts?: RequestOptions,
+  ): Promise<SendChiefMessageResponse> {
+    return this.requestJson(
+      'POST',
+      `/tenants/${encodeURIComponent(tenantId)}/chief/messages`,
+      input,
+      opts,
+    );
+  }
+
+  listAuditConversations(
+    tenantId: string,
+    query?: AuditConversationsQuery,
+    opts?: RequestOptions,
+  ): Promise<CursorPage<AuditConversationSummary>> {
+    const qs = buildQuery({
+      cursor: query?.cursor,
+      limit: query?.limit,
+      query: query?.query,
+    });
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/conversations${qs}`,
+      undefined,
+      opts,
+    );
+  }
+
+  readAuditMessages(
+    tenantId: string,
+    conversationId: string,
+    window?: AuditMessagesWindowQuery,
+    opts?: RequestOptions,
+  ): Promise<AuditMessagesWindowResponse> {
+    const qs = buildQuery({
+      cursor: window?.cursor,
+      direction: window?.direction,
+      limit: window?.limit,
+      aroundMessageId: window?.aroundMessageId,
+    });
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/conversations/${encodeURIComponent(conversationId)}/audit-messages${qs}`,
+      undefined,
+      opts,
+    );
+  }
+
+  listTaskTree(
+    tenantId: string,
+    filter?: TaskTreeFilter,
+    opts?: RequestOptions,
+  ): Promise<CursorPage<TaskTreeItem>> {
+    const qs = buildQuery({
+      status: filter?.status,
+      cleanupStatus: filter?.cleanupStatus,
+      departmentId: filter?.departmentId,
+      assigneeId: filter?.assigneeId,
+      rootOnly: filter?.rootOnly,
+      cursor: filter?.cursor,
+      limit: filter?.limit,
+    });
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/tasks${qs}`,
+      undefined,
+      opts,
+    );
+  }
+
+  getTaskDetail(
+    tenantId: string,
+    taskId: string,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse> {
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/tasks/${encodeURIComponent(taskId)}`,
+      undefined,
+      opts,
+    );
+  }
+
+  grantCleanupRole(
+    tenantId: string,
+    taskId: string,
+    input: GrantCleanupRoleInput,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse> {
+    return this.requestJson(
+      'POST',
+      `/tenants/${encodeURIComponent(tenantId)}/tasks/${encodeURIComponent(taskId)}/cleanup-grants`,
+      input,
+      opts,
+    );
+  }
+
+  revokeCleanupRole(
+    tenantId: string,
+    taskId: string,
+    grantId: string,
+    input: RevokeCleanupRoleInput,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse> {
+    return this.requestJson(
+      'POST',
+      `/tenants/${encodeURIComponent(tenantId)}/tasks/${encodeURIComponent(taskId)}/cleanup-grants/${encodeURIComponent(grantId)}/revoke`,
+      input,
+      opts,
+    );
+  }
+
+  recordHumanVerification(
+    tenantId: string,
+    taskId: string,
+    input: RecordHumanVerificationInput,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse> {
+    return this.requestJson(
+      'POST',
+      `/tenants/${encodeURIComponent(tenantId)}/tasks/${encodeURIComponent(taskId)}/human-verifications`,
+      input,
+      opts,
+    );
+  }
+
+  submitAuthorizedCleanupAction(
+    tenantId: string,
+    taskId: string,
+    input: SubmitAuthorizedCleanupActionInput,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse> {
+    return this.requestJson(
+      'POST',
+      `/tenants/${encodeURIComponent(tenantId)}/tasks/${encodeURIComponent(taskId)}/cleanup-actions`,
+      input,
+      opts,
+    );
+  }
+
+  getOrganization(
+    tenantId: string,
+    opts?: RequestOptions,
+  ): Promise<OrganizationSnapshot> {
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/organization`,
+      undefined,
+      opts,
+    );
+  }
+
+  getEmployeeInspector(
+    tenantId: string,
+    employeeId: string,
+    opts?: RequestOptions,
+  ): Promise<EmployeeInspectorResponse> {
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}`,
+      undefined,
+      opts,
+    );
+  }
+
+  getGovernanceSnapshot(
+    tenantId: string,
+    opts?: RequestOptions,
+  ): Promise<GovernanceHostSnapshot> {
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/governance/host`,
+      undefined,
+      opts,
+    );
+  }
+
+  executeHostControl(
+    tenantId: string,
+    input: HostControlActionInput,
+    opts?: RequestOptions,
+  ): Promise<HostControlActionResult> {
+    return this.requestJson(
+      'POST',
+      `/tenants/${encodeURIComponent(tenantId)}/governance/host/actions`,
+      input,
+      opts,
+    );
+  }
+
+  listWatchdogReports(
+    tenantId: string,
+    query?: WatchdogReportsQuery,
+    opts?: RequestOptions,
+  ): Promise<WatchdogReportsResponse> {
+    const qs = buildQuery({
+      cursor: query?.cursor,
+      limit: query?.limit,
+      agentId: query?.agentId,
+    });
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/governance/watchdog${qs}`,
+      undefined,
+      opts,
+    );
+  }
+
+  subscribeTenantEvents(
+    tenantId: string,
+    handlers: TenantEventHandlers,
+    opts?: RequestOptions,
+  ): TenantEventSubscription {
+    const url = `${this.baseUrl}/tenants/${encodeURIComponent(tenantId)}/events`;
+    const tracker = new TenantStreamTracker(tenantId);
+    let closed = false;
+    let openedOnce = false;
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
+    const cleanupSource = () => {
+      if (es) {
+        es.close();
+        es = null;
+      }
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const connect = () => {
+      if (closed || opts?.signal?.aborted) return;
+      handlers.onConnectionStateChange?.(openedOnce ? 'reconnecting' : 'connecting');
+
+      es = new EventSource(url);
+
+      es.onopen = () => {
+        if (closed) return;
+        const isReconnect = openedOnce;
+        openedOnce = true;
+        attempt = 0;
+        handlers.onConnectionStateChange?.('open');
+        handlers.onFullRefreshRequired(isReconnect ? 'reconnected' : 'initial_open');
+      };
+
+      es.addEventListener('invalidation', (rawEvent) => {
+        if (closed) return;
+        try {
+          const dataText = String((rawEvent as { data?: unknown }).data ?? '');
+          const parsed: unknown = JSON.parse(dataText);
+          if (!isValidInvalidationEvent(parsed)) return;
+          const decision = tracker.process(parsed);
+          if (decision.action === 'invalidate') {
+            handlers.onInvalidation(parsed);
+          } else if (decision.action === 'full_refresh') {
+            handlers.onFullRefreshRequired(decision.reason);
+          }
+        } catch {
+          // 忽略不可解析的坏帧，避免崩溃渲染进程
+        }
+      });
+
+      es.onerror = () => {
+        if (closed) return;
+        cleanupSource();
+        attempt += 1;
+        handlers.onConnectionStateChange?.(attempt >= 3 ? 'offline' : 'reconnecting');
+        const delayMs = Math.min(1000 * Math.pow(1.6, attempt - 1), 8000);
+        reconnectTimer = setTimeout(connect, delayMs);
+      };
+    };
+
+    const onAbort = () => {
+      closed = true;
+      cleanupSource();
+    };
+    opts?.signal?.addEventListener('abort', onAbort, { once: true });
+
+    connect();
+
+    return {
+      close: () => {
+        closed = true;
+        opts?.signal?.removeEventListener('abort', onAbort);
+        cleanupSource();
+      },
+    };
+  }
+}

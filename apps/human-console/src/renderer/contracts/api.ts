@@ -1,0 +1,997 @@
+/**
+ * C0 HumanApiClient 唯一前端类型契约源
+ * 与 docs/delivery/contracts/human-console-api-and-boundary.md 及 #14 服务端契约 1:1 严格对齐。
+ */
+
+export type IsoUtcString = string;
+
+export type EmployeeRole = 'chief' | 'department_router' | 'executor';
+
+export type ApiErrorCode =
+  | 'VALIDATION_ERROR'
+  | 'NOT_FOUND'
+  | 'FORBIDDEN'
+  | 'CONFLICT'
+  | 'REVISION_CONFLICT'
+  | 'IDEMPOTENCY_CONFLICT'
+  | 'PROVISIONING_CONFLICT'
+  | 'CLEANUP_SEPARATION_VIOLATION'
+  | 'CLEANUP_EVIDENCE_REQUIRED'
+  | 'HOST_UNAVAILABLE'
+  | 'STORAGE_UNAVAILABLE'
+  | 'INTERNAL_ERROR';
+
+export interface ApiErrorDetail {
+  code: ApiErrorCode | (string & {});
+  message: string;
+  retryable?: boolean;
+  details?: Record<string, unknown>;
+}
+
+export interface ApiErrorResponse {
+  error: ApiErrorDetail;
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+}
+
+export interface CursorPage<T> {
+  items: T[];
+  nextCursor: string | null;
+  prevCursor?: string | null;
+  hasMore: boolean;
+  asOf: IsoUtcString;
+}
+
+// ============================================================================
+// §3 标准化运行态、阻塞原因与根任务交付阶段
+// ============================================================================
+
+export type HostPrimaryState =
+  | 'Dormant'
+  | 'Activating'
+  | 'Resident'
+  | 'Closing'
+  | 'ResourceBlocked'
+  | 'OfflineUnknown';
+
+export type ResidentSubstate = 'WaitingPermit' | 'Running' | 'HotIdle';
+
+export type HostRuntimeStatus =
+  | { primary: 'Resident'; substate: ResidentSubstate }
+  | { primary: Exclude<HostPrimaryState, 'Resident'>; substate?: never };
+
+export type BlockingReason =
+  | 'none'
+  | 'waiting_permit'
+  | 'waiting_worker_capacity'
+  | 'provider_retrying'
+  | 'provider_auth_or_config_error'
+  | 'app_unavailable_retrying'
+  | 'context_blocked'
+  | 'recovery_blocked'
+  | 'resource_blocked'
+  | 'admin_paused'
+  | 'revocation_converging'
+  | 'offline_unknown';
+
+export type RootTaskDeliveryStage =
+  | 'in_execution'
+  | 'cleanup_pending'
+  | 'accepted_awaiting_chief_delivery'
+  | 'cancelled_awaiting_chief_delivery'
+  | 'delivery_pending'
+  | 'delivery_unknown'
+  | 'delivered';
+
+export type TaskStatus =
+  | 'assigned'
+  | 'pending_review'
+  | 'revision_requested'
+  | 'accepted'
+  | 'cancelled';
+
+export type CancellationCleanupStatus = 'cleanup_pending' | 'settled';
+export type ExternalEffectsAssessment = 'none' | 'settled' | 'unknown';
+export type CleanupRole = 'report' | 'confirm';
+
+export interface AssociatedTaskRef {
+  taskId: string;
+  title: string;
+  relation: 'assignee' | 'reviewer' | 'cleanup_actor' | 'chief_delivery';
+  status: TaskStatus;
+  cancellationCleanupStatus: CancellationCleanupStatus | null;
+}
+
+export interface AgentActivitySummary {
+  employeeId: string;
+  agentId: string;
+  displayName: string;
+  role: EmployeeRole;
+  employmentStatus: 'active' | 'inactive' | 'revoked';
+  hostStatus: HostRuntimeStatus;
+  blockingReason: BlockingReason;
+  blockingDetail?: string | null;
+  blockingSince?: IsoUtcString | null;
+  nextRetryAt?: IsoUtcString | null;
+  pendingAttentionCount: number;
+  associatedTasks: AssociatedTaskRef[];
+  asOf: IsoUtcString;
+}
+
+// ============================================================================
+// 1) 首启第一公里与建司引导（System-scoped）
+// ============================================================================
+
+export interface ModelProfileSummary {
+  profileId: string;
+  label: string;
+  providerId: string;
+  modelId: string;
+  baseURL: string | null;
+  status: 'valid' | 'invalid_or_revoked';
+  updatedAt: IsoUtcString;
+}
+
+export interface CompanySummary {
+  tenantId: string;
+  name: string;
+  overview: string;
+  status: 'active' | 'provisioning_incomplete';
+  createdAt: IsoUtcString;
+}
+
+export interface BootstrapStatusResponse {
+  hostOnline: boolean;
+  hostVersion?: string;
+  hasValidModelProfile: boolean;
+  modelProfiles: ModelProfileSummary[];
+  companies: CompanySummary[];
+  asOf: IsoUtcString;
+}
+
+export interface UpsertModelProfileInput {
+  operationKey: string;
+  profileId?: string;
+  label?: string;
+  providerId: string;
+  modelId: string;
+  baseURL: string;
+  apiKey: string;
+}
+
+export interface UpsertModelProfileResponse {
+  profile: ModelProfileSummary;
+  hasValidModelProfile: boolean;
+  asOf: IsoUtcString;
+}
+
+export type ProvisioningStage =
+  | 'tenant_allocated'
+  | 'host_agents_bound'
+  | 'office_ready';
+
+export type ProvisioningStatus = 'in_progress' | 'ready' | 'unknown' | 'failed';
+
+export interface CreateCompanyInput {
+  operationKey: string;
+  name: string;
+  overview: string;
+  modelProfileId: string;
+  employeeNames: {
+    chief: string;
+    router: string;
+    executor: string;
+  };
+  departmentName?: string;
+}
+
+export interface CompanyProvisioningResult {
+  operationKey: string;
+  tenantId: string | null;
+  stage: ProvisioningStage | null;
+  status: ProvisioningStatus;
+  error?: ApiErrorDetail | null;
+  asOf?: IsoUtcString;
+}
+
+// ============================================================================
+// 2) 公司全景 Overview（分域 Fail-Closed）
+// ============================================================================
+
+export type DomainAvailability = 'ok' | 'degraded' | 'unavailable';
+
+export interface DomainSection<T> {
+  availability: DomainAvailability;
+  data: T | null;
+  asOf: IsoUtcString;
+  error?: ApiErrorDetail | null;
+}
+
+export type NeedsYouKind =
+  | 'human_decision_requested'
+  | 'cleanup_fallback_required'
+  | 'cleanup_verification_unknown'
+  | 'delivery_unknown'
+  | 'agent_blocking_intervention'
+  | 'watchdog_warning'
+  | 'host_offline_unknown';
+
+export type ConsoleViewTarget =
+  | 'chief'
+  | 'overview'
+  | 'conversations'
+  | 'tasks'
+  | 'organization'
+  | 'governance_host'
+  | 'governance_watchdog';
+
+export interface NeedsYouItem {
+  id: string;
+  kind: NeedsYouKind;
+  severity: 'warning' | 'critical';
+  title: string;
+  summary: string;
+  responsibleEmployeeId?: string | null;
+  responsibleEmployeeName?: string | null;
+  blockingReason?: BlockingReason;
+  relatedTaskId?: string | null;
+  relatedConversationId?: string | null;
+  relatedIncidentId?: string | null;
+  occurredAt: IsoUtcString;
+  targetView: Exclude<ConsoleViewTarget, 'overview'>;
+}
+
+export interface TaskChildCounts {
+  total: number;
+  assigned: number;
+  pendingReview: number;
+  revisionRequested: number;
+  accepted: number;
+  cancelledPendingCleanup: number;
+  cancelledSettled: number;
+}
+
+export type HumanDeliveryReceiptStatus = 'pending' | 'delivered' | 'unknown';
+
+export interface HumanDeliveryReceipt {
+  receiptId: string;
+  rootTaskId: string;
+  terminalRevision: number;
+  status: HumanDeliveryReceiptStatus;
+  deliveryMessageId?: string | null;
+  updatedAt: IsoUtcString;
+}
+
+export interface ActiveTaskBrief {
+  taskId: string;
+  title: string;
+  status: TaskStatus;
+  assigneeId: string;
+  assigneeName: string;
+  reviewerId: string;
+  reviewerName: string;
+  cancellationCleanupStatus: CancellationCleanupStatus | null;
+  deliveryStage: RootTaskDeliveryStage;
+  deliveryReceipt: HumanDeliveryReceipt | null;
+  childCounts: TaskChildCounts;
+  dueAt: IsoUtcString | null;
+  updatedAt: IsoUtcString;
+}
+
+export interface UpcomingDueItem {
+  source: 'task';
+  taskId: string;
+  title: string;
+  assigneeId: string;
+  assigneeName: string;
+  dueAt: IsoUtcString;
+  status: TaskStatus;
+}
+
+export interface RecentDeliveryItem {
+  rootTaskId: string;
+  title: string;
+  terminalStatus: 'accepted' | 'cancelled';
+  deliveryReceipt: HumanDeliveryReceipt;
+  chiefMessageId: string;
+  deliveredAt: IsoUtcString;
+}
+
+export interface CompanyOverviewResponse {
+  tenant: CompanySummary;
+  hostOnline: boolean;
+  asOf: IsoUtcString;
+  sections: {
+    needsYou: DomainSection<NeedsYouItem[]>;
+    activePulse: DomainSection<AgentActivitySummary[]>;
+    activeTasks: DomainSection<ActiveTaskBrief[]>;
+    upcoming: DomainSection<UpcomingDueItem[]>;
+    recentDeliveries: DomainSection<RecentDeliveryItem[]>;
+  };
+}
+
+// ============================================================================
+// 3) Chief 主对话与两段式引用分享
+// ============================================================================
+
+export interface ChiefRootTaskAnchor {
+  rootTaskId: string;
+  title: string;
+  status: TaskStatus;
+  assigneeId: string;
+  assigneeName: string;
+  cancellationCleanupStatus: CancellationCleanupStatus | null;
+  deliveryStage: RootTaskDeliveryStage;
+  deliveryReceipt: HumanDeliveryReceipt | null;
+  childCounts: TaskChildCounts;
+  updatedAt: IsoUtcString;
+}
+
+export interface ChiefQuotedContextInput {
+  sourceKind: 'audit_message' | 'task';
+  sourceConversationId?: string;
+  sourceMessageId?: string;
+  sourceTaskId?: string;
+  sourceLabel: string;
+  excerpt: string;
+  capturedAt: IsoUtcString;
+}
+
+export interface ChiefQuotedContextSnapshot extends ChiefQuotedContextInput {
+  accessGrantCreated: false;
+}
+
+export type ChiefMessageDispatchState =
+  | 'saved'
+  | 'host_accepted'
+  | 'handoff_completed'
+  | 'unknown';
+
+export interface ChiefMessageItem {
+  messageId: string;
+  conversationId: string;
+  seq: number;
+  sender: {
+    kind: 'human_owner' | 'agent';
+    employeeId?: string | null;
+    displayName: string;
+  };
+  content: string;
+  createdAt: IsoUtcString;
+  quotedContext?: ChiefQuotedContextSnapshot | null;
+  linkedRootTasks: ChiefRootTaskAnchor[];
+  deliveredForRootTaskId?: string | null;
+  dispatchState?: ChiefMessageDispatchState | null;
+}
+
+export interface ChiefMessagesQuery {
+  cursor?: string;
+  limit?: number;
+  direction?: 'before' | 'after';
+}
+
+export interface SendChiefMessageInput {
+  operationKey: string;
+  content: string;
+  quotedContext?: ChiefQuotedContextInput;
+}
+
+export interface SendChiefMessageResponse {
+  message: ChiefMessageItem;
+  asOf: IsoUtcString;
+}
+
+// ============================================================================
+// 4) 全员只读审计会话（GAP-H01）
+// ============================================================================
+
+export interface AuditParticipant {
+  kind: 'human_owner' | 'agent';
+  employeeId?: string | null;
+  displayName: string;
+  role?: EmployeeRole | null;
+  employmentStatus?: 'active' | 'inactive' | 'revoked';
+}
+
+export interface AuditConversationSummary {
+  conversationId: string;
+  kind: 'dm';
+  participants: AuditParticipant[];
+  latestMessageSeq: number;
+  latestMessagePreview: string | null;
+  latestActivityAt: IsoUtcString;
+  isChiefDirect: boolean;
+}
+
+export interface AuditConversationsQuery {
+  cursor?: string;
+  limit?: number;
+  query?: string;
+}
+
+export interface AuditMessageItem {
+  messageId: string;
+  conversationId: string;
+  seq: number;
+  sender: AuditParticipant;
+  content: string;
+  createdAt: IsoUtcString;
+  redacted?: boolean;
+  redactionReason?: string | null;
+}
+
+export interface AuditMessagesWindowQuery {
+  cursor?: string;
+  direction?: 'before' | 'after';
+  limit?: number;
+  aroundMessageId?: string;
+}
+
+export interface AuditMessagesWindowResponse {
+  conversation: AuditConversationSummary;
+  items: AuditMessageItem[];
+  nextCursor: string | null;
+  prevCursor: string | null;
+  hasMoreBefore: boolean;
+  hasMoreAfter: boolean;
+  asOf: IsoUtcString;
+}
+
+// ============================================================================
+// 5) 两级任务树与 A03 §4 取消清理兜底
+// ============================================================================
+
+export type CleanupActorRef =
+  | { kind: 'agent'; employeeId: string; displayName?: string }
+  | { kind: 'human_owner'; displayName?: string };
+
+export interface TaskTreeItem {
+  taskId: string;
+  parentId: string | null;
+  level: 'root' | 'child';
+  title: string;
+  departmentId: string | null;
+  departmentName: string | null;
+  assignee: AuditParticipant;
+  reviewer: AuditParticipant;
+  status: TaskStatus;
+  currentReqVersion: number;
+  latestSubmissionId: string | null;
+  revision: number;
+  dueAt: IsoUtcString | null;
+  originMessageRef: { conversationId: string; messageId: string } | null;
+  internalOnly: boolean | null;
+  cancellationCleanupStatus: CancellationCleanupStatus | null;
+  deliveryStage: RootTaskDeliveryStage | null;
+  deliveryReceipt: HumanDeliveryReceipt | null;
+  childCounts: TaskChildCounts;
+  children?: TaskTreeItem[];
+  updatedAt: IsoUtcString;
+}
+
+export interface TaskTreeFilter {
+  status?: TaskStatus;
+  cleanupStatus?: CancellationCleanupStatus;
+  departmentId?: string;
+  assigneeId?: string;
+  rootOnly?: boolean;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface TaskRequirementVersion {
+  reqVersion: number;
+  briefMarkdown: string;
+  reason?: string | null;
+  author: AuditParticipant;
+  links: string[];
+  createdAt: IsoUtcString;
+}
+
+export interface TaskSubmissionVersion {
+  submissionId: string;
+  subVersion: number;
+  reqVersion: number;
+  submitter: AuditParticipant;
+  resultMarkdown: string;
+  evidenceLinks: string[];
+  createdAt: IsoUtcString;
+}
+
+export interface TaskReviewOrChangeRecord {
+  recordId: string;
+  kind: 'accept' | 'revise' | 'update_requirements' | 'reassign';
+  reqVersion: number;
+  subVersion?: number | null;
+  actor: AuditParticipant;
+  feedbackOrReason?: string | null;
+  fromAssignee?: AuditParticipant | null;
+  toAssignee?: AuditParticipant | null;
+  taskRevision: number;
+  createdAt: IsoUtcString;
+}
+
+export interface CleanupGrantRecord {
+  grantId: string;
+  taskId: string;
+  role: CleanupRole;
+  originalActor: CleanupActorRef;
+  substituteActor: CleanupActorRef;
+  grantedBy: CleanupActorRef;
+  reason: string;
+  incapacityEvidence: string;
+  grantedAtRevision: number;
+  active: boolean;
+  revokedAt?: IsoUtcString | null;
+  revokedReason?: string | null;
+  createdAt: IsoUtcString;
+}
+
+export interface HumanVerificationRecord {
+  verificationRecordId: string;
+  taskId: string;
+  recordedBy: { kind: 'human_owner' };
+  externalEffects: ExternalEffectsAssessment;
+  conclusion: string;
+  evidenceRefs: string[];
+  observedTaskRevision: number;
+  createdAt: IsoUtcString;
+}
+
+export interface CancellationEntry {
+  entryId: string;
+  phase:
+    | 'cancel_request'
+    | 'assignee_report'
+    | 'reviewer_confirmation'
+    | 'grant'
+    | 'revoke';
+  actor: CleanupActorRef;
+  actorRole: string;
+  grantId?: string | null;
+  reason: string;
+  externalEffects?: ExternalEffectsAssessment | null;
+  partialResult?: string | null;
+  links: string[];
+  boundReportEntryId?: string | null;
+  verificationRecordId?: string | null;
+  operationKey: string;
+  taskRevision: number;
+  createdAt: IsoUtcString;
+}
+
+export interface TaskCancellationRecord {
+  cancelledBy: CleanupActorRef;
+  reason: string;
+  ownCleanupConfirmed: boolean;
+  waitingOnChildren: boolean;
+  effectiveReportActor: CleanupActorRef | null;
+  effectiveConfirmActor: CleanupActorRef | null;
+  activeGrants: CleanupGrantRecord[];
+  humanVerifications: HumanVerificationRecord[];
+  entries: CancellationEntry[];
+  humanActionEligibility: {
+    canGrantReport: boolean;
+    canGrantConfirm: boolean;
+    canRecordVerification: boolean;
+    canCancelRootUnavailableReviewer: boolean;
+    canSubmitCleanupAction: (
+      | 'cancel_child_cleanup'
+      | 'assignee_report'
+      | 'reviewer_confirmation'
+    )[];
+    separationConstraintNote?: string | null;
+  };
+}
+
+export interface TaskDetailResponse {
+  task: TaskTreeItem;
+  parentSummary: TaskTreeItem | null;
+  children: TaskTreeItem[];
+  requirements: TaskRequirementVersion[];
+  submissions: TaskSubmissionVersion[];
+  reviewsAndChanges: TaskReviewOrChangeRecord[];
+  cancellationRecord: TaskCancellationRecord | null;
+  asOf: IsoUtcString;
+}
+
+export interface GrantCleanupRoleInput {
+  operationKey: string;
+  expectedTaskRevision: number;
+  role: CleanupRole;
+  substituteActor:
+    | { kind: 'agent'; employeeId: string }
+    | { kind: 'human_owner' };
+  reason: string;
+  incapacityEvidence: string;
+}
+
+export interface RevokeCleanupRoleInput {
+  operationKey: string;
+  expectedTaskRevision: number;
+  reason: string;
+}
+
+export interface RecordHumanVerificationInput {
+  operationKey: string;
+  expectedTaskRevision: number;
+  externalEffects: ExternalEffectsAssessment;
+  conclusion: string;
+  evidenceRefs?: string[];
+}
+
+export interface SubmitAuthorizedCleanupActionInput {
+  operationKey: string;
+  expectedTaskRevision: number;
+  action:
+    | 'cancel_root_unavailable_reviewer'
+    | 'cancel_child_cleanup'
+    | 'assignee_report'
+    | 'reviewer_confirmation';
+  externalEffects: ExternalEffectsAssessment;
+  reason: string;
+  partialResult?: string;
+  links?: string[];
+  verificationRecordId?: string;
+  reportEntryId?: string;
+}
+
+// ============================================================================
+// 6) 组织与员工主页（C0 只读 + 策略 A）
+// ============================================================================
+
+export interface EmployeeProfileSummary {
+  employeeId: string;
+  agentId: string;
+  displayName: string;
+  role: EmployeeRole;
+  departmentId: string | null;
+  departmentName: string | null;
+  employmentStatus: 'active' | 'inactive' | 'revoked';
+  modelProfile: ModelProfileSummary | null;
+  activity: AgentActivitySummary;
+}
+
+export interface DepartmentNode {
+  departmentId: string;
+  name: string;
+  router: EmployeeProfileSummary | null;
+  executors: EmployeeProfileSummary[];
+  inactiveMembers: EmployeeProfileSummary[];
+}
+
+export interface OrganizationSnapshot {
+  tenant: CompanySummary;
+  chief: EmployeeProfileSummary | null;
+  departments: DepartmentNode[];
+  unassignedOrInactiveEmployees: EmployeeProfileSummary[];
+  asOf: IsoUtcString;
+}
+
+export interface EmployeeInspectorResponse {
+  profile: EmployeeProfileSummary & {
+    bioOrInstructionsSummary?: string | null;
+    createdAt: IsoUtcString;
+  };
+  tasks: {
+    asAssignee: TaskTreeItem[];
+    asReviewer: TaskTreeItem[];
+    cleanupResponsibilities: TaskTreeItem[];
+  };
+  recentConversations: AuditConversationSummary[];
+  asOf: IsoUtcString;
+}
+
+// ============================================================================
+// 7) Governance（Host 控制 + H06 W01 Watchdog 只读）
+// ============================================================================
+
+export interface CloseReportSummary {
+  resourcesReleased: boolean;
+  unresolvedInvocationCount: number;
+  failureCount: number;
+  closedAt: IsoUtcString;
+  summary?: string | null;
+}
+
+export interface AgentAppGrantStatus {
+  installationId: string;
+  appDefinitionId: string;
+  appName: string;
+  grantId: string;
+  status: 'active' | 'revoking' | 'revoked';
+  updatedAt: IsoUtcString;
+}
+
+export interface GovernanceAgentHostState {
+  employeeId: string;
+  agentId: string;
+  displayName: string;
+  role: EmployeeRole;
+  activity: AgentActivitySummary;
+  operationalControl: {
+    paused: boolean;
+    pauseReason?: string | null;
+    controlRevision: number;
+    recoveryBlocked: boolean;
+    recoveryBlockReason?: string | null;
+    revocationConverging: boolean;
+  };
+  appGrants: AgentAppGrantStatus[];
+  lastCloseReport: CloseReportSummary | null;
+  pendingAttentionCount: number;
+}
+
+export interface GovernanceHostSnapshot {
+  hostOnline: boolean;
+  hostEpoch: number | null;
+  storageHealth: 'healthy' | 'degraded' | 'unavailable';
+  capacity: {
+    maxConcurrentRuns: number;
+    activeRuns: number;
+    queuedRuns: number;
+    maxWorkers: number;
+    activeWorkers: number;
+    hotIdleWorkers: number;
+  } | null;
+  agents: GovernanceAgentHostState[];
+  asOf: IsoUtcString;
+}
+
+export type HostControlActionType =
+  | 'pause'
+  | 'resume'
+  | 'retry_close'
+  | 'revoke_app_grant'
+  | 'restore_app_grant'
+  | 'clear_recovery_blocker';
+
+export interface HostControlActionInput {
+  operationKey: string;
+  agentId: string;
+  action: HostControlActionType;
+  expectedControlRevision?: number;
+  installationId?: string;
+  grantId?: string;
+  reason: string;
+}
+
+export interface HostControlActionResult {
+  agent: GovernanceAgentHostState;
+  asOf: IsoUtcString;
+}
+
+export interface WatchdogCoverageGap {
+  gapId: string;
+  fromSeq: number;
+  toSeq: number;
+  reason: string;
+  affectedScope: 'space' | 'agent';
+  agentId?: string | null;
+  recordedAt: IsoUtcString;
+}
+
+export type WatchdogOutcomeClass =
+  | 'valid_success'
+  | 'terminal_rejected_not_dispatched'
+  | 'terminal_rejected_after_admission_or_uncertain'
+  | 'terminal_failed'
+  | 'unresolved_accepted'
+  | 'unresolved_unknown'
+  | 'closed_uncertain'
+  | 'intent_or_unobserved_attempt'
+  | 'insufficient_evidence';
+
+export type WatchdogEvidenceStatus =
+  | 'terminal_only'
+  | 'unresolved'
+  | 'evidence_reconciled'
+  | 'incomplete';
+
+export interface WatchdogIncidentSample {
+  operationId: string;
+  requestCorrelation?: string | null;
+  callOrdinal?: number | null;
+  outcomeClass: WatchdogOutcomeClass;
+  factVersion: number;
+  safeErrorCode?: string | null;
+  observedAt: IsoUtcString;
+}
+
+export interface WatchdogIncidentReport {
+  incidentId: string;
+  ruleVersion: string;
+  patternKind: 'repeated_non_success_A' | 'reissued_while_unresolved_B';
+  severity: 'notice' | 'warning';
+  highestSeverity: 'notice' | 'warning';
+  sealed: boolean;
+  evidenceStatus: WatchdogEvidenceStatus;
+  agentId: string;
+  employeeId?: string | null;
+  displayName?: string | null;
+  targetInstallationRef: string;
+  publicToolName: string;
+  firstObservedAt: IsoUtcString;
+  lastObservedAt: IsoUtcString;
+  uniqueMemberCount: number;
+  triggerCount: number;
+  samples: WatchdogIncidentSample[];
+  asOfSeq: number;
+}
+
+export interface WatchdogReportsQuery {
+  cursor?: string;
+  limit?: number;
+  agentId?: string;
+}
+
+export interface WatchdogReportsResponse {
+  autoInterventionEnabled: false;
+  asOfSeq: number;
+  committedCursorSeq: number;
+  gcFloorSeq: number;
+  coverageStatus: 'complete' | 'partial_with_gaps' | 'unavailable';
+  coverageSummary: {
+    processedCount: number | null;
+    matchableCount: number | null;
+    excludedCount: number | null;
+    excludedReasonCounts?: Record<string, number>;
+  };
+  coverageGaps: WatchdogCoverageGap[];
+  items: WatchdogIncidentReport[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  asOf: IsoUtcString;
+}
+
+// ============================================================================
+// 8) SSE 失效流（X10）
+// ============================================================================
+
+export type TenantInvalidationResource =
+  | 'overview'
+  | 'chief_messages'
+  | 'conversations'
+  | 'tasks'
+  | 'organization'
+  | 'governance_host'
+  | 'governance_watchdog';
+
+export interface TenantInvalidationEvent {
+  tenantId: string;
+  streamEpoch: string;
+  seq: number;
+  asOf: IsoUtcString;
+  resources: TenantInvalidationResource[];
+}
+
+export type SseConnectionState = 'connecting' | 'open' | 'reconnecting' | 'offline';
+
+export interface TenantEventHandlers {
+  onInvalidation: (event: TenantInvalidationEvent) => void;
+  onFullRefreshRequired: (reason: 'initial_open' | 'reconnected' | 'epoch_changed' | 'seq_gap') => void;
+  onConnectionStateChange?: (state: SseConnectionState, error?: Error) => void;
+}
+
+export interface TenantEventSubscription {
+  close: () => void;
+}
+
+// ============================================================================
+// 9) HumanApiClient 统一抽象接口（21 端点 1:1 映射）
+// ============================================================================
+
+export interface HumanApiClient {
+  readonly mode: 'local-api' | 'fixture';
+
+  getBootstrapStatus(opts?: RequestOptions): Promise<BootstrapStatusResponse>;
+  upsertModelProfile(
+    input: UpsertModelProfileInput,
+    opts?: RequestOptions,
+  ): Promise<UpsertModelProfileResponse>;
+  createCompany(
+    input: CreateCompanyInput,
+    opts?: RequestOptions,
+  ): Promise<CompanyProvisioningResult>;
+  getCompanyProvisioning(
+    operationKey: string,
+    opts?: RequestOptions,
+  ): Promise<CompanyProvisioningResult>;
+
+  getCompanyOverview(
+    tenantId: string,
+    opts?: RequestOptions,
+  ): Promise<CompanyOverviewResponse>;
+
+  listChiefMessages(
+    tenantId: string,
+    query?: ChiefMessagesQuery,
+    opts?: RequestOptions,
+  ): Promise<CursorPage<ChiefMessageItem>>;
+  sendChiefMessage(
+    tenantId: string,
+    input: SendChiefMessageInput,
+    opts?: RequestOptions,
+  ): Promise<SendChiefMessageResponse>;
+
+  listAuditConversations(
+    tenantId: string,
+    query?: AuditConversationsQuery,
+    opts?: RequestOptions,
+  ): Promise<CursorPage<AuditConversationSummary>>;
+  readAuditMessages(
+    tenantId: string,
+    conversationId: string,
+    window?: AuditMessagesWindowQuery,
+    opts?: RequestOptions,
+  ): Promise<AuditMessagesWindowResponse>;
+
+  listTaskTree(
+    tenantId: string,
+    filter?: TaskTreeFilter,
+    opts?: RequestOptions,
+  ): Promise<CursorPage<TaskTreeItem>>;
+  getTaskDetail(
+    tenantId: string,
+    taskId: string,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse>;
+  grantCleanupRole(
+    tenantId: string,
+    taskId: string,
+    input: GrantCleanupRoleInput,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse>;
+  revokeCleanupRole(
+    tenantId: string,
+    taskId: string,
+    grantId: string,
+    input: RevokeCleanupRoleInput,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse>;
+  recordHumanVerification(
+    tenantId: string,
+    taskId: string,
+    input: RecordHumanVerificationInput,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse>;
+  submitAuthorizedCleanupAction(
+    tenantId: string,
+    taskId: string,
+    input: SubmitAuthorizedCleanupActionInput,
+    opts?: RequestOptions,
+  ): Promise<TaskDetailResponse>;
+
+  getOrganization(
+    tenantId: string,
+    opts?: RequestOptions,
+  ): Promise<OrganizationSnapshot>;
+  getEmployeeInspector(
+    tenantId: string,
+    employeeId: string,
+    opts?: RequestOptions,
+  ): Promise<EmployeeInspectorResponse>;
+
+  getGovernanceSnapshot(
+    tenantId: string,
+    opts?: RequestOptions,
+  ): Promise<GovernanceHostSnapshot>;
+  executeHostControl(
+    tenantId: string,
+    input: HostControlActionInput,
+    opts?: RequestOptions,
+  ): Promise<HostControlActionResult>;
+  listWatchdogReports(
+    tenantId: string,
+    query?: WatchdogReportsQuery,
+    opts?: RequestOptions,
+  ): Promise<WatchdogReportsResponse>;
+
+  subscribeTenantEvents(
+    tenantId: string,
+    handlers: TenantEventHandlers,
+    opts?: RequestOptions,
+  ): TenantEventSubscription;
+}

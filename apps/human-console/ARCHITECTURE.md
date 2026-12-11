@@ -1,0 +1,1 @@
+../../docs/delivery/human-console-frontend-architecture.md
