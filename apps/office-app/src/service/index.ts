@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { Worker } from 'node:worker_threads';
-import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
+import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
   OfficeWorkerLaunch, ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { OfficeError, requireOffice } from './database.js';
 import { type OfficeMethod, type OfficeOperations, type Reply, type Request, workerMethods } from './operations.js';
@@ -146,6 +146,7 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     readCompany: (tenantId: string) => call('readCompany', tenantId),
     editCompany: (tenantId: string, input: EditCompanyInput) => call('editCompany', tenantId, input),
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) => call('editOwnerOrganizationText', tenantId, input),
+    renameOrganization: (tenantId: string, input: RenameOrganizationInput) => call('renameOrganization', tenantId, input),
     readOrganization: (tenantId: string) => call('readOrganization', tenantId),
     configureInstallation: (input: OfficeWorkerBinding) => call('configureInstallation', input),
     revokeInstallation: (input: OfficeWorkerBinding) => call('revokeInstallation', input),

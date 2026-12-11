@@ -111,7 +111,7 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
     async organization({ tenantId }) {
       const org = await office.readOrganization(tenantId);
       const employees = await Promise.all(org.employees.map(async employee => profile(org, employee, await activity(tenantId, employee))));
-      return { tenant: companySummary(system.company(tenantId), org.tenant), canCreateDepartment: true, chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
+      return { tenant: companySummary(system.company(tenantId), org.tenant), canCreateDepartment: true, canRenameOrganization: true, chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
         departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
           const router = members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null;
           return { departmentId: d.departmentId, name: d.name, overview: d.overview, revision: d.revision, router, ...(router && hasOfficeGrant(store, router.agentId) && {canAddExecutor:true}),
@@ -129,6 +129,12 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const edited = await officeCall('editOwnerOrganizationText', tenantId, { operationKey, expectedRevision, target, text });
       events.invalidate(tenantId, ['overview','organization']);
       return edited;
+    },
+    async renameOrganization({ tenantId }, _q, { operationKey, expectedRevision, target, name }) {
+      system.company(tenantId);
+      const result = await officeCall('renameOrganization', tenantId, { operationKey, expectedRevision, target, name });
+      events.invalidate(tenantId, ['overview','organization','tasks','conversations','governance_host']);
+      return result;
     },
     async employee({ tenantId, employeeId }) {
       const org = await office.readOrganization(tenantId);

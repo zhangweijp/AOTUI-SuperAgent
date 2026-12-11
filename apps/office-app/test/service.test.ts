@@ -169,6 +169,41 @@ describe('Office service consumer', () => {
     expect(await office.listPendingAttentions()).toEqual([]);
   });
 
+  it('renames only current Office labels and their MyRole dependents, not identity or authority', async () => {
+    const org=await office.provisionTenant(seed);
+    const callers=await Promise.all(org.employees.map(employee=>registeredWorker(office,{
+      ...chief,employeeId:employee.employeeId,agentId:employee.agentId,
+      installationId:'office-'+employee.employeeId,grantId:'rename-'+employee.employeeId,
+    })));
+    const [asChief,asRouter,asExecutor]=['chief','router','executor'].map(id=>callers[org.employees.findIndex(e=>e.employeeId===id)]!);
+    const views=async()=>Promise.all([asChief,asRouter,asExecutor].map(async call=>(await call<OfficeSnapshot>('snapshot',{details:[]})).result!));
+    const before=await views();
+    const update={operationKey:'rename-supervisor',target:{entity_type:'employee' as const,id:'router'},expectedRevision:1,name:'  A new label  '};
+    expect(await asChief('renameOrganization','test',update)).toMatchObject({ok:false,code:'INVALID_OPERATION'});
+    await expect(office.renameOrganization('test',{...update,name:'invalid\nlabel'})).rejects.toMatchObject({code:'INVALID_INPUT'});
+    await expect(office.renameOrganization('test',{...update,target:{...update.target,id:'unknown'}})).rejects.toMatchObject({code:'NOT_FOUND'});
+    expect(await views()).toEqual(before);
+    expect(await office.renameOrganization('test',update)).toEqual({revision:2});
+    const after=await views();
+    expect(after.map((view,i)=>view.vstatic.snapshotRevision-before[i]!.vstatic.snapshotRevision)).toEqual([0,1,1]);
+    expect(after.map((view,i)=>view.asOfSeq-before[i]!.asOfSeq)).toEqual([1,1,1]);
+    expect(after[1]!.vstatic.entries[0]!.content).toContain('A new label · department router');
+    expect(after[2]!.vstatic.entries[0]!.content).toContain('Supervisor: A new label');
+    const roster=(await office.readOrganization('test')).employees;
+    expect(roster).toEqual(org.employees.map(e=>e.employeeId==='router'?{...e,name:'A new label',revision:2}:e));
+    await expect(office.renameOrganization('test',{...update,operationKey:'late'})).rejects.toMatchObject({code:'REVISION_CONFLICT'});
+    expect(await office.renameOrganization('test',{...update,operationKey:'same',expectedRevision:2})).toEqual({revision:2});
+    expect(await views()).toEqual(after);
+    const dept={operationKey:'rename-dept',target:{entity_type:'department' as const,id:'finance'},expectedRevision:1,name:'Audit'};
+    expect(await office.renameOrganization('test',dept)).toEqual({revision:2});
+    const renamed=await views();
+    expect(renamed.map((view,i)=>view.vstatic.snapshotRevision-after[i]!.vstatic.snapshotRevision)).toEqual([0,1,1]);
+    expect(renamed[1]!.vstatic.entries[0]!.content).toContain('## Department · Audit');
+    expect(await office.renameOrganization('test',update)).toEqual({revision:2});
+    expect(await office.provisionTenant(seed)).toEqual(org);
+    expect(await office.listPendingAttentions()).toEqual([]);
+  });
+
   it('makes a new department and its Router visible together without widening task authority', async () => {
     await office.provisionTenant(seed);
     const asChief=await registeredWorker(office,chief);

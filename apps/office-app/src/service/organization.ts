@@ -1,4 +1,4 @@
-import type { AddExecutorInput, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
+import type { AddExecutorInput, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 
 type Tenant = OfficeOrganization['tenant'];
@@ -251,6 +251,38 @@ function writeOrganizationText(db: OfficeDb, tenantId: string, target: EntityRef
   }
   db.run('UPDATE employees SET home_projection_seq = home_projection_seq + 1 WHERE tenant_id = ? AND active = 1', tenantId);
   return { revision: revision + 1 };
+}
+
+export function renameOrganization(db: OfficeDb, tenantId: string, spaceId: string, input: RenameOrganizationInput) {
+  const { operationKey, expectedRevision, target, name } = input;
+  requireOffice(target && (target.entity_type === 'department' || target.entity_type === 'employee'), 'INVALID_INPUT', 'Choose a department or employee.');
+  text(target.id, 'organization resource ID');
+  requireOffice(typeof name === 'string' && !/[\u0000-\u001f\u007f]/.test(name) && Buffer.from(name).toString('utf8') === name,
+    'INVALID_INPUT', 'Choose a valid display name.');
+  const next = name.trim();
+  text(next, 'display name', 200);
+  requireOffice(Number.isSafeInteger(expectedRevision) && expectedRevision > 0, 'INVALID_INPUT', 'A current organization revision is required.');
+  requireOffice(db.chief(tenantId).space_id === spaceId, 'NOT_FOUND', 'The company is unavailable.');
+  const { entity_type, id } = target;
+  return db.operation(tenantId, HUMAN, operationKey,
+    { kind: 'rename_organization', target: { entity_type, id }, expectedRevision, name: next }, () => {
+      const current = entity_type === 'department' ? getDepartment(db, tenantId, id) : db.employee(tenantId, id);
+      requireOffice(current.revision === expectedRevision, 'REVISION_CONFLICT', '资料已更新，请重新读取再编辑。');
+      if (current.name === next) return { revision: expectedRevision };
+      if ('overview' in current) {
+        db.run('UPDATE departments SET name = ?, revision = revision + 1 WHERE tenant_id = ? AND department_id = ?', next, tenantId, id);
+        db.run('UPDATE employees SET my_role_revision = my_role_revision + 1 WHERE tenant_id = ? AND department_id = ? AND active = 1',
+          tenantId, id);
+      } else {
+        db.run('UPDATE employees SET name = ?, revision = revision + 1 WHERE tenant_id = ? AND employee_id = ?', next, tenantId, id);
+        db.run(`UPDATE employees SET my_role_revision = my_role_revision + 1 WHERE tenant_id = ? AND active = 1 AND
+          (employee_id = ? OR ? = 'chief' AND role = 'department_router' OR
+            ? = 'department_router' AND role = 'executor' AND department_id = ?)`,
+        tenantId, id, current.role, current.role, current.department_id);
+      }
+      db.run('UPDATE employees SET home_projection_seq = home_projection_seq + 1 WHERE tenant_id = ? AND active = 1', tenantId);
+      return { revision: expectedRevision + 1 };
+    });
 }
 
 export function myRole(db: OfficeDb, actor: EmployeeRow): { snapshotRevision: number; entries: [{ key: 'my_role'; version: number; content: string }] } {

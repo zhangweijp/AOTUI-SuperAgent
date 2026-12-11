@@ -62,6 +62,13 @@ export interface EditCompanyInput {
   overview: string;
 }
 
+export interface RenameOrganizationInput {
+  operationKey: string;
+  expectedRevision: number;
+  target: { entity_type: 'department' | 'employee'; id: string };
+  name: string;
+}
+
 export interface EditOrganizationTextInput {
   operationKey: string;
   expectedRevision: number;

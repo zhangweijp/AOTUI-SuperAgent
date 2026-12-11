@@ -1,4 +1,4 @@
-import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
+import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
   ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { dueReminderIsCurrent, expireReminders } from './calendar.js';
 import { listChiefMessages, sendChiefMessage } from './chat.js';
@@ -10,7 +10,7 @@ import type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
 import { emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeeOperation, type EmployeeOperation } from './employee-operations.js';
 import { currentKnowledgeNotice } from './knowledge.js';
-import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor } from './organization.js';
+import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
 import { officeSnapshot, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
   pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, workerActor,
@@ -35,6 +35,8 @@ export function officeOperations(options: OfficeServiceOptions) {
     editCompany: (tenantId: string, input: EditCompanyInput) => db.write(() => editCompany(db, tenantId, options.spaceId, input)),
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) =>
       db.write(() => editOwnerOrganizationText(db, tenantId, options.spaceId, input)),
+    renameOrganization: (tenantId: string, input: RenameOrganizationInput) =>
+      db.write(() => renameOrganization(db, tenantId, options.spaceId, input)),
     readOrganization: (tenantId: string) => db.read(() => getOrganization(db, tenantId)),
     configureInstallation: (binding: OfficeWorkerBinding) => db.write(() => {
       requireOffice(db.employee(binding.tenantId, binding.employeeId).space_id === options.spaceId,
