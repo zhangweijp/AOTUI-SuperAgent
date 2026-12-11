@@ -360,7 +360,11 @@ async function leaseScenario(root, restart) {
     await until('all original baseline responsibilities handed off',()=>f.responses.some(r=>r.members?.length) &&
       f.store.getAgent(company.agentId).pendingAttentionCount===0 && f.store.getSession(company.agentId).continuation==='idle');
     await until('the actual Office tick was suspended',()=>existsSync(f.timer.observed));
-    const originalObserved=await f.observe(company);
+    // Durable idle can precede release of the Driver's actual Runtime Turn.
+    const originalObserved=await until('the original Runtime Turn to release',async()=>{
+      try { return await f.observe(company); }
+      catch (error) { if (error.code!=='TURN_ACTIVE_EXISTS') throw error; return null; }
+    },2500);
     assert.match(originalObserved.home.body,/\b39 unread\b/);
     assert.equal(originalObserved.sample.sourceEpoch,original.projection.sourceEpoch);
     const launch=original.launch, scope={bindingId:launch.bindingId,runtimeInstanceId:launch.instanceId,requestIds:[]};
