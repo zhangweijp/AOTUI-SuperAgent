@@ -753,6 +753,66 @@ it('rejects a requirement evidence link its assignee cannot read and allows expl
       !pendingBefore.some(item => item.requestId === requestId))).toHaveLength(1);
   }), 25_000);
 
+it('shows only the current reviewer’s open delegation counts in the role’s Office people rows',
+  () => withOfficeRuntime(async (runtime, office) => {
+    const chief = await startActor(runtime, office, chiefRoute);
+    const router = await startActor(runtime, office, routerRoute);
+    const executor = await startActor(runtime, office, executorRoute);
+    const nina = { employeeId: 'nina', agentId: 'nina', name: 'Nina', role: 'executor' as const,
+      departmentId: company.department.departmentId, profile: '' };
+    await office.addExecutor('test', { operationKey: 'dashboard-nina', employee: nina });
+    await office.configureInstallation(routeFor(nina));
+    const assignee = (id: string) => ({ entity_type: 'employee', id });
+    const parent = (id: string) => ({ entity_type: 'task', id });
+    const root = await createTask(chief, 'Open invoice work', { internal_only: true, assignee: assignee(routerRoute.employeeId) });
+    const pending = await createTask(router, 'Pending current review', { parent_task: parent(root), assignee: assignee(executorRoute.employeeId) });
+    const done = await createTask(router, 'Accepted invoice', { parent_task: parent(root), assignee: assignee(executorRoute.employeeId) });
+    await createTask(router, 'Nina open task', { parent_task: parent(root), assignee: assignee(nina.employeeId) });
+    await openTask(executor, pending);
+    await taskAction(executor, 'submit_work', 'Pending current review', { operation_key: 'submit-current', result: 'Ready for review.' });
+    await openTask(executor, done);
+    await taskAction(executor, 'submit_work', 'Accepted invoice', { operation_key: 'submit-finished', result: 'Complete.' });
+    await openTask(router, done);
+    await taskAction(router, 'review_work', 'Accepted invoice', { operation_key: 'accept-finished', decision: 'accept' });
+    const cancelled = await createTask(chief, 'Cancelled invoice work', { internal_only: true, assignee: assignee(routerRoute.employeeId) });
+    const orphan = await createTask(router, 'Still open child under a cancelled parent',
+      { parent_task: parent(cancelled), assignee: assignee(executorRoute.employeeId) });
+    await openTask(chief, cancelled);
+    await taskAction(chief, 'cancel_task', 'Cancelled invoice work',
+      { operation_key: 'cancel-dashboard-parent', reason: 'Owner withdrew the assignment.', external_effects: 'none' });
+    expect((await office.readTask('test', orphan)).task.status).toBe('assigned');
+
+    async function home(actor: Actor, containing: string) {
+      const active = await turnWithTool(actor, 'Home', 'open_detail', containing);
+      try { return active.view.body; } finally { active.turn.release(); }
+    }
+    const person = (body: string, name: string) => body.split('\n').find(line => line.startsWith('- [' + name + '](people['));
+    const chiefHome = await home(chief, 'Open tasks you delegated: 1 · Awaiting your review: 0');
+    expect(person(chiefHome, 'Alex')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
+    expect(person(chiefHome, 'David')).toBeUndefined();
+    const routerHome = await home(router, 'Open tasks you delegated: 1 · Awaiting your review: 1');
+    expect(person(routerHome, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 1');
+    expect(person(routerHome, 'Nina')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
+    expect(await home(executor, '# Office · David')).not.toContain('Open tasks you delegated:');
+    await releaseActor(office, chief);
+
+    // Reused employee IDs in another tenant must not change these counts or notify the original reviewer.
+    const tenantId = 'other-office';
+    const employees = company.employees.map(employee => ({ ...employee, agentId: 'other-' + employee.agentId }));
+    await office.provisionTenant({ ...company, tenant: { ...company.tenant, tenantId }, employees });
+    const routes = employees.map(employee => ({ ...routeFor(employee), tenantId, grantId: 'other-grant-' + employee.employeeId }));
+    for (const route of routes) await office.configureInstallation(route);
+    const otherChief = await startActor(runtime, office, routes[0]!);
+    const otherRouter = await startActor(runtime, office, routes[1]!);
+    const originalNotices = (await office.listPendingAttentions()).filter(item => item.tenantId === 'test');
+    const otherRoot = await createTask(otherChief, 'Other tenant root', { internal_only: true, assignee: assignee(routerRoute.employeeId) });
+    await createTask(otherRouter, 'Other tenant child', { parent_task: parent(otherRoot), assignee: assignee(executorRoute.employeeId) });
+    const otherHome = await home(otherRouter, 'Open tasks you delegated: 1 · Awaiting your review: 0');
+    expect(person(otherHome, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
+    expect(await home(router, '# Office · Alex')).toBe(routerHome);
+    expect((await office.listPendingAttentions()).filter(item => item.tenantId === 'test')).toEqual(originalNotices);
+  }), 25_000);
+
 it('B01 delegates and reviews entirely in Task, and a later DM creates no task', () => withOfficeRuntime(async (runtime, office) => {
   const chief = await startActor(runtime, office, chiefRoute);
   const rootId = await createTask(chief, 'Internal checks', { internal_only: true,

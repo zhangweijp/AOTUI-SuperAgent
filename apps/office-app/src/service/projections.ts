@@ -118,11 +118,24 @@ function home(db: OfficeDb, actor: EmployeeRow) {
     AND (? = 'chief' AND role = 'department_router' OR ? = 'department_router' AND role = 'executor' AND department_id IS ?
       OR ? = 'executor' AND (employee_id = ? OR role = 'department_router' AND department_id IS ?))
     ORDER BY name, employee_id`, actor.tenant_id, actor.role, actor.role, actor.department_id, actor.role, actor.employee_id, actor.department_id);
+  const assignmentCounts = actor.role === 'executor' ? null : new Map(
+    db.all<{ assigneeId: string; openCount: number; reviewCount: number }>(`
+      SELECT t.assignee_id AS assigneeId, COUNT(*) AS openCount, SUM(t.status = 'pending_review') AS reviewCount
+      FROM tasks t LEFT JOIN tasks parent ON parent.tenant_id = t.tenant_id AND parent.task_id = t.parent_id
+      WHERE t.tenant_id = ? AND t.reviewer_id = ? AND t.status IN ('assigned', 'revision_requested', 'pending_review')
+        AND (t.parent_id IS NULL OR parent.status <> 'cancelled')
+      GROUP BY t.assignee_id`, actor.tenant_id, actor.employee_id).map(row => [row.assigneeId, row]));
   const directory = employees.map(row => {
     const item = employeeItem(row);
-    if (actor.role !== 'chief' || row.department_id === null) return item;
-    const department = getDepartment(db, actor.tenant_id, row.department_id);
-    return { ...item, summary: teaser(department.name + ' · ' + department.overview) };
+    if (!assignmentCounts) return item;
+    const department = actor.role === 'chief' && row.department_id !== null
+      ? getDepartment(db, actor.tenant_id, row.department_id) : undefined;
+    const summary = department ? teaser(department.name + ' · ' + department.overview) : item.summary;
+    const counts = assignmentCounts.get(row.employee_id);
+    return { ...item, summary: [summary,
+      'Open tasks you delegated: ' + (counts?.openCount ?? 0),
+      'Awaiting your review: ' + (counts?.reviewCount ?? 0),
+    ].filter(Boolean).join(' · ') };
   });
   const delegatedTotal = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM tasks WHERE tenant_id = ? AND reviewer_id = ?
     AND status NOT IN ('accepted', 'cancelled')`, actor.tenant_id, actor.employee_id)?.count ?? 0;
