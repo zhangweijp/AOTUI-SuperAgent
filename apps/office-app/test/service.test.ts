@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { openOfficeService, type OfficeService, type OfficeWorkerBinding, type O
 import { digest, OfficeDb } from '../dist/service/database.js';
 import { sendChiefMessage } from '../dist/service/chat.js';
 import { provisionTenant } from '../dist/service/organization.js';
+import type { OfficeSnapshot } from '../dist/service/projections.js';
 import { acknowledgeProjection, bindWorkerInstance, pendingAttentions, prepareWorker, registerWorker } from '../dist/service/workers.js';
 
 const seed: ProvisionTenantInput = {
@@ -101,6 +103,44 @@ describe('Office service consumer', () => {
     office = await openOfficeService({ ...options(), hostEpoch: 2, launchId: 'next' });
     expect((await office.listPendingAttentions()).map(event => event.homeProjectionSeq)).toEqual([3]);
     expect((await office.listChiefMessages('test')).items.map(message => message.seq)).toEqual([1, 2]);
+  });
+
+  it('reopens v4 company facts and publishes new metadata in all three MyRole views without an Attention', async () => {
+    const original = await office.provisionTenant(seed);
+    await office.close();
+    const previous = new Database(options().dbPath);
+    try {
+      previous.exec('ALTER TABLE tenants DROP COLUMN revision; PRAGMA user_version = 4');
+    } finally { previous.close(); }
+    office = await openOfficeService({ ...options(), hostEpoch: 2, launchId: 'metadata' });
+    expect(await office.provisionTenant(seed)).toEqual(original);
+    expect(await office.readCompany('test')).toEqual({ ...seed.tenant, revision: 1 });
+    const calls = await Promise.all(seed.employees.map(employee => registeredWorker(office, {
+      ...chief, employeeId: employee.employeeId, agentId: employee.agentId,
+      installationId: 'office-' + employee.employeeId, grantId: 'new-grant-' + employee.employeeId,
+    })));
+    const getViews = () => Promise.all(calls.map(call => call<OfficeSnapshot>('snapshot', { details: [] })));
+    const before = await getViews();
+    const input = { operationKey: 'metadata', expectedRevision: 1, name: 'Review group', overview: 'Check the source records.' };
+    expect(await calls[0]!('editCompany', 'test', input)).toMatchObject({ ok: false, code: 'INVALID_OPERATION' });
+    expect(await getViews()).toEqual(before);
+    const receipt = await office.editCompany('test', input);
+    expect(receipt).toEqual({ tenantId: 'test', name: input.name, overview: input.overview, revision: 2 });
+    expect(await office.editCompany('test', input)).toEqual(receipt);
+    expect(await office.editCompany('test', { ...input, operationKey: 'no-change', expectedRevision: 2 })).toEqual(receipt);
+    const after = await getViews();
+    for (const [i, view] of after.entries()) {
+      const old = before[i]!.result!;
+      const current = view.result!;
+      expect(view.ok).toBe(true);
+      expect(current.asOfSeq).toBe(old.asOfSeq + 1);
+      expect(current.vstatic.snapshotRevision).toBe(old.vstatic.snapshotRevision + 1);
+      expect(current.vstatic.entries).toEqual([{ key: 'my_role', version: current.vstatic.snapshotRevision,
+        content: expect.stringContaining('## Company · Review group\n\nCheck the source records.') }]);
+    }
+    expect(await office.listPendingAttentions()).toEqual([]);
+    expect((await office.readOrganization('test')).employees).toEqual(original.employees);
+    expect(await office.provisionTenant(seed)).toEqual(original);
   });
 
   it('deduplicates parallel employee sends across read frontiers while checking sender and conversation', async () => {

@@ -318,6 +318,50 @@ test('blank desktop launch, provision replay, tenant isolation, Chief DM and reo
   } finally {try {await server?.close();} finally {await rm(parent,{recursive:true,force:true});}}
 });
 
+test('Owner company metadata stays current across both displays, conflicts and Host reopen', {timeout:45000}, async()=>{
+  const parent=await realpath(await mkdtemp(join(tmpdir(),'aotui-company-metadata-')));
+  let server;
+  try {
+    server=await start(parent);
+    const {data:{profile}}=await server.call('system/model-profiles',{operationKey:'metadata-model',providerId:'fixture-local',
+      modelId:'metadata-example',baseURL:'http://127.0.0.1:1/v1',apiKey:'synthetic-local-metadata'});
+    const seed={operationKey:'original-company',name:'Initial company',overview:'Original brief',modelProfileId:profile.profileId,
+      employeeNames:{chief:'Chief',router:'Supervisor',executor:'Executor'}};
+    const {data:{tenantId}}=await server.call('companies',seed);
+    const {data:{tenantId:other}}=await server.call('companies',{...seed,operationKey:'other-company',name:'Other company'});
+    const base='tenants/'+tenantId+'/', route=base+'organization/company';
+    const first={operationKey:'company-title',expectedRevision:1,name:'Finance group',overview:'Review actual invoices.'};
+    assert.equal((await server.call(route,first,'invalid')).status,403);
+    assert.equal((await server.call('tenants/no-such-tenant/organization/company',first)).status,404);
+    const original=(await server.call(base+'organization')).data;
+    const changed=await server.call(route,{...first,tenantId:other});
+    assert.equal(changed.status,200,JSON.stringify(changed.data));
+    assert.deepEqual({name:changed.data.name,overview:changed.data.overview,revision:changed.data.revision},
+      {name:first.name,overview:first.overview,revision:2});
+    const conflict=await server.call(route,{...first,operationKey:'stale-title'});
+    assert.equal(conflict.status,409);assert.equal(conflict.data.error.code,'REVISION_CONFLICT');
+    const reused=await server.call(route,{...first,name:'Different intent'});
+    assert.equal(reused.status,409);assert.equal(reused.data.error.code,'IDEMPOTENCY_CONFLICT');
+    const second={...first,operationKey:'final-title',expectedRevision:2,name:'Invoice reviews'};
+    assert.equal((await server.call(route,second)).data.revision,3);
+    assert.deepEqual((await server.call(route,first)).data,changed.data);
+    const current=(await server.call(base+'organization')).data;
+    assert.equal(current.tenant.name,second.name);
+    assert.equal(current.chief.agentId,original.chief.agentId);
+    assert.equal(current.departments[0].router.agentId,original.departments[0].router.agentId);
+    assert.equal(current.departments[0].executors[0].agentId,original.departments[0].executors[0].agentId);
+    assert.equal((await server.call(base+'overview')).data.tenant.name,second.name);
+    assert.equal((await server.call('tenants/'+other+'/organization')).data.tenant.name,'Other company');
+    await server.close();server=undefined;
+    server=await start(parent);
+    const {data:{companies}}=await server.call('system/bootstrap-status');
+    assert.deepEqual(companies.find(c=>c.tenantId===tenantId),current.tenant);
+    assert.deepEqual((await server.call(route,first)).data,changed.data);
+    assert.equal((await server.call('companies',seed)).data.tenantId,tenantId);
+    assert.equal((await server.call(base+'organization')).data.tenant.name,second.name);
+  } finally {try {await server?.close();} finally {await rm(parent,{recursive:true,force:true});}}
+});
+
 test('seeds and role model choices survive lost Office acknowledgement; ready legacy company history stays intact', {timeout:45000}, async()=>{
   const parent=await realpath(await mkdtemp(join(tmpdir(),'aotui-provisioning-replay-')));
   const root=join(parent,'space'), entry=fileURLToPath(import.meta.url);
