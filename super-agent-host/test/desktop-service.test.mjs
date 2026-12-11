@@ -51,6 +51,25 @@ const savedSeeds=Object.fromEntries(slots.map(slot=>[slot,{instructions:`  Earli
   profile:slot==='router'?'  Earlier ordinary profile.  ':''}]));
 const toBody=(input,operationKey)=>({...input,operationKey});
 const installIds=['memory','office'];
+const editedLegacyProfile='Reviewed business records before this upgrade.';
+const legacyTaskTitle='An earlier reviewed deliverable';
+
+async function registeredEmployee(office,store,allocation,slot) {
+  const {tenantId,employees}=allocation, {employeeId,agentId}=employees[slot];
+  const {incarnationId,grantId}=store.getInstallation(agentId,'office');
+  const launch=await office.prepareWorker({tenantId,employeeId,agentId,installationId:'office',incarnationId,grantId});
+  await office.bindWorkerInstance(launch.bindingId,'legacy-ready-'+slot);
+  async function call(method,args=[]) {
+    const response=await fetch(launch.config.office.endpoint,{method:'POST',
+      headers:{authorization:'Bearer '+launch.config.office.credential,'content-type':'application/json'},
+      body:JSON.stringify({method,args})});
+    const reply=await response.json();
+    assert.equal(reply.ok,true,reply.code);
+    return reply.result;
+  }
+  const {registrationId}=await call('register');
+  return operation=>call('execute',[registrationId,operation]);
+}
 
 async function provisioningReplayFixture(root,phase) {
   const store=await openHostFromParent(root);
@@ -89,7 +108,7 @@ async function provisioningReplayFixture(root,phase) {
       assert.equal(first.status,'unknown');
       assert.equal(first.stage,null);
 
-      for (const [key,seeds] of [['legacy',undefined],['saved',savedSeeds],['invalid',null]]) {
+      for (const [key,seeds] of [['legacy',undefined],['legacy-ready',undefined],['saved',savedSeeds],['invalid',null]]) {
         const tenantId=randomUUID(), departmentId=randomUUID();
         const employees=Object.fromEntries(slots.map(slot=>[slot,{employeeId:randomUUID(),agentId:randomUUID(),desktopId:randomUUID()}]));
         const allocation={tenantId,departmentId,employees,...(seeds!==undefined?{employeeSeeds:seeds}:{})};
@@ -100,6 +119,27 @@ async function provisioningReplayFixture(root,phase) {
             employeeId:employees[slot].employeeId,agentId:employees[slot].agentId,name:input.employeeNames[slot],
             role:roles[slot],profile:(seeds??legacySeeds)[slot].profile,departmentId:slot==='chief'?null:departmentId,
           }))});
+        if (key==='legacy-ready') {
+          assert.equal((await companies.createCompany(null,null,toBody(input,key))).status,'ready');
+          const asChief=await registeredEmployee(office,store,allocation,'chief');
+          const asRouter=await registeredEmployee(office,store,allocation,'router');
+          const chief=(await office.readOrganization(tenantId)).employees.find(row=>row.role==='chief');
+          const edit=await asChief({kind:'edit_organization',target:{entity_type:'employee',id:chief.employeeId},revision:chief.revision,
+            input:{operationKey:'earlier-profile-edit',oldText:legacySeeds.chief.profile,newText:editedLegacyProfile}});
+          assert.equal(edit.revision,chief.revision+1);
+          const {message}=await office.sendChiefMessage(tenantId,{operationKey:'earlier-owner-goal',content:'Review the synthetic records.'});
+          const task=await asChief({kind:'create_task',input:{operationKey:'earlier-task',title:legacyTaskTitle,
+            brief:'Compare the synthetic records.',assignee:{entity_type:'employee',id:employees.router.employeeId},
+            originMessage:{entity_type:'message',id:message.messageId}}});
+          const submitted=await asRouter({kind:'update_task',observed:task,
+            command:{kind:'submit_work',operationKey:'earlier-draft',result:'The synthetic records agree.'}});
+          const accepted=await asChief({kind:'update_task',observed:submitted,
+            command:{kind:'review_work',operationKey:'earlier-review',decision:'accept'}});
+          const sent=await asChief({kind:'send_message',conversationId:message.conversationId,observed:message.seq,
+            input:{operationKey:'earlier-delivery',content:'Reviewed: the synthetic records agree.',requestAttention:false,
+              deliveryFor:{entity_type:'task',id:accepted.taskId}}});
+          assert.ok(sent.receiptId);
+        }
         if (key==='saved') {
           store.advanceProvisioning({principalId:owner,operationKey:key,stage:'tenant_allocated'});
           // One previously issued binding must survive a retry that completes the other employees.
@@ -108,11 +148,32 @@ async function provisioningReplayFixture(root,phase) {
         }
       }
     } else {
-      for (const key of ['fresh','legacy','saved','invalid']) {
-        const {input,allocation,stage}=store.getProvisioning(owner,key);
+      for (const key of ['fresh','legacy','legacy-ready','saved','invalid']) {
+        const persisted=store.getProvisioning(owner,key);
+        const {input,allocation,stage}=persisted;
         const {tenantId,departmentId,employees}=allocation;
         const existing=store.getInstallation(employees.chief.agentId,'office');
         const body=toBody(input,key);
+        async function legacyHistory() {
+          const org=await office.readOrganization(tenantId);
+          const {items:[onlyTask,...otherTasks]}=await office.listTasks(tenantId);
+          assert.equal(onlyTask?.title,legacyTaskTitle);
+          assert.deepEqual(otherTasks,[]);
+          const {asOf:taskTime,...task}=await office.readTask(tenantId,onlyTask.taskId);
+          const {items:messages}=await office.listChiefMessages(tenantId);
+          assert.equal(task.task.status,'accepted');
+          assert.ok(task.task.deliveryReceipt?.receiptId);
+          assert.equal(messages.length,2);
+          assert.equal(messages[1].messageId,task.task.deliveryReceipt.deliveryMessageId);
+          return {employees:org.employees,task,messages,grants:slots.map(slot=>store.listInstallations(employees[slot].agentId))};
+        }
+        const priorHistory=key==='legacy-ready' ? await legacyHistory() : null;
+        if (priorHistory) {
+          assert.equal(persisted.status,'ready');
+          assert.equal(stage,'office_ready');
+          assert.equal(Object.hasOwn(allocation,'employeeSeeds'),false);
+          assert.equal(priorHistory.employees.find(row=>row.role==='chief').profile,editedLegacyProfile);
+        }
         const result=await companies.createCompany(null,null,body);
         assert.equal(result.tenantId,tenantId);
         assert.deepEqual(store.getProvisioning(owner,key).allocation,allocation);
@@ -136,7 +197,8 @@ async function provisioningReplayFixture(root,phase) {
           const {employeeId,agentId,desktopId}=employees[slot];
           const seed=(allocation.employeeSeeds??legacySeeds)[slot];
           const {role,profile,agentId:officeAgent}=org.employees.find(row=>row.employeeId===employeeId);
-          assert.deepEqual({role,profile,officeAgent},{role:roles[slot],profile:seed.profile,officeAgent:agentId});
+          const expectedProfile=key==='legacy-ready'&&slot==='chief'?editedLegacyProfile:seed.profile;
+          assert.deepEqual({role,profile,officeAgent},{role:roles[slot],profile:expectedProfile,officeAgent:agentId});
           const agent=store.getAgent(agentId);
           assert.equal(agent.desktopId,desktopId);
           assert.equal(agent.instructions,seed.instructions);
@@ -153,6 +215,10 @@ async function provisioningReplayFixture(root,phase) {
           assert.deepEqual(bindings[0][1],[existing.grantId,existing.incarnationId]);
         }
         assert.equal((await companies.createCompany(null,null,body)).status,'ready');
+        if (priorHistory) {
+          assert.deepEqual(await legacyHistory(),priorHistory,'Same-key replay must keep the previous Profile, delivery, and grants');
+          assert.deepEqual(store.getProvisioning(owner,key),persisted);
+        }
         assert.deepEqual(slots.map(slot=>installIds.map(installationId=>{
           const grant=store.getInstallation(employees[slot].agentId,installationId);
           return [grant.grantId,grant.incarnationId];
@@ -216,7 +282,7 @@ test('blank desktop launch, provision replay, tenant isolation, Chief DM and reo
   } finally {try {await server?.close();} finally {await rm(parent,{recursive:true,force:true});}}
 });
 
-test('company seeds survive Office commit before the Host acknowledgement and reopen', {timeout:45000}, async()=>{
+test('company seeds survive lost Office acknowledgement and ready legacy company history remains intact', {timeout:45000}, async()=>{
   const parent=await realpath(await mkdtemp(join(tmpdir(),'aotui-provisioning-replay-')));
   const root=join(parent,'space'), entry=fileURLToPath(import.meta.url);
   let run;
