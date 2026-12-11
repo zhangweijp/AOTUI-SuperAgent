@@ -531,14 +531,18 @@ it('opens and reviews the sixth pending task through actionable SearchResults',
   () => withOfficeRuntime(async (runtime, office) => {
     const chief = await startActor(runtime, office, chiefRoute);
     const router = await startActor(runtime, office, routerRoute);
-    const submit = async (title: string) => {
-      const id = await createTask(chief, title, { internal_only: true, assignee: { entity_type: 'employee', id: 'alex' } });
+    const { message } = await office.sendChiefMessage('test', {
+      operationKey: 'overflow-owner-intake', content: 'Review the synthetic overflow request.',
+    });
+    const submit = async (title: string, ownerMessageId?: string) => {
+      const origin = ownerMessageId ? { origin_message: { entity_type: 'message', id: ownerMessageId } } : { internal_only: true };
+      const id = await createTask(chief, title, { ...origin, assignee: { entity_type: 'employee', id: 'alex' } });
       await openTask(router, id);
       await taskAction(router, 'submit_work', title, { operation_key: 'submit-' + title, result: 'Draft for ' + title + '.' });
       return id;
     };
     const title = 'Overflow invoice review';
-    const taskId = await submit(title);
+    const taskId = await submit(title, message.messageId);
     for (let number = 1; number <= 5; number++) await submit('Later review ' + number);
 
     await releaseActor(office, chief);
@@ -572,9 +576,20 @@ it('opens and reviews the sixth pending task through actionable SearchResults',
         .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: true } } });
     } finally { review.turn.release(); }
     expect(await office.readTask('test', taskId)).toMatchObject({
-      task: { taskId, status: 'accepted' },
+      task: { taskId, status: 'accepted', deliveryStage: 'accepted_awaiting_chief_delivery', deliveryReceipt: null },
       reviewsAndChanges: [{ kind: 'accept', subVersion: 1, actor: { employeeId: 'maya' } }],
     });
+    const mixed = await nativeTool(reviewer, 'Home', 'open_detail');
+    try {
+      const results = mixed.observation.views.find(view => view.type === 'SearchResults');
+      const rows = mixed.modelViews.find(view => view.viewId === results?.id)?.content.split('\n') ?? [];
+      const delivery = rows.find(row => row.includes('[Overflow invoice review]'));
+      const pending = rows.find(row => row.includes('[Later review 5]'));
+      expect(delivery).toContain('formal delivery requires attention. Open with');
+      expect(delivery).not.toContain('Your review:');
+      expect(pending).toContain('Your review: submission v1 by Alex');
+      expect(pending).not.toContain('formal delivery requires attention');
+    } finally { mixed.turn.release(); }
   }), 25_000);
 
 it('hands off approved source rows through two tasks and keeps the original DM private',
