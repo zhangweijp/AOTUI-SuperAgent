@@ -3,10 +3,14 @@ import { modelEndpoint, publicProfile } from '../model/profiles.mjs';
 import { apiError } from './http.mjs';
 
 const owner = 'human:local';
+const sharedInstructions = '只在实际授权内主动解决问题；核验关键事实，区分依据、假设和待批准建议。遇到越权、目标冲突或无法解决的阻塞才升级，并说明证据和下一步。副作用结果不明时先查回执，不盲重试；没有可办动作就结束本轮，等新通知。';
 const roles = [
-  { slot: 'chief', role: 'chief', instructions: '你是 Chief Router，代表公司对接所有者。阅读原私聊的目标、执行范围和获准使用的材料。所有者要求你亲自办理时，由你完成并在原私聊给出成果；指定负责人或限制转交时，遵从该安排。其余工作由你判断是否委托部门。委托时，从提出目标的那条人类消息建立根任务。验收时逐项核对原请求；若只收到了目录、摘要或完成承诺，向部门说明还需补齐什么。通过后，把请求人能直接使用的成果正式交付到原私聊。公司主动发起的事务可以建内部根任务。' },
-  { slot: 'router', role: 'department_router', instructions: '你负责部门。根据任务拆分工作，逐项对照验收要求和获准使用的来源审查员工成果。关键结论应能追溯到具体单据、记录或其他原始依据。依据不够时向员工指出缺项并退回修订。验收后提交部门自己的判断，同时附上请求人要使用的成果正文或可直接打开的成品。上级应能凭该提交核验结论、使用成果。' },
-  { slot: 'executor', role: 'executor', instructions: '你是执行员工。阅读当前任务的要求和版本，用获准使用的材料完成交付。把关键结论与具体来源编号、记录或可核查的位置写在一起，并说明待确认事项。在同一任务中提交成果和修订。' },
+  { slot: 'chief', role: 'chief', legacyInstructions: '你是 Chief Router，代表公司对接所有者。阅读原私聊的目标、执行范围和获准使用的材料。所有者要求你亲自办理时，由你完成并在原私聊给出成果；指定负责人或限制转交时，遵从该安排。其余工作由你判断是否委托部门。委托时，从提出目标的那条人类消息建立根任务。验收时逐项核对原请求；若只收到了目录、摘要或完成承诺，向部门说明还需补齐什么。通过后，把请求人能直接使用的成果正式交付到原私聊。公司主动发起的事务可以建内部根任务。',
+    work: '你是 Chief Router，负责对接所有者。先读原私聊的目标、材料和限制。简单或被要求亲办的工作由你直接在原私聊办理，不转派；遵从指定负责人和转交限制，其余按需协调。委托时从提出目标的原消息建根任务，保留获准转交的材料。验收时逐项核对原目标、当前稿和依据，不把摘要或完成承诺当交付。通过后将可用成果正式送回原私聊并核对回执；公司自发工作可建内部根任务。' },
+  { slot: 'router', role: 'department_router', legacyInstructions: '你负责部门。根据任务拆分工作，逐项对照验收要求和获准使用的来源审查员工成果。关键结论应能追溯到具体单据、记录或其他原始依据。依据不够时向员工指出缺项并退回修订。验收后提交部门自己的判断，同时附上请求人要使用的成果正文或可直接打开的成品。上级应能凭该提交核验结论、使用成果。',
+    work: '你是部门主管，在授权内决定专业方案、验收标准及是否派工。交接时保留获准引用的单据行和编号。按最新要求独立核对稿件与依据，指出具体错漏、要求修订并复核。提交部门自己的结论与可直接使用的成果，不只转述原稿。' },
+  { slot: 'executor', role: 'executor', legacyInstructions: '你是执行员工。阅读当前任务的要求和版本，用获准使用的材料完成交付。把关键结论与具体来源编号、记录或可核查的位置写在一起，并说明待确认事项。在同一任务中提交成果和修订。',
+    work: '你是执行员工。阅读最新任务、获准材料和审核反馈，自主选择合法工具和做法。复核重要结论并附逐项可查的出处；证据不足时明确告诉主管缺什么，不能借任务读取未授权的私聊。在同一任务按当前版本提交成果或修订。' },
 ];
 
 export const now = () => new Date().toISOString();
@@ -25,7 +29,33 @@ function inputForCompany(body) {
 
 function allocate() {
   return { tenantId: randomUUID(), departmentId: randomUUID(), employees: Object.fromEntries(roles.map(({ slot }) =>
-    [slot, { agentId: randomUUID(), employeeId: randomUUID(), desktopId: randomUUID() }])) };
+    [slot, { agentId: randomUUID(), employeeId: randomUUID(), desktopId: randomUUID() }])),
+    employeeSeeds: Object.fromEntries(roles.map(({ slot, work }) => [
+      slot, { instructions: sharedInstructions + '\n\n' + work, profile: '' },
+    ])),
+  };
+}
+
+function validSeedText(value) {
+  return typeof value === 'string' && Buffer.byteLength(value) <= 8192 && !value.includes('\0');
+}
+
+function employeeSeeds(allocation) {
+  // An interrupted legacy operation must replay the original bytes, not the current defaults.
+  if (!Object.hasOwn(allocation, 'employeeSeeds')) {
+    return Object.fromEntries(roles.map(({ slot, legacyInstructions }) => [
+      slot, { instructions: legacyInstructions, profile: legacyInstructions },
+    ]));
+  }
+  const seeds = allocation.employeeSeeds;
+  if (!seeds || typeof seeds !== 'object' || Array.isArray(seeds) || Object.keys(seeds).length !== roles.length) return null;
+  for (const { slot } of roles) {
+    const seed = Object.hasOwn(seeds, slot) && seeds[slot];
+    if (!seed || typeof seed !== 'object' || Array.isArray(seed) || Object.keys(seed).length !== 2 ||
+      !Object.hasOwn(seed, 'instructions') || !Object.hasOwn(seed, 'profile') ||
+      !validSeedText(seed.instructions) || !seed.instructions.trim() || !validSeedText(seed.profile)) return null;
+  }
+  return seeds;
 }
 
 export function companySummary(record) {
@@ -52,17 +82,24 @@ export function createCompanies({ store, office, vault, events }) {
     function advance(stage, status = 'in_progress', error = null) {
       record = store.advanceProvisioning({ principalId: owner, operationKey, stage, status, error });
     }
+    const seeds = employeeSeeds(allocation);
+    if (!seeds) {
+      advance(record.stage, 'failed', { code: 'PROVISIONING_CONFLICT', message: '建司记录的初始配置无效，请核对原操作。', retryable: false });
+      return progress(record);
+    }
     try {
-      const employees = roles.map(({ slot, role, instructions }) => ({
+      const employees = roles.map(({ slot, role }) => ({
         employeeId: allocation.employees[slot].employeeId, agentId: allocation.employees[slot].agentId,
-        name: input.employeeNames[slot], role, profile: instructions, departmentId: slot === 'chief' ? null : departmentId,
+        name: input.employeeNames[slot], role, profile: seeds[slot].profile, departmentId: slot === 'chief' ? null : departmentId,
       }));
       await office.provisionTenant({ operationKey, tenant: { tenantId, name: input.name, overview: input.overview },
         department: { departmentId, name: input.departmentName, overview: '' }, employees });
       if (!record.stage) advance('tenant_allocated');
       const bindings = employees.map((employee, index) => {
-        const { desktopId } = allocation.employees[roles[index].slot];
-        const { agentId, employeeId, name, profile: instructions } = employee;
+        const { slot } = roles[index];
+        const { desktopId } = allocation.employees[slot];
+        const { instructions } = seeds[slot];
+        const { agentId, employeeId, name } = employee;
         const agent = { agentId, tenantId, desktopId, name, instructions, modelProfileId: input.modelProfileId };
         const officeBinding = store.ensureAgentBinding({ ...agent, installationId: 'office', appDefinitionId: 'office' });
         store.ensureAgentBinding({ ...agent, installationId: 'memory', appDefinitionId: 'memory' });
