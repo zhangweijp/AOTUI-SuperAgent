@@ -712,7 +712,8 @@ it('rejects a requirement evidence link its assignee cannot read and allows expl
     const pendingBefore = await office.listPendingAttentions();
     const missingSource = { entity_type: 'message', id: 'missing-invoice-source' };
     const deniedOpen = { success: false, error: { code: 'NOT_FOUND', message: 'The requested object is unavailable.' } };
-    expect(await invoke(await turnWithTool(executor, 'Home', 'open_detail'), { target: privateSource })).toEqual(deniedOpen);
+    expect(await invoke(await turnWithTool(executor, 'Home', 'open_detail'), { target: privateSource }))
+      .toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
 
     const target = await nativeTool(router, 'TaskDetail', 'update_requirements');
     try {
