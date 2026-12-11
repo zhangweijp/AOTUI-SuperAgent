@@ -46,8 +46,9 @@ function readyTask(db: OfficeDb, actor: EmployeeRow, task: TaskRow): boolean {
     isTerminal(task) && deliveryReceipt(db, task)?.status !== 'delivered';
 }
 
-function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow, showReviewCue = false): ResultItem {
-  const canReview = showReviewCue && task.status === 'pending_review' && taskCommands(db, actor, task).includes('review_work');
+function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow, showActionCue = false): ResultItem {
+  const canReview = showActionCue && task.status === 'pending_review' && taskCommands(db, actor, task).includes('review_work');
+  const needsRevision = showActionCue && task.status === 'revision_requested' && taskCommands(db, actor, task).includes('submit_work');
   const submission = canReview ? db.get<{ subVersion: number; submitter: string }>(`
     SELECT s.sub_version AS subVersion, e.name AS submitter FROM submissions s
     JOIN employees e ON e.tenant_id = s.tenant_id AND e.employee_id = s.submitter_id
@@ -60,7 +61,8 @@ function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow, showReviewCue
     submission ? 'Your review: submission v' + submission.subVersion + ' by ' + submission.submitter.replace(/\s+/g, ' ') +
       '. Open with `Home.open_detail`.' : db.employee(task.tenant_id, task.assignee_id, false).name,
     ...(task.cleanup_status === 'cleanup_pending' ? ['cleanup pending'] : []),
-    ...(needsDelivery ? ['formal delivery requires attention'] : []),
+    ...(needsRevision ? ['Your revision: open with `Home.open_detail` and use the latest review feedback.'] : []),
+    ...(needsDelivery ? ['formal delivery requires attention. Open with `Home.open_detail` and follow the Original Owner message link.'] : []),
   ].join(' · ') };
 }
 

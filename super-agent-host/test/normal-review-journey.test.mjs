@@ -35,6 +35,12 @@ function visibleMaterials(packet,type,name) {
   }).join('\n');
 }
 
+function actionRow(packet,title) {
+  const row=packet.view('Home').body.split('\n').find(line=>line.startsWith('- ['+title+'](tasks['));
+  assert.ok(row,packet.role+' lacks the actionable Task link for '+title);
+  return row;
+}
+
 function assertRoleContext(packet,instructions,allInstructions) {
   const wireText=role=>packet.wire.messages.filter(message=>message.role===role&&typeof message.content==='string')
     .map(message=>message.content).join('\n');
@@ -171,14 +177,21 @@ test('a cold Chief opens the original submitted root from its covered Office not
       stage='employee submission, reviewer feedback and revised submission';
       await executor.demand(childTitle);
       const executorWire=await executor.take();
+      assert.doesNotMatch(actionRow(executorWire,childTitle),/Your revision:|Your review:|formal delivery requires attention/);
       const [openedEmployeeWork]=await executor.open('Home',childTitle);
       visibleMaterials(await executor.take(),'TaskDetail',childTitle);
       await executor.step('TaskDetail','submit_work',()=>({operation_key:'employee-first',result:'Initial review found two discrepancies. The source documents still need to be recorded.'}),{name:childTitle});
+      assert.ok(!(await executor.take()).view('Home').body.includes('['+childTitle+'](tasks['));
       await executor.finish();
-      await router.demand(childTitle); await router.open('Home',childTitle);
+      await router.demand(childTitle);
+      assert.match(actionRow(await router.take(),childTitle),/Your review: submission v1 by Executor/);
+      await router.open('Home',childTitle);
       await router.step('TaskDetail','review_work',()=>({operation_key:'return-draft',decision:'revise',feedback:noteForRevision}),{name:childTitle});
+      assert.doesNotMatch((await router.take()).view('Home').body,/Your revision:/);
       await router.finish();
-      await executor.demand(childTitle); await executor.open('Home',childTitle);
+      await executor.demand(childTitle);
+      assert.match(actionRow(await executor.take(),childTitle),/Your revision: open with `Home\.open_detail` and use the latest review feedback/);
+      await executor.open('Home',childTitle);
       assert.ok((await executor.take()).view('TaskDetail',childTitle).body.includes(noteForRevision));
       await executor.step('TaskDetail','submit_work',()=>({operation_key:'employee-revised',result:employeeResult}),{name:childTitle});
       await executor.finish();
@@ -197,6 +210,8 @@ test('a cold Chief opens the original submitted root from its covered Office not
       const cold=await until(chiefState,s=>s.activity.hostStatus.primary==='Dormant' && s.lastCloseReport?.resourcesReleased,
         'Chief did not naturally release the previous desktop',43000);
       assert.equal(cold.pendingAttentionCount,0);
+      const responsibility=cold.activity.associatedTasks.find(row=>row.taskId===rootId);
+      assert.deepEqual([responsibility?.relation,responsibility?.status],['reviewer','assigned']);
       assert.equal(cold.operationalControl.controlRevision,chiefId.operationalControl.controlRevision);
       const seenBeforeSubmission=chief.seenNotes();
 
@@ -212,7 +227,8 @@ test('a cold Chief opens the original submitted root from its covered Office not
       assert.equal((await chiefState()).operationalControl.controlRevision,chiefId.operationalControl.controlRevision);
       const fresh=[...new Set(wire.noteIds.filter(id=>!seenBeforeSubmission.has(id)))];
       assert.equal(fresh.length,1,'expected one new Office request in the waking Chief input');
-      assert.ok(wire.view('Home').body.includes(rootTitle));
+      assert.match(actionRow(wire,rootTitle),/Your review: submission v1 by Router/);
+      assert.doesNotMatch(actionRow(wire,rootTitle),/formal delivery requires attention/);
       const [opened]=await chief.open('Home',rootTitle);
 
       stage='Chief reviews the shown department submission and delivers in the original conversation';
@@ -222,10 +238,12 @@ test('a cold Chief opens the original submitted root from its covered Office not
       const accepted=await detail(rootId);
       assert.deepEqual(accepted.reviewsAndChanges.map(r=>[r.kind,r.subVersion,r.actor.employeeId]),[['accept',1,chiefId.employeeId]]);
       assert.equal(accepted.task.status,'accepted'); assert.equal(accepted.task.deliveryReceipt,null);
+      assert.match(actionRow(await chief.take(),rootTitle),/formal delivery requires attention\. Open with `Home\.open_detail` and follow the Original Owner message link/);
       await chief.open('TaskDetail','Original Owner message',rootTitle);
       await chief.step('Home','search',()=>({operation_key:'normal-root'}));
       const delivered=await chief.step('Conversation','send_message',p=>({operation_key:'formal-delivery',content:deliveredContent,request_attention:false,
         delivery_for:p.ref('SearchResults','Open verified target')}),{name:'Owner',refs:['delivery_for'],duplicate:true});
+      assert.ok(!(await chief.take()).view('Home').body.includes('['+rootTitle+'](tasks['));
       await chief.finish();
       const root=await detail(rootId), receipt=root.task.deliveryReceipt;
       for(const result of delivered) {
