@@ -13,6 +13,8 @@
 | A3 通知/权限 | 仅合法显式 @ + request_attention 且需行动时通知，普通消息/订阅不广播。非成员/待审批/Chief 无越权；公开预授权未订阅可读，Private/Thread 当前合法权限、计数/Ref/预览/链接同态错误。 |
 | A4 验收 | B16/V03/V07/J03/J08：0 回复 Thread 首条回复、并发根帖唯一、旧 ACL/跨 tenant、并发读水位和历史搜索、无自动唤醒。C0 feature manifest 未启用不注册 enum/Tool，现有 DM 回归。 |
 
+先行 Private 切片须同时满足 A1/A2 的根帖与零回复 Thread、权限、当前窗口和订阅证明；不可只给只有根帖的“频道”。未接授权的显式提醒、Public 或 Chief 自建一律标未交付。升级只迁启用域，原 DM/Task/HumanDelivery 与 Calendar/Knowledge 各自照常；验证默认无新 enum/Tool，已有受权 DM 正式交付和冷恢复继续通过。至少经真正注册的 Office Worker 验证同一 Thread 首发、同键并发唯一、移除/历史起点后旧 Ref 同态不可用、无自动 Attention；保留冷启该空间及旧版不覆盖新事实的证据。
+
 ## 2. IM09-B · Knowledge（A05）
 
 | 子项 | 任务与验收 |

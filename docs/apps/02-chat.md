@@ -19,6 +19,12 @@ C0 DM 即足够，不强制 Task 绑定 Chat Thread。E1 推荐预置频道与 T
 
 **Thread 可发现性：** 每条 Channel 根消息在创建事务中同时创建一个 Thread Conversation 头，即使当前回复数为 0。该根消息在 Conversation Frame 中分别发布两个独立 Ref：Message Ref 用于定位根消息，Thread Ref 用于打开 Thread；两个 Ref 各自都是闭合 {entity_type,id}，例如 recent[i]={entity_type:"message",id:msgId} 与 threads[i]={entity_type:"thread",id:threadId}，不能把两种实体编码进同一个 Ref。打开 Thread 不发送消息、不自动订阅。历史数据迁移/惰性补建必须在 rootMessageId 上有唯一约束，确保并发打开只得到一个 Thread。Channel Conversation 的 send_message 创建根帖并返回独立 Thread Ref；Thread Conversation 的 send_message 创建回复。这样 0 回复根帖也有明确的首条回复路径，不增加 MessageDetail 或新 Tool。
 
+### 私有频道先行验收边界
+
+先交付可信预置的 Private Channel，而不是自动给 Chief 创建或邀请权。启用时本机受信服务明确 Tenant、频道、当前员工和读历史起点；Worker 不能改成员。Chief 没有例外；既有 Owner DM 审计入口不自动看到新私有频道。移除成员立即停止其所有 Channel/Thread 的搜索、计数、读、Ref、订阅和发送；若以后重新授权，不从旧订阅、原读水位或已持有的 ID 推导历史读权。原作者和已提交记录不因撤权被重写。
+
+沿用原 Conversation 边界、发送幂等和读窗口，启用时只加必要的 Channel/Thread 类型和现有订阅操作。根帖和恰一个 Thread 头同事务提交；未订阅的合法成员仍有权限，普通根帖／回复／订阅都不唤醒 Agent。先验普通消息和明确 ACL，未实现合法显式提及时应拒绝请求通知，不作全员广播或回退到 DM。人机正式交付只在原 Owner DM，频道记录不替代任务、审核或唯一结果回执。公开频道预授权、Chief 创建／邀请、指定负责人跨部门的执行和最终验收关系继续按本规范与 A03 各自签证，不从先行私有切片推定。
+
 ## 2. 交互入口与权限
 
 Home 展示需要行动的合法会话；Home.search(entity_types=[dm/message]，E1 增 channel/thread) 受权搜索消息，Home.open_detail(message) 定位原 Conversation 并加中心窗口；OrganizationDetail.open_dm 进入本人与员工的合法 DM。Conversation multiple key=conversationId；Tool 为 send_message、mark_read、load_more、E1 set_subscription（参数见 A00 §4.3）。每条合法 Channel 根消息给独立 Message 与 Thread EntityRef；无新 MessageDetail。导航不发送、不标已读、不自动订阅。Public 为可信预授权读者，不是无限开放；Private/DM 成员 ACL 不因 Chief 职位或同 Tenant 身份扩大。待审批申请不授读权；成员历史范围由预置的授权事实判定，自助邀请/加入/退出治理留后续。来源链接写时及读时 ACL 按 A00 §3。
