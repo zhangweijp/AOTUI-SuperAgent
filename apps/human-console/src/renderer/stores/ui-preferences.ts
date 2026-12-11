@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import type { AddExecutorInput, ChiefQuotedContextInput, CreateCompanyInput } from '../contracts/api';
+import type { AddExecutorInput, ChiefQuotedContextInput, CreateCompanyInput, CreateDepartmentInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
@@ -18,7 +18,9 @@ export interface FloatingPosition {
 }
 
 export type PendingProvisioningDraft = CreateCompanyInput;
-export type PendingExecutorDraft = AddExecutorInput & { tenantId: string };
+export type PendingStaffingDraft = { tenantId: string } & (
+  { kind: 'executor' } & AddExecutorInput | { kind: 'department' } & CreateDepartmentInput
+);
 
 export interface ScopedQuoteDraft {
   tenantId: string;
@@ -26,7 +28,10 @@ export interface ScopedQuoteDraft {
 }
 
 const STORAGE_PREFIX = 'human-console:v1';
-const executorDraftKey = STORAGE_PREFIX + ':pending-executor';
+const staffingKeys = {
+  executor: STORAGE_PREFIX + ':pending-executor',
+  department: STORAGE_PREFIX + ':pending-department',
+};
 
 export function pinnedConversationsStorageKey(tenantId: string): string {
   return `${STORAGE_PREFIX}:tenant:${tenantId}:pinned-conversations`;
@@ -88,14 +93,15 @@ function writeStoredString(key: string, value: string | null): boolean {
   }
 }
 
-function readExecutorDraft(): PendingExecutorDraft | null {
-  const raw = readStoredString(executorDraftKey);
+function readStaffingDraft(kind: PendingStaffingDraft['kind']): PendingStaffingDraft | null {
+  const raw = readStoredString(staffingKeys[kind]);
   if (!raw) return null;
   try {
-    const { tenantId, operationKey, departmentId, name, modelProfileId } = JSON.parse(raw);
-    if (![tenantId, operationKey, departmentId, name, modelProfileId].every(
+    const { tenantId, operationKey, departmentId, routerName, name, modelProfileId } = JSON.parse(raw);
+    if (![tenantId, operationKey, name, modelProfileId, kind === 'executor' ? departmentId : routerName].every(
       value => typeof value === 'string' && value.trim() === value && value.length > 0 && !value.includes('\0'))) return null;
-    return { tenantId, operationKey, departmentId, name, modelProfileId };
+    const base = { tenantId, operationKey, name, modelProfileId };
+    return kind === 'executor' ? { ...base, kind, departmentId } : { ...base, kind, routerName };
   } catch {
     return null;
   }
@@ -137,7 +143,7 @@ export interface UiState {
   createCompanyModalOpen: boolean;
   modelConfigModalOpen: boolean;
   pendingProvisioningDraft: PendingProvisioningDraft | null;
-  pendingExecutorDraft: PendingExecutorDraft | null;
+  pendingStaffingDraft: PendingStaffingDraft | null;
 
   // Actions
   setThemePreference: (theme: ThemePreference) => void;
@@ -159,7 +165,7 @@ export interface UiState {
   setCreateCompanyModalOpen: (open: boolean) => void;
   setModelConfigModalOpen: (open: boolean) => void;
   setPendingProvisioningDraft: (draft: PendingProvisioningDraft | null) => void;
-  setPendingExecutorDraft: (draft: PendingExecutorDraft | null) => boolean;
+  setPendingStaffingDraft: (draft: PendingStaffingDraft | null) => boolean;
 }
 
 /**
@@ -190,7 +196,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   createCompanyModalOpen: Boolean(storedProvisioningDraft),
   modelConfigModalOpen: false,
   pendingProvisioningDraft: storedProvisioningDraft,
-  pendingExecutorDraft: readExecutorDraft(),
+  pendingStaffingDraft: readStaffingDraft('executor') ?? readStaffingDraft('department'),
 
   setThemePreference: (theme) => {
     writeStoredString(`${STORAGE_PREFIX}:theme`, theme);
@@ -294,11 +300,18 @@ export const useUiStore = create<UiState>((set, get) => ({
   setCreateCompanyModalOpen: (open) => set({ createCompanyModalOpen: open }),
   setModelConfigModalOpen: (open) => set({ modelConfigModalOpen: open }),
 
-  setPendingExecutorDraft: (draft) => {
-    const saved = draft && { tenantId: draft.tenantId, operationKey: draft.operationKey, departmentId: draft.departmentId,
-      name: draft.name, modelProfileId: draft.modelProfileId };
-    if (!writeStoredString(executorDraftKey, saved ? JSON.stringify(saved) : null)) return false;
-    set({ pendingExecutorDraft: saved });
+  setPendingStaffingDraft: (draft) => {
+    const prior = get().pendingStaffingDraft;
+    if (draft && prior) return false;
+    const kind = draft?.kind ?? prior?.kind;
+    if (!kind) return true;
+    const saved = draft && { tenantId: draft.tenantId, operationKey: draft.operationKey,
+      name: draft.name, modelProfileId: draft.modelProfileId,
+      ...(draft.kind === 'executor' ? { departmentId: draft.departmentId } : { routerName: draft.routerName }) };
+    if (!writeStoredString(staffingKeys[kind], saved ? JSON.stringify(saved) : null)) return false;
+    const recovered = readStaffingDraft('executor') ?? readStaffingDraft('department');
+    if (draft && (recovered?.kind !== kind || recovered.operationKey !== draft.operationKey)) return false;
+    set({ pendingStaffingDraft: recovered });
     return true;
   },
 

@@ -683,6 +683,17 @@ export interface AddExecutorResult {
   agentId: string;
 }
 
+export interface CreateDepartmentInput {
+  operationKey: string;
+  name: string;
+  routerName: string;
+  modelProfileId: string;
+}
+
+export interface CreateDepartmentResult extends AddExecutorResult {
+  departmentId: string;
+}
+
 export interface DepartmentNode {
   departmentId: string;
   name: string;
@@ -696,6 +707,7 @@ export interface DepartmentNode {
 
 export interface OrganizationSnapshot {
   tenant: CompanySummary;
+  canCreateDepartment?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
@@ -1016,6 +1028,11 @@ export interface HumanApiClient {
     input: AddExecutorInput,
     opts?: RequestOptions,
   ): Promise<AddExecutorResult>;
+  createDepartment(
+    tenantId: string,
+    input: CreateDepartmentInput,
+    opts?: RequestOptions,
+  ): Promise<CreateDepartmentResult>;
   getEmployeeInspector(
     tenantId: string,
     employeeId: string,

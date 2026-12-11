@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FixtureHumanApiClient } from '../src/renderer/services/fixture-client';
 import { LocalHumanApiClient } from '../src/renderer/services/local-api-client';
 
-const draft = { tenantId: 'original/company', operationKey: 'first-add', departmentId: 'dept-original',
+const draft = { kind: 'executor' as const, tenantId: 'original/company', operationKey: 'first-add', departmentId: 'dept-original',
   name: '陈明', modelProfileId: 'model-original' };
 const receipt = { employeeId: 'the-employee', agentId: 'the-agent' };
 
@@ -16,7 +16,7 @@ describe('Add Executor', () => {
     });
     const attempt = new AbortController();
     const posts: unknown[] = [];
-    const { tenantId: _, ...expectedInput } = draft;
+    const { tenantId: _, kind: _kind, ...expectedInput } = draft;
     const client = new LocalHumanApiClient('http://127.0.0.1:4000/api/v1', async (url, init) => {
       expect(String(url)).toBe('http://127.0.0.1:4000/api/v1/tenants/original%2Fcompany/organization/employees');
       expect(init?.method).toBe('POST');
@@ -30,23 +30,26 @@ describe('Add Executor', () => {
       vi.resetModules();
       const { useUiStore } = await import('../src/renderer/stores/ui-preferences');
       const withUnrelatedField = { ...draft, unrelatedField: 'must not be persisted' };
-      expect(useUiStore.getState().setPendingExecutorDraft(withUnrelatedField)).toBe(true);
+      expect(useUiStore.getState().setPendingStaffingDraft(withUnrelatedField)).toBe(true);
       await expect(client.addExecutor(draft.tenantId, withUnrelatedField, { signal: attempt.signal })).rejects
         .toMatchObject({ code: 'HOST_UNAVAILABLE' });
+      expect(JSON.parse(local.get('human-console:v1:pending-executor')!)).toEqual({ tenantId: draft.tenantId, ...expectedInput });
       useUiStore.getState().switchTenant('other-company');
       vi.resetModules();
       const { useUiStore: reopened } = await import('../src/renderer/stores/ui-preferences');
       expect(reopened.getState().activeTenantId).toBe('other-company');
-      expect(reopened.getState().pendingExecutorDraft).toEqual(draft);
-      const { tenantId, ...input } = reopened.getState().pendingExecutorDraft!;
+      expect(reopened.getState().pendingStaffingDraft).toEqual(draft);
+      const original = reopened.getState().pendingStaffingDraft;
+      if (original?.kind !== 'executor') throw new Error('Original Executor intent is missing');
+      const { tenantId, ...input } = original;
       await expect(client.addExecutor(tenantId, input, { signal: attempt.signal })).rejects
         .toMatchObject({ code: 'INTERNAL_ERROR' });
-      expect(reopened.getState().pendingExecutorDraft).toEqual(draft);
+      expect(reopened.getState().pendingStaffingDraft).toEqual(draft);
       await expect(client.addExecutor(tenantId, input, { signal: attempt.signal })).resolves.toEqual(receipt);
       expect(posts).toEqual([expectedInput, expectedInput, expectedInput]);
-      expect(reopened.getState().setPendingExecutorDraft(null)).toBe(true);
+      expect(reopened.getState().setPendingStaffingDraft(null)).toBe(true);
       vi.resetModules();
-      expect((await import('../src/renderer/stores/ui-preferences')).useUiStore.getState().pendingExecutorDraft).toBeNull();
+      expect((await import('../src/renderer/stores/ui-preferences')).useUiStore.getState().pendingStaffingDraft).toBeNull();
     } finally { vi.unstubAllGlobals(); vi.resetModules(); }
   });
 
@@ -58,8 +61,8 @@ describe('Add Executor', () => {
     try {
       vi.resetModules();
       const { useUiStore } = await import('../src/renderer/stores/ui-preferences');
-      expect(useUiStore.getState().setPendingExecutorDraft(draft)).toBe(false);
-      expect(useUiStore.getState().pendingExecutorDraft).toBeNull();
+      expect(useUiStore.getState().setPendingStaffingDraft(draft)).toBe(false);
+      expect(useUiStore.getState().pendingStaffingDraft).toBeNull();
     } finally { vi.unstubAllGlobals(); vi.resetModules(); }
   });
 

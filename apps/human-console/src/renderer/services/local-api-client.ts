@@ -14,6 +14,8 @@ import type {
   CompanyProvisioningResult,
   CompanySummary,
   CreateCompanyInput,
+  CreateDepartmentInput,
+  CreateDepartmentResult,
   CursorPage,
   EditCompanyInput,
   EditOrganizationTextInput,
@@ -56,6 +58,14 @@ export class ApiClientError extends Error {
     this.retryable = Boolean(detail.retryable);
     this.details = detail.details;
   }
+}
+
+function receiptId(value: unknown): value is string {
+  return typeof value === 'string' && Boolean(value.trim());
+}
+
+function unconfirmedAddition() {
+  return new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '新增结果未确认，请按原参数重试。', retryable: true });
 }
 
 export function createOperationKey(): string {
@@ -403,11 +413,23 @@ export class LocalHumanApiClient implements HumanApiClient {
     const receipt = await this.requestJson<AddExecutorResult>('POST',
       `/tenants/${encodeURIComponent(tenantId)}/organization/employees`,
       { operationKey, departmentId, name, modelProfileId }, opts);
-    if (typeof receipt?.employeeId !== 'string' || !receipt.employeeId.trim() ||
-        typeof receipt.agentId !== 'string' || !receipt.agentId.trim()) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '新增结果未确认，请按原参数重试。', retryable: true });
-    }
+    if (!receiptId(receipt?.employeeId) || !receiptId(receipt?.agentId)) throw unconfirmedAddition();
     return { employeeId: receipt.employeeId, agentId: receipt.agentId };
+  }
+
+  async createDepartment(
+    tenantId: string,
+    { operationKey, name, routerName, modelProfileId }: CreateDepartmentInput,
+    opts?: RequestOptions,
+  ): Promise<CreateDepartmentResult> {
+    const receipt = await this.requestJson<CreateDepartmentResult>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/departments`,
+      { operationKey, name, routerName, modelProfileId }, opts);
+    if (!receiptId(receipt?.departmentId) || !receiptId(receipt?.employeeId) || !receiptId(receipt?.agentId)) {
+      throw unconfirmedAddition();
+    }
+    const { departmentId, employeeId, agentId } = receipt;
+    return { departmentId, employeeId, agentId };
   }
 
   getEmployeeInspector(

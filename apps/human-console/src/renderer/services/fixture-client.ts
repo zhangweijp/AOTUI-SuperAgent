@@ -19,6 +19,8 @@ import type {
   CompanyProvisioningResult,
   CompanySummary,
   CreateCompanyInput,
+  CreateDepartmentInput,
+  CreateDepartmentResult,
   CursorPage,
   EditCompanyInput,
   EditOrganizationTextInput,
@@ -52,13 +54,17 @@ import type {
 } from '../contracts/api';
 import { ApiClientError } from './local-api-client';
 
+interface FixtureDepartment {
+  departmentId: string;
+  name: string;
+  router: EmployeeProfileSummary;
+  executors: EmployeeProfileSummary[];
+}
+
 interface TenantFixtureData {
   company: CompanySummary;
   chief: EmployeeProfileSummary;
-  router: EmployeeProfileSummary;
-  executors: EmployeeProfileSummary[];
-  departmentId: string;
-  departmentName: string;
+  departments: FixtureDepartment[];
   chiefMessages: ChiefMessageItem[];
   conversations: AuditConversationSummary[];
   messagesByConversation: Record<string, AuditMessageItem[]>;
@@ -952,10 +958,7 @@ function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
   return {
     company,
     chief,
-    router,
-    executors: [executor],
-    departmentId: 'dept_ns_fin',
-    departmentName: '财务复核部',
+    departments: [{ departmentId: 'dept_ns_fin', name: '财务复核部', router, executors: [executor] }],
     chiefMessages,
     conversations,
     messagesByConversation,
@@ -1123,10 +1126,7 @@ function makeTenantOrion(profile: ModelProfileSummary): TenantFixtureData {
   return {
     company,
     chief,
-    router,
-    executors: [executor],
-    departmentId: 'dept_or_ops',
-    departmentName: '质量工程部',
+    departments: [{ departmentId: 'dept_or_ops', name: '质量工程部', router, executors: [executor] }],
     chiefMessages,
     conversations,
     messagesByConversation: {
@@ -1181,7 +1181,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
   private companyEdits = new Map<string, { intent: string; result: CompanySummary }>();
   private organizationText = new Map<string, { revision: number; text: string }>();
   private organizationEdits = new Map<string, { intent: string; revision: number }>();
-  private executorAdds = new Map<string, { intent: string; result: AddExecutorResult }>();
+  private staffing = new Map<string, { intent: string; result: AddExecutorResult | CreateDepartmentResult }>();
   private subscribers = new Map<string, Set<TenantEventHandlers>>();
   private seqByTenant = new Map<string, number>();
   private streamEpoch = 'fixture-epoch-1';
@@ -1386,10 +1386,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     const data: TenantFixtureData = {
       company,
       chief,
-      router,
-      executors: [executor],
-      departmentId: `dept_${tenantId}_1`,
-      departmentName: deptName,
+      departments: [{ departmentId: `dept_${tenantId}_1`, name: deptName, router, executors: [executor] }],
       chiefMessages: [welcomeMsg],
       conversations: [
         {
@@ -1997,8 +1994,8 @@ export class FixtureHumanApiClient implements HumanApiClient {
     }
     if (prior) return { revision: prior.revision };
     const employee = target.entity_type === 'employee'
-      ? [company.chief, company.router, ...company.executors].find(e => e.employeeId === target.id && e.employmentStatus === 'active') : undefined;
-    if (!(target.entity_type === 'department' && target.id === company.departmentId || employee)) {
+      ? this.employees(company).find(e => e.employeeId === target.id && e.employmentStatus === 'active') : undefined;
+    if (!(target.entity_type === 'department' && company.departments.some(dept => dept.departmentId === target.id) || employee)) {
       throw new ApiClientError(404, { code: 'NOT_FOUND', message: '找不到当前组织资料。' });
     }
     const key = JSON.stringify([tenantId, target.entity_type, target.id]);
@@ -2011,67 +2008,99 @@ export class FixtureHumanApiClient implements HumanApiClient {
     return { revision };
   }
 
-  private canAddExecutor(tenant: TenantFixtureData): boolean {
-    return tenant.router.employmentStatus === 'active' &&
-      tenant.governance.agents.some(agent => agent.agentId === tenant.router.agentId &&
-        agent.appGrants.some(grant => grant.appDefinitionId === 'aotui.office' && grant.status === 'active'));
+  private employees(tenant: TenantFixtureData) {
+    return [tenant.chief, ...tenant.departments.flatMap(dept => [dept.router, ...dept.executors])];
   }
 
-  async addExecutor(tenantId: string, input: AddExecutorInput): Promise<AddExecutorResult> {
-    const t = this.getTenantOrThrow(tenantId);
-    const name = input.name.trim();
-    const key = JSON.stringify([tenantId, input.operationKey]);
-    const intent = JSON.stringify([input.departmentId, name, input.modelProfileId]);
-    const prior = this.executorAdds.get(key);
-    if (prior) {
-      if (prior.intent !== intent) throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
-      return { ...prior.result };
+  private canAddExecutor(tenant: TenantFixtureData, department: FixtureDepartment): boolean {
+    return department.router.employmentStatus === 'active' &&
+      tenant.governance.agents.some(agent => agent.agentId === department.router.agentId &&
+        agent.appGrants.some(grant => ['office', 'aotui.office'].includes(grant.appDefinitionId) && grant.status === 'active'));
+  }
+
+  private staffingModel(modelProfileId: string, ...names: string[]) {
+    const model = this.modelProfiles.find(profile => profile.profileId === modelProfileId && profile.status === 'valid');
+    if (!model || names.some(name => !name || name.includes('\0') || new TextEncoder().encode(name).byteLength > 200)) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '名称或模型配置无效。' });
     }
-    if (input.departmentId !== t.departmentId || !this.canAddExecutor(t)) {
-      throw new ApiClientError(404, { code: 'NOT_FOUND', message: '该部门当前不可新增执行员工。' });
-    }
-    const modelProfile = this.modelProfiles.find(profile => profile.profileId === input.modelProfileId && profile.status === 'valid');
-    if (!modelProfile || !name || name.includes('\0') || new TextEncoder().encode(name).byteLength > 200) {
-      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '员工姓名或模型配置无效。' });
-    }
-    const employeeId = 'emp_'+tenantId+'_'+t.executors.length, agentId = 'agt_'+employeeId, asOf = nowIso();
-    const result = { employeeId, agentId };
+    return model;
+  }
+
+  private staffEmployee(t: TenantFixtureData, departmentId: string, departmentName: string, displayName: string,
+    role: 'executor' | 'department_router', modelProfile: ModelProfileSummary): EmployeeProfileSummary {
+    const tenantId = t.company.tenantId, asOf = nowIso();
+    const employeeId = 'emp_'+tenantId+'_staff_'+t.governance.agents.length, agentId = 'agt_'+employeeId;
     const activity: AgentActivitySummary = {
-      ...result, displayName: name, role: 'executor', employmentStatus: 'active', hostStatus: { primary: 'Dormant' },
+      employeeId, agentId, displayName, role, employmentStatus: 'active', hostStatus: { primary: 'Dormant' },
       blockingReason: 'none', pendingAttentionCount: 0, associatedTasks: [], asOf,
     };
-    t.executors.push({ ...result, displayName: name, role: 'executor', departmentId: t.departmentId,
-      departmentName: t.departmentName, employmentStatus: 'active', modelProfile, activity });
-    t.governance.agents.push({ ...result, displayName: name, role: 'executor', activity, pendingAttentionCount: 0,
+    t.governance.agents.push({ employeeId, agentId, displayName, role, activity, pendingAttentionCount: 0,
       operationalControl: { paused: false, controlRevision: 1, recoveryBlocked: false, revocationConverging: false },
       appGrants: ['office', 'memory'].map(app => ({ installationId: app, appDefinitionId: app,
         appName: app, grantId: 'grant_'+app+'_'+employeeId, status: 'active', updatedAt: asOf })),
       lastCloseReport: null,
     });
     this.organizationText.set(JSON.stringify([tenantId, 'employee', employeeId]), { revision: 1, text: '' });
-    this.executorAdds.set(key, { intent, result });
+    return { employeeId, agentId, displayName, role, departmentId, departmentName, employmentStatus: 'active', modelProfile, activity };
+  }
+
+  private staffReceipt(key: string, intent: string) {
+    const prior = this.staffing.get(key);
+    if (prior && prior.intent !== intent) {
+      throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
+    }
+    return prior?.result;
+  }
+
+  async addExecutor(tenantId: string, input: AddExecutorInput): Promise<AddExecutorResult> {
+    const t = this.getTenantOrThrow(tenantId);
+    const name = input.name.trim();
+    const key = JSON.stringify([tenantId, input.operationKey]);
+    const intent = JSON.stringify(['executor', input.departmentId, name, input.modelProfileId]);
+    const prior = this.staffReceipt(key, intent);
+    if (prior) return { ...prior };
+    const department = t.departments.find(dept => dept.departmentId === input.departmentId);
+    if (!department || !this.canAddExecutor(t, department)) {
+      throw new ApiClientError(404, { code: 'NOT_FOUND', message: '该部门当前不可新增执行员工。' });
+    }
+    const model = this.staffingModel(input.modelProfileId, name);
+    const employee = this.staffEmployee(t, department.departmentId, department.name, name, 'executor', model);
+    department.executors.push(employee);
+    const { employeeId, agentId } = employee, result = { employeeId, agentId };
+    this.staffing.set(key, { intent, result });
+    this.emitInvalidation(tenantId, ['organization', 'overview', 'governance_host']);
+    return { ...result };
+  }
+
+  async createDepartment(tenantId: string, input: CreateDepartmentInput): Promise<CreateDepartmentResult> {
+    const t = this.getTenantOrThrow(tenantId);
+    const name = input.name.trim(), routerName = input.routerName.trim();
+    const key = JSON.stringify([tenantId, input.operationKey]);
+    const intent = JSON.stringify(['department', name, routerName, input.modelProfileId]);
+    const prior = this.staffReceipt(key, intent);
+    if (prior && 'departmentId' in prior) return { ...prior };
+    const model = this.staffingModel(input.modelProfileId, name, routerName);
+    const departmentId = 'dept_'+tenantId+'_new_'+t.departments.length;
+    const router = this.staffEmployee(t, departmentId, name, routerName, 'department_router', model);
+    t.departments.push({ departmentId, name, router, executors: [] });
+    const { employeeId, agentId } = router, result = { departmentId, employeeId, agentId };
+    this.staffing.set(key, { intent, result });
     this.emitInvalidation(tenantId, ['organization', 'overview', 'governance_host']);
     return { ...result };
   }
 
   async getOrganization(tenantId: string): Promise<OrganizationSnapshot> {
     const t = this.getTenantOrThrow(tenantId);
-    const saved = this.organizationText.get(JSON.stringify([tenantId, 'department', t.departmentId]));
     return {
       tenant: t.company,
+      canCreateDepartment: true,
       chief: t.chief,
-      departments: [
-        {
-          departmentId: t.departmentId,
-          name: t.departmentName,
-          overview: saved?.text ?? '',
-          revision: saved?.revision ?? 1,
-          router: t.router,
-          ...(this.canAddExecutor(t) && { canAddExecutor: true as const }),
-          executors: [...t.executors],
-          inactiveMembers: [],
-        },
-      ],
+      departments: t.departments.map(dept => {
+        const saved = this.organizationText.get(JSON.stringify([tenantId, 'department', dept.departmentId]));
+        return { ...dept, overview: saved?.text ?? '', revision: saved?.revision ?? 1,
+          ...(this.canAddExecutor(t, dept) && { canAddExecutor: true as const }),
+          executors: [...dept.executors], inactiveMembers: [] };
+      }),
       unassignedOrInactiveEmployees: [],
       asOf: nowIso(),
     };
@@ -2082,7 +2111,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     employeeId: string,
   ): Promise<EmployeeInspectorResponse> {
     const t = this.getTenantOrThrow(tenantId);
-    const emp = [t.chief, t.router, ...t.executors].find((e) => e.employeeId === employeeId);
+    const emp = this.employees(t).find((e) => e.employeeId === employeeId);
     if (!emp) {
       throw new ApiClientError(404, { code: 'NOT_FOUND', message: `未找到员工: ${employeeId}` });
     }

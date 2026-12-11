@@ -9,7 +9,7 @@ import {
   formatUtcTime,
 } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
-import { useUiStore, type PendingExecutorDraft } from '../../stores/ui-preferences';
+import { useUiStore, type PendingStaffingDraft } from '../../stores/ui-preferences';
 import { GlassButton, GlassSurface, GlassToolbar, SegmentedControl } from '../../components/glass';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import {
@@ -32,7 +32,17 @@ type OrganizationDraft = {
 const validRevision = (value?: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
-type ExecutorTarget = { tenantId: string; departmentId: string; departmentName: string };
+type StaffingTarget = { tenantId: string } & (
+  { kind: 'executor'; departmentId: string; departmentName: string } | { kind: 'department' }
+);
+
+function matchesStaffing(draft: PendingStaffingDraft, target: StaffingTarget) {
+  return draft.tenantId === target.tenantId && (draft.kind === 'department' && target.kind === 'department' ||
+    draft.kind === 'executor' && target.kind === 'executor' && draft.departmentId === target.departmentId);
+}
+
+const validStaffingName = (value: string) =>
+  Boolean(value) && !value.includes('\0') && new TextEncoder().encode(value).byteLength <= 200;
 
 export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: ModelProfileSummary[] }> = ({ tenantId, modelProfiles }) => {
   const { client, getTenantSignal } = useAppRuntime();
@@ -44,10 +54,10 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
 
   const [inspectorTab, setInspectorTab] = useState<'profile' | 'tasks' | 'chat'>('profile');
   const [editor, setEditor] = useState<OrganizationDraft | null>(null);
-  const [executorTarget, setExecutorTarget] = useState<ExecutorTarget | null>(null);
-  const pendingExecutor = useUiStore((s) => s.pendingExecutorDraft);
-  const pendingHere = pendingExecutor?.tenantId === tenantId ? pendingExecutor : null;
-  const addingHere = executorTarget?.tenantId === tenantId ? executorTarget : null;
+  const [staffingTarget, setStaffingTarget] = useState<StaffingTarget | null>(null);
+  const pending = useUiStore((s) => s.pendingStaffingDraft);
+  const pendingHere = pending?.tenantId === tenantId ? pending : null;
+  const addingHere = staffingTarget?.tenantId === tenantId ? staffingTarget : null;
   const openEditor = (draft: OrganizationDraft) => setEditor((previous) => previous ?? draft);
 
   const orgQuery = useQuery({
@@ -61,6 +71,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const revision = currentCompany?.revision;
   const ready = Boolean(client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active');
   const departments = orgQuery.data?.departments ?? [];
+  const canCreateDepartment = ready && orgQuery.data?.canCreateDepartment === true;
   const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
     validRevision(revision) ? { ...currentCompany, revision } : null;
   const otherCompanyDraft = Boolean(editor && editor.tenantId !== tenantId);
@@ -119,11 +130,16 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
         </div>
 
         <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
+          {canCreateDepartment && !pending && (
+            <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)}
+              onClick={() => setStaffingTarget({ kind: 'department', tenantId })}>新建部门</GlassButton>
+          )}
           {ready && pendingHere && !addingHere && (
-            <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)} onClick={() => setExecutorTarget({
-              tenantId, departmentId: pendingHere.departmentId,
-              departmentName: departments.find(dept => dept.departmentId === pendingHere.departmentId)?.name ?? pendingHere.departmentId,
-            })}>确认上次新增</GlassButton>
+            <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)}
+              onClick={() => setStaffingTarget(pendingHere.kind === 'department' ? { kind: 'department', tenantId } : {
+                kind: 'executor', tenantId, departmentId: pendingHere.departmentId,
+                departmentName: departments.find(dept => dept.departmentId === pendingHere.departmentId)?.name ?? pendingHere.departmentId,
+              })}>确认上次新增</GlassButton>
           )}
           {orgQuery.isError && (
             <FailClosedBanner
@@ -181,9 +197,9 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                     onClick={() => selectEmployee(ex.employeeId)}
                   />
                 ))}
-                {ready && dept.canAddExecutor === true && !pendingExecutor && (
+                {ready && dept.canAddExecutor === true && !pending && (
                   <GlassButton className="ml-2.5" variant="ghost" size="sm" disabled={Boolean(editor)}
-                    onClick={() => setExecutorTarget({ tenantId, departmentId: dept.departmentId, departmentName: dept.name })}>
+                    onClick={() => setStaffingTarget({ kind: 'executor', tenantId, departmentId: dept.departmentId, departmentName: dept.name })}>
                     新增执行员工
                   </GlassButton>
                 )}
@@ -467,10 +483,12 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
         </div>
       </section>
       {addingHere && (
-        <AddExecutorDialog key={addingHere.tenantId + ':' + addingHere.departmentId} target={addingHere} modelProfiles={modelProfiles}
-          pending={pendingHere?.departmentId === addingHere.departmentId ? pendingHere : null}
-          canStart={ready && departments.some(dept => dept.departmentId === addingHere.departmentId && dept.canAddExecutor === true)}
-          onClose={() => setExecutorTarget(null)} />
+        <StaffingDialog key={addingHere.tenantId + ':' + (addingHere.kind === 'executor' ? addingHere.departmentId : 'new-department')}
+          target={addingHere} modelProfiles={modelProfiles}
+          pending={pendingHere && matchesStaffing(pendingHere, addingHere) ? pendingHere : null}
+          canStart={addingHere.kind === 'department' ? canCreateDepartment :
+            ready && departments.some(dept => dept.departmentId === addingHere.departmentId && dept.canAddExecutor === true)}
+          onClose={() => setStaffingTarget(null)} />
       )}
       {editor && (
         <OrganizationTextEditor
@@ -484,32 +502,35 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   );
 };
 
-function AddExecutorDialog({ target, modelProfiles, pending, canStart, onClose }: {
-  target: ExecutorTarget;
+function StaffingDialog({ target, modelProfiles, pending, canStart, onClose }: {
+  target: StaffingTarget;
   modelProfiles: ModelProfileSummary[];
-  pending: PendingExecutorDraft | null;
+  pending: PendingStaffingDraft | null;
   canStart: boolean;
   onClose: () => void;
 }) {
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
   const [name, setName] = useState(pending?.name ?? '');
+  const [routerName, setRouterName] = useState(pending?.kind === 'department' ? pending.routerName : '');
   const [model, setModel] = useState(pending?.modelProfileId ?? '');
   const [error, setError] = useState<string | null>(null);
   const availableProfiles = modelProfiles.filter(profile => profile.status === 'valid');
   const selectedModel = pending?.modelProfileId ?? model;
   const trimName = name.trim();
   const usableModel = availableProfiles.some(profile => profile.profileId === selectedModel);
-  const validName = Boolean(trimName) && !trimName.includes('\0') && new TextEncoder().encode(trimName).byteLength <= 200;
+  const isDepartment = target.kind === 'department';
+  const validNames = validStaffingName(trimName) && (!isDepartment || validStaffingName(routerName.trim()));
   const add = useMutation({
-    mutationFn: ({ tenantId, ...input }: PendingExecutorDraft) => {
-      if (!client || useUiStore.getState().activeTenantId !== tenantId) throw new Error('请切回新增员工的公司。');
-      return client.addExecutor(tenantId, input, { signal: getTenantSignal() });
+    mutationFn: (draft: PendingStaffingDraft) => {
+      if (!client || useUiStore.getState().activeTenantId !== draft.tenantId) throw new Error('请切回原公司。');
+      const opts = { signal: getTenantSignal() };
+      return draft.kind === 'department' ? client.createDepartment(draft.tenantId, draft, opts) : client.addExecutor(draft.tenantId, draft, opts);
     },
     onSuccess: (_result, draft) => {
       const ui = useUiStore.getState();
-      if (ui.pendingExecutorDraft?.operationKey === draft.operationKey && !ui.setPendingExecutorDraft(null)) {
-        setError('员工已新增，但未能清除本机重试记录。再次提交不会重复新增。');
+      if (ui.pendingStaffingDraft?.operationKey === draft.operationKey && !ui.setPendingStaffingDraft(null)) {
+        setError('已完成新增，但未能清除本机重试记录。再次提交不会重复新增。');
       } else {
         onClose();
       }
@@ -520,7 +541,7 @@ function AddExecutorDialog({ target, modelProfiles, pending, canStart, onClose }
     onError: (cause, draft) => {
       const ui = useUiStore.getState();
       if (cause instanceof ApiClientError && cause.code === 'VALIDATION_ERROR' &&
-          ui.pendingExecutorDraft?.operationKey === draft.operationKey && ui.setPendingExecutorDraft(null)) {
+          ui.pendingStaffingDraft?.operationKey === draft.operationKey && ui.setPendingStaffingDraft(null)) {
         setError(cause.message);
       } else {
         setError(cause instanceof ApiClientError && cause.code === 'PROVISIONING_CONFLICT'
@@ -528,23 +549,27 @@ function AddExecutorDialog({ target, modelProfiles, pending, canStart, onClose }
       }
     },
   });
-  const canSave = !!client && !add.isPending && (Boolean(pending) || canStart && validName && usableModel);
+  const canSave = !!client && !add.isPending && (Boolean(pending) || canStart && validNames && usableModel);
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="executor-editor-title"
+    <div role="dialog" aria-modal="true" aria-labelledby="staffing-title"
       className="modal-scrim fixed inset-0 z-50 flex items-center justify-center p-6">
       <GlassSurface variant="sheet" className="w-full max-w-[420px] p-6">
-        <h2 id="executor-editor-title" className="font-display text-[17px] font-semibold">新增执行员工</h2>
-        <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>{target.departmentName}</p>
+        <h2 id="staffing-title" className="font-display text-[17px] font-semibold">{isDepartment ? '新建部门' : '新增执行员工'}</h2>
+        <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+          {target.kind === 'executor' ? target.departmentName : '同时新建一名部门主管。'}
+        </p>
         <form className="mt-4 space-y-3.5" onSubmit={(event) => {
           event.preventDefault();
           const ui = useUiStore.getState();
           if (!canSave || ui.activeTenantId !== target.tenantId) return;
-          const saved = ui.pendingExecutorDraft;
-          if (saved && (saved.tenantId !== target.tenantId || saved.departmentId !== target.departmentId)) return;
-          const draft = saved ?? { tenantId: target.tenantId, departmentId: target.departmentId, name: trimName,
-            modelProfileId: selectedModel, operationKey: createOperationKey() };
-          if (!saved && !ui.setPendingExecutorDraft(draft)) {
+          const saved = ui.pendingStaffingDraft;
+          if (saved && !matchesStaffing(saved, target)) return;
+          const base = { tenantId: target.tenantId, name: trimName, modelProfileId: selectedModel };
+          const draft: PendingStaffingDraft = saved ?? (target.kind === 'department'
+            ? { ...base, kind: 'department', routerName: routerName.trim(), operationKey: createOperationKey() }
+            : { ...base, kind: 'executor', departmentId: target.departmentId, operationKey: createOperationKey() });
+          if (!saved && !ui.setPendingStaffingDraft(draft)) {
             setError('本机无法保留重试记录，尚未提交。');
             return;
           }
@@ -552,14 +577,23 @@ function AddExecutorDialog({ target, modelProfiles, pending, canStart, onClose }
           add.mutate(draft);
         }}>
           <div>
-            <label htmlFor="executor-editor-name" className="mb-1 block text-[12px] font-medium">员工姓名</label>
-            <input id="executor-editor-name" required autoComplete="off" value={pending?.name ?? name}
+            <label htmlFor="staffing-name" className="mb-1 block text-[12px] font-medium">{isDepartment ? '部门名称' : '员工姓名'}</label>
+            <input id="staffing-name" required autoComplete="off" value={pending?.name ?? name}
               disabled={Boolean(pending) || !canStart} onChange={event => setName(event.currentTarget.value)}
               className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60" />
           </div>
+          {isDepartment && (
+            <div>
+              <label htmlFor="staffing-router-name" className="mb-1 block text-[12px] font-medium">主管姓名</label>
+              <input id="staffing-router-name" required autoComplete="off"
+                value={pending?.kind === 'department' ? pending.routerName : routerName}
+                disabled={Boolean(pending) || !canStart} onChange={event => setRouterName(event.currentTarget.value)}
+                className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60" />
+            </div>
+          )}
           <div>
-            <label htmlFor="executor-editor-model" className="mb-1 block text-[12px] font-medium">模型配置</label>
-            <select id="executor-editor-model" required value={selectedModel}
+            <label htmlFor="staffing-model" className="mb-1 block text-[12px] font-medium">模型配置</label>
+            <select id="staffing-model" required value={selectedModel}
               disabled={Boolean(pending) || !canStart} onChange={event => setModel(event.currentTarget.value)}
               className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60">
               <option value="" disabled>选择现有模型</option>
@@ -571,13 +605,13 @@ function AddExecutorDialog({ target, modelProfiles, pending, canStart, onClose }
           {(error || pending || !canStart || availableProfiles.length === 0) && (
             <p role={error ? 'alert' : 'status'} className="text-[12px]"
               style={{ color: error ? 'var(--state-danger)' : 'var(--text-secondary)' }}>
-              {error ?? (pending ? '已保留原参数，可安全重试。' : !canStart ? '该部门当前不可新增执行员工。' : '请先配置可用模型。')}
+              {error ?? (pending ? '已保留原参数，可安全重试。' : !canStart ? '当前不可新增，请重新读取团队。' : '请先配置可用模型。')}
             </p>
           )}
           <div className="flex justify-end gap-2 pt-2">
             <GlassButton variant="ghost" onClick={onClose} disabled={add.isPending}>关闭</GlassButton>
             <GlassButton type="submit" variant="prominent" disabled={!canSave}>
-              {add.isPending ? '提交中…' : pending ? '按原参数重试' : '新增员工'}
+              {add.isPending ? '提交中…' : pending ? '按原参数重试' : isDepartment ? '创建部门' : '新增员工'}
             </GlassButton>
           </div>
         </form>

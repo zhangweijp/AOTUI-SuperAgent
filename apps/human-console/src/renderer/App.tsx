@@ -45,7 +45,7 @@ export const App: React.FC = () => {
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
   const createCompanyModalOpen = useUiStore((s) => s.createCompanyModalOpen);
   const hasPendingProvisioning = useUiStore((s) => Boolean(s.pendingProvisioningDraft));
-  const pendingExecutorTenant = useUiStore((s) => s.pendingExecutorDraft?.tenantId);
+  const pendingStaffingTenant = useUiStore((s) => s.pendingStaffingDraft?.tenantId);
   const setCreateCompanyModalOpen = useUiStore((s) => s.setCreateCompanyModalOpen);
   const modelConfigModalOpen = useUiStore((s) => s.modelConfigModalOpen);
   const setModelConfigModalOpen = useUiStore((s) => s.setModelConfigModalOpen);
@@ -208,7 +208,7 @@ export const App: React.FC = () => {
     bootstrapQuery.isSuccess &&
     bootstrapQuery.data.hostOnline &&
     !hasValidModelProfile &&
-    !(activeCompany && pendingExecutorTenant === activeCompany.tenantId) &&
+    !(activeCompany && pendingStaffingTenant === activeCompany.tenantId) &&
     !(hasPendingProvisioning && createCompanyModalOpen);
 
   const needsFirstRunCompany =
