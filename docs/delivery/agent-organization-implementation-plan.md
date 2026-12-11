@@ -1,12 +1,12 @@
-# SuperAgent 新组织方案 · 实施计划（待评审）
+# SuperAgent 新组织方案 · 实施与接力计划
 
-基于 [组织与认知设计](../decisions/agent-organization-and-cognition-design.md)、[D02](02-implementation-plan.md) 和产品基线 `b4b4e93566b67a4a1b172a4819a458227dd54a90`。这是增量路线和接力顺序，不修改冻结契约，不代表已开始产品代码或获得发布授权。
+基于 [组织与认知设计](../decisions/agent-organization-and-cognition-design.md)、[D02](02-implementation-plan.md) 和产品基线 `b4b4e93566b67a4a1b172a4819a458227dd54a90`。这是增量路线和接力顺序。下文保留首片依赖推导；实际进展与未做事项见末尾，验收证据不代表发布授权。
 
 ## 先交什么
 
 先在**现有三人、单部门、Office、原私聊回执**上证明岗位行为与普通资料可以安全分离，再证明角色分工确实改变结果。第一刀不造 Position 表，不新增管理界面，不换模型、不动平台包，也不把 Work Loop 变成程序状态机。如果更短的可信岗位说明、现有 View 和现有授权已足够，不再加字段或重构。如果有确定的 C0 回归，不用新设计掩盖，先停分片查清。
 
-当前代码锚点：
+评审基线的代码锚点：
 
 - [建司](../../super-agent-host/src/human-api/companies.mjs) 把同一角色文本放入 Profile 与 Host instructions；[Host 发送链](../../super-agent-host/src/agent/managed-driver.mjs) 已按 Agent controlRevision 组装可信 System Message。两边缺的不是新 ContextRegion。
 - [Office 组织服务](../../apps/office-app/src/service/organization.ts) 允许 Chief 和有范围的主管改普通 Profile，并已推进 MyRole 版本；[Home](../../apps/office-app/src/service/projections.ts) 已按角色筛员工、待办和委托。已有差异先复用，不增第二套页面/ACL。
@@ -33,7 +33,7 @@
 
 ## 最小改动与审批界线
 
-- 当前提交的内容仅为方案；冻结 [H01](../host/01-host-architecture.md)、[H03](../host/03-session-context.md)、[H05](../host/05-security-permission.md)、[A01](../apps/01-organization.md)、[A02](../apps/02-chat.md)、[A03](../apps/03-task.md)、[P01](../platform/01-versioned-static-view.md) 不变。可先用现有 API、测试夹具与公开源码做对照、设计与只读取证。
+- 对未涉及的能力继续遵守冻结 [H01](../host/01-host-architecture.md)、[H03](../host/03-session-context.md)、[H05](../host/05-security-permission.md)、[A01](../apps/01-organization.md)、[A02](../apps/02-chat.md)、[A03](../apps/03-task.md)、[P01](../platform/01-versioned-static-view.md)；实际新增只按相应权威文档先评审后合入。未评审的路径保持不可用。
 - **待决定／先批准**：可信岗位说明由谁编辑及用哪个权威存储；旧建司与控制版本的迁移/回退；新的组织角色关系和跨部门授权；真实 Provider 或签名候选启用；任何冻结行为、API、Schema、依赖或平台公开包合同变化。由 Astra 把原因、最小差异、失败边界、回退和验收写回相应唯一契约，Review 后再施工。普通 Profile 仍是数据，授权不足明确拒绝；不新增兜底提权、强制 Workflow、中央业务 Engine、权限引擎、自动花费治理或第二套运行循环。
 
 ## 同一分支接力
@@ -48,3 +48,14 @@
 2. **Owner 管理按风险展开。** 先只改公司名与简介（[A01 §3.1](../apps/01-organization.md)），再补同一可信入口的部门／员工资料与有实测依据的最小组织操作；不把普通资料变成系统指令。新增成员、岗位生效和各 App 授权按 H05/A01/A03 核对待办责任及安装身份。单员工在职换模保持独立：先证明同披露域、回放兼容和在途结算；跨域必须有干净后继，不靠编辑现有共享配置绕过。
 3. **Memory 与协作不混到 C0。** 按 IM08 补稳定空间、版本化 Resident 和真实接入；按 IM09 拆 Channel/Thread、Knowledge、Calendar，各自独立启用，先从可审计的现有授权与一个真实用例起步。跨部门负责人或额外应用若无现行关系规则与实证需求，先定义 A01/A02/A03 或 H05 的最小差异，不预建引擎、服务或权限。
 4. **统一验收时保留证据分层。** 产品能力、合成离线证据、未授权/未运行的真实模型与 Mac 原生门分列；一次历史首稿与一次未完成退回不合并成真 F02。独立工作继续推进，不因一个外部门停工；可接手提交立即推送，不要求 Owner 每小项确认。
+
+## 当前交付与下一道门
+
+| 已交付，可在同一候选验收 | 不推定已经交付的内容 |
+| --- | --- |
+| 可信三角色与普通 Profile 分离；按岗位选择已有模型，旧建司和丢回执兼容；Home 有可行动的待审、待修订、待交付和按现有责任统计的负载；修订链接必须对接收人真的可读。 | 不把受控模型的首稿、反馈、拒绝与交付当成真实模型自治性。OAC-04、原 F02 与 Mac 强制门仍按原条件。 |
+| Owner 用同一 Console 编辑公司与普通组织资料、更正显示名称、添加主管所在部门和执行员工；从未发送的已有员工可先暂停更正首模型，再由 Owner 自己恢复。 | 已用模型的历史换域、组织改岗/离任、可信岗位要求和按岗安装其他 App，不沿用普通文字、首模型入口或只改一个角色字段绕过权威。 |
+| Memory 单 Agent 稳定作用域、reason 与 P01 Resident；Calendar 一次性提醒；Knowledge 部门内审订 v1/v2；受信预置 Private Channel/Thread 与明确单人 Attention。后 3 项独立开关。 | 不假装敏感旧会话与归档已净化、全公司 Knowledge、Public Channel、自助邀请或指定协调人已有跨部门正式改派权。 |
+| 已结算的纯文本回复可在保留原 Attention 锚点的前提下压缩；真实确认溢出与未知/未发旧请求区分，有效受信摘要才许可再次尝试更小业务请求。 | 不能据此丢弃任意带 Tool 或未决外部事实的历史；不能用摘要扩权限、迁移披露域或冒充重新激活旧通知。 |
+
+接受统一验收时，[验收记录和顺序](agent-organization-acceptance-plan.md)是证据索引。先签能离线和原生独立核对的能力，再在确切授权模型和合成语料上签正式办件。下一片应从一个授权决定开始，而非同时放开所有配置：**已用会话换域**需要可验证的干净后继、原事实/责任与旧档隔离；**角色变动及跨部门正式责任**需要写清谁能收、谁负责验、旧未结任务如何保留；**公司范围发布/公开协作**先决定何人可声明具体公开范围。不要降低现行门来加快合并。
