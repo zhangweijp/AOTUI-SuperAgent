@@ -273,6 +273,15 @@ export class OfficeDb {
     return result;
   }
 
+  verifiedReceipt<T>(tenantId: string, principal: string, key: string, intent: unknown): T | undefined {
+    text(key, 'operation key', 200);
+    const row = this.get<{ fingerprint: string; result: string }>('SELECT fingerprint, result FROM operation_receipts WHERE tenant_id = ? AND principal = ? AND operation_key = ?',
+      tenantId, principal, key);
+    if (!row) return undefined;
+    requireOffice(row.fingerprint === digest(canonicalJSON(intent)), 'OPERATION_KEY_CONFLICT', 'That operation key belongs to a different intent.');
+    return JSON.parse(row.result) as T;
+  }
+
   receipt(tenantId: string, principal: string, key: string): unknown {
     text(key, 'operation key', 200);
     const row = this.get<{ result: string }>(`SELECT result FROM operation_receipts

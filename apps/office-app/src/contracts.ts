@@ -67,6 +67,7 @@ export interface EditOrganizationTextInput {
 export interface AddExecutorInput {
   operationKey: string;
   employee: OfficeEmployeeSeed & { role: 'executor'; departmentId: string };
+  binding?: OfficeWorkerBinding;
 }
 
 export interface OfficeEmployee extends OfficeEmployeeSeed {

@@ -3,6 +3,7 @@ import { modelEndpoint, publicProfile } from '../model/profiles.mjs';
 import { apiError } from './http.mjs';
 
 const owner = 'human:local';
+const standardApps = ['office','memory'];
 const sharedInstructions = '只在实际授权内主动解决问题；核验关键事实，区分依据、假设和待批准建议。遇到越权、目标冲突或无法解决的阻塞才升级，并说明证据和下一步。副作用结果不明时先查回执，不盲重试；没有可办动作就结束本轮，等新通知。';
 const roles = [
   { slot: 'chief', role: 'chief', legacyInstructions: '你是 Chief Router，代表公司对接所有者。阅读原私聊的目标、执行范围和获准使用的材料。所有者要求你亲自办理时，由你完成并在原私聊给出成果；指定负责人或限制转交时，遵从该安排。其余工作由你判断是否委托部门。委托时，从提出目标的那条人类消息建立根任务。验收时逐项核对原请求；若只收到了目录、摘要或完成承诺，向部门说明还需补齐什么。通过后，把请求人能直接使用的成果正式交付到原私聊。公司主动发起的事务可以建内部根任务。',
@@ -82,6 +83,7 @@ function progress(record) {
 
 export function createCompanies({ store, office, vault, events }) {
   const inProgress = new Map();
+  const additions = new Map();
   function company(tenantId) {
     const match = store.listProvisionings(owner).find(record => record.allocation.tenantId === tenantId && record.status === 'ready');
     if (!match) throw apiError('NOT_FOUND', 'Company unavailable.');
@@ -93,6 +95,50 @@ export function createCompanies({ store, office, vault, events }) {
       const profile = store.getModelProfile(id);
       if (!profile || !vault.available(profile.credentialRef)) throw apiError('VALIDATION_ERROR', 'Choose a valid model profile.');
     }
+  }
+
+  async function checkDepartment(tenantId, departmentId) {
+    const organization = await office.readOrganization(tenantId);
+    if (!organization.departments.some(row => row.departmentId === departmentId) || !organization.employees.some(row =>
+      row.active && row.role === 'department_router' && row.departmentId === departmentId)) {
+      throw apiError('NOT_FOUND', 'Choose a department with an active supervisor.');
+    }
+  }
+
+  async function finishExecutor(tenantId, plan) {
+    const { input: { name, departmentId, modelProfileId }, allocation: { employeeId, agentId, desktopId, instructions, profile, applications } } = plan;
+    if (![employeeId, agentId, desktopId, ...standardApps.flatMap(id => {
+      const binding = applications?.[id];
+      return [binding?.incarnationId, binding?.grantId, binding?.principalId];
+    })].every(value => typeof value === 'string' && value) || !validSeedText(instructions) || !instructions.trim() || !validSeedText(profile)) {
+      throw apiError('PROVISIONING_CONFLICT', '建司后的增员记录无效，请核对原操作。');
+    }
+    const { incarnationId, grantId } = applications.office;
+    const officeInput = { operationKey: 'add-executor:' + agentId, employee: { employeeId, agentId, name, role: 'executor', profile, departmentId },
+      binding: { tenantId, employeeId, agentId, installationId: 'office', incarnationId, grantId } };
+    try {
+      const prior = await office.readAddedExecutor(tenantId, officeInput);
+      if (prior) {
+        if (prior.employeeId !== employeeId || prior.agentId !== agentId)
+          throw apiError('PROVISIONING_CONFLICT', 'The original employee receipt conflicts.');
+        return { employeeId, agentId };
+      }
+      validateProfiles({ modelProfileId });
+      const agent = { tenantId, agentId, desktopId, name, instructions, modelProfileId };
+      for (const installationId of standardApps) {
+        const {incarnationId,grantId,principalId}=applications[installationId];
+        const installed = store.ensureAgentBinding({ ...agent, incarnationId, grantId, principalId, installationId, appDefinitionId: installationId });
+        if (!installed.enabled || installed.grantStatus !== 'active') throw apiError('PROVISIONING_CONFLICT', 'The original installation is not currently authorized.');
+      }
+      if (!store.getAgent(agentId)?.enabled) throw apiError('PROVISIONING_CONFLICT', 'The original employee is not currently authorized.');
+      await office.addExecutor(tenantId, officeInput);
+    } catch (error) {
+      if (['VALIDATION_ERROR','INVALID_INPUT','HOST_INVALID_INPUT','INVALID_ORGANIZATION','NOT_FOUND','HOST_NOT_FOUND'].includes(error?.code))
+        throw apiError('PROVISIONING_CONFLICT', '已保留原增员操作。请核对原部门、模型和应用授权后续办。');
+      throw error;
+    }
+    events.invalidate(tenantId, ['overview','organization','governance_host']);
+    return { employeeId, agentId };
   }
 
   async function provision(record) {
@@ -175,6 +221,22 @@ export function createCompanies({ store, office, vault, events }) {
         inProgress.set(operationKey, provision(record).finally(() => inProgress.delete(operationKey)));
       }
       return inProgress.get(operationKey);
+    },
+    async addExecutor({ tenantId }, _q, { operationKey, name, departmentId, modelProfileId }) {
+      company(tenantId);
+      const input = { name: textField(name, 'employee name', 200), departmentId: textField(departmentId, 'department ID', 256),
+        modelProfileId: textField(modelProfileId, 'model profile ID') };
+      if (!store.executorReservation(tenantId, operationKey)) {
+        await checkDepartment(tenantId, input.departmentId);
+        validateProfiles(input);
+      }
+      const applications = Object.fromEntries(standardApps.map(id =>
+        [id, { incarnationId: randomUUID(), grantId: randomUUID(), principalId: randomUUID() }]));
+      const plan = store.reserveExecutor(tenantId, operationKey, input, { employeeId: randomUUID(), agentId: randomUUID(), desktopId: randomUUID(),
+        instructions: sharedInstructions + '\n\n' + roles.find(role => role.slot === 'executor').work, profile: '', applications });
+      const key = JSON.stringify([tenantId, operationKey]);
+      if (!additions.has(key)) additions.set(key, finishExecutor(tenantId, plan).finally(() => additions.delete(key)));
+      return additions.get(key);
     },
     provisioning({ operationKey }) {
       const record = store.getProvisioning(owner, operationKey);

@@ -230,6 +230,17 @@ export function registryMethods({ read, write }) {
     listModelProfiles() {
       return read((db) => db.prepare('SELECT * FROM modelProfiles ORDER BY profileId').all());
     },
+    executorReservation(tenantId, operationKey) {
+      return read(db => {
+        const row = db.prepare('SELECT result FROM managementOps WHERE scope=? AND operationKey=?')
+          .get('executor:' + id(tenantId), id(operationKey));
+        return row ? JSON.parse(row.result) : null;
+      });
+    },
+    reserveExecutor(tenantId, operationKey, input, allocation) {
+      return write(db => managementResult(db, 'executor:' + id(tenantId), operationKey, input,
+        () => ({ input, allocation })));
+    },
     ensureAgentBinding(input) {
       const {
         tenantId,

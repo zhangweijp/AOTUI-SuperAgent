@@ -104,8 +104,15 @@ export function editCompany(db: OfficeDb, tenantId: string, spaceId: string, inp
   });
 }
 
+const addExecutorIntent = ({ employee, binding }: AddExecutorInput) => ({ kind: 'add_executor', employee, ...(binding && { binding }) });
+
+export function readAddedExecutor(db: OfficeDb, tenantId: string, spaceId: string, input: AddExecutorInput): OfficeEmployee | null {
+  requireOffice(db.chief(tenantId).space_id === spaceId, 'NOT_FOUND', 'The company is unavailable.');
+  return db.verifiedReceipt<OfficeEmployee>(tenantId, HUMAN, input.operationKey, addExecutorIntent(input)) ?? null;
+}
+
 export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, input: AddExecutorInput): OfficeEmployee {
-  const { employee } = input;
+  const { employee, binding } = input;
   requireOffice(employee.role === 'executor' && db.chief(tenantId).space_id === spaceId,
     'INVALID_ORGANIZATION', 'Add an executor in a company owned by this Host space.');
   text(employee.employeeId, 'employee ID');
@@ -114,12 +121,19 @@ export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, inp
   text(employee.profile, 'employee profile', 8192, true);
   text(employee.departmentId, 'department ID');
   getDepartment(db, tenantId, employee.departmentId);
-  return db.operation(tenantId, HUMAN, input.operationKey, { kind: 'add_executor', employee }, () => {
+  return db.operation(tenantId, HUMAN, input.operationKey, addExecutorIntent(input), () => {
+    if (binding) {
+      requireOffice(binding.tenantId === tenantId && binding.agentId === employee.agentId && binding.employeeId === employee.employeeId &&
+        binding.installationId === 'office', 'INVALID_ORGANIZATION', 'The Office binding does not match this new employee.');
+      requireOffice(db.get(`SELECT 1 FROM employees WHERE tenant_id = ? AND department_id = ? AND role = 'department_router' AND active = 1`,
+        tenantId, employee.departmentId), 'NOT_FOUND', 'The department is unavailable.');
+    }
     requireOffice(!db.get('SELECT 1 FROM employees WHERE (tenant_id = ? AND employee_id = ?) OR (space_id = ? AND agent_id = ?)',
       tenantId, employee.employeeId, spaceId, employee.agentId), 'AGENT_ALREADY_BOUND', 'The employee or Agent identity is already bound.');
     db.run(`INSERT INTO employees (tenant_id, employee_id, space_id, agent_id, name, role, department_id, profile, created_at)
       VALUES (?, ?, ?, ?, ?, 'executor', ?, ?, ?)`, tenantId, employee.employeeId, spaceId, employee.agentId, employee.name,
-    employee.departmentId, employee.profile, db.now());
+      employee.departmentId, employee.profile, db.now());
+    if (binding) db.configureInstallation(binding);
     db.bumpHome(tenantId, db.all<{ employee_id: string }>(`SELECT employee_id FROM employees WHERE tenant_id = ?
       AND role = 'department_router' AND department_id = ? AND active = 1`, tenantId, employee.departmentId).map(row => row.employee_id));
     return employeeView(db.employee(tenantId, employee.employeeId));

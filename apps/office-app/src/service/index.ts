@@ -130,6 +130,7 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     },
     provisionTenant: (input: ProvisionTenantInput) => call('provisionTenant', input),
     addExecutor: (tenantId: string, input: AddExecutorInput) => call('addExecutor', tenantId, input),
+    readAddedExecutor: (tenantId: string, input: AddExecutorInput) => call('readAddedExecutor', tenantId, input),
     readCompany: (tenantId: string) => call('readCompany', tenantId),
     editCompany: (tenantId: string, input: EditCompanyInput) => call('editCompany', tenantId, input),
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) => call('editOwnerOrganizationText', tenantId, input),

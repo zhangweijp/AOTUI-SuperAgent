@@ -92,6 +92,48 @@ async function provisioningReplayFixture(root,phase) {
       assert.throws(()=>unavailable.createCompany(null,null,toBody(freshInput,'fresh')),{code:'VALIDATION_ERROR'});
       assert.equal(store.getProvisioning(owner,'fresh'),null);
 
+      const staffCompany=await companies.createCompany(null,null,toBody(input,'staff-company'));
+      const staffTenant=staffCompany.tenantId, staffOrg=await office.readOrganization(staffTenant);
+      const memberInput={operationKey:'hire-one',name:'Additional employee',departmentId:staffOrg.departments[0].departmentId,
+        modelProfileId:alternate.profileId};
+      await assert.rejects(companies.addExecutor({tenantId:staffTenant},null,{...memberInput,modelProfileId:'missing-profile'}),{code:'VALIDATION_ERROR'});
+      assert.equal(store.executorReservation(staffTenant,memberInput.operationKey),null);
+      const dropReply=createCompanies({store,vault,events,office:{...office,async addExecutor(tenant,request) {
+        const {allocation}=store.executorReservation(staffTenant,memberInput.operationKey);
+        assert.equal(tenant,staffTenant);
+        assert.equal(request.employee.employeeId,allocation.employeeId);
+        assert.equal(request.binding.grantId,allocation.applications.office.grantId);
+        assert.equal((await office.readOrganization(tenant)).employees.length,3);
+        assert.ok(store.getInstallation(allocation.agentId,'memory'));
+        await office.addExecutor(tenant,request);
+        throw new Error('Fixture lost the employee and installation commit reply');
+      }}});
+      await assert.rejects(dropReply.addExecutor({tenantId:staffTenant},null,memberInput),/Fixture lost/);
+      const {allocation:hire}=store.executorReservation(staffTenant,memberInput.operationKey);
+      assert.equal((await office.readOrganization(staffTenant)).employees.filter(e=>e.employeeId===hire.employeeId).length,1);
+      const officeGrant=store.getInstallation(hire.agentId,'office');
+      const binding={tenantId:staffTenant,employeeId:hire.employeeId,agentId:hire.agentId,installationId:'office',
+        incarnationId:officeGrant.incarnationId,grantId:officeGrant.grantId};
+      store.setControl({tenantId:staffTenant,agentId:hire.agentId,operationKey:'revoke-hire',expectedControlRevision:1,
+        action:'revoke_app_grant',reason:'Acceptance: authorized revoke after unknown reply',installationId:'office',grantId:binding.grantId});
+      await office.revokeInstallation(binding);
+      store.setControl({tenantId:staffTenant,agentId:hire.agentId,operationKey:'restore-hire',expectedControlRevision:2,
+        action:'restore_app_grant',reason:'Acceptance: authorized regrant after unknown reply',installationId:'office',grantId:binding.grantId});
+      const freshGrant=store.getInstallation(hire.agentId,'office').grantId;
+      assert.notEqual(freshGrant,binding.grantId);
+      await office.restoreInstallation({...binding,grantId:freshGrant},binding.grantId);
+      await office.editOwnerOrganizationText(staffTenant,{operationKey:'edit-after-hire',expectedRevision:1,
+        target:{entity_type:'employee',id:hire.employeeId},text:'Approved ordinary background after the first commit.'});
+
+      const pending={...memberInput,operationKey:'hire-before-office',name:'Pending employee'};
+      const beforeWrite=createCompanies({store,vault,events,office:{...office,async addExecutor() {
+        throw new Error('Fixture lost the request before the Office commit');
+      }}});
+      await assert.rejects(beforeWrite.addExecutor({tenantId:staffTenant},null,pending),/Fixture lost/);
+      const waiting=store.executorReservation(staffTenant,pending.operationKey).allocation;
+      assert.ok(store.getInstallation(waiting.agentId,'memory'));
+      assert.ok(!(await office.readOrganization(staffTenant)).employees.some(e=>e.employeeId===waiting.employeeId));
+
       let committedBeforeAck=false;
       const loseAck=createCompanies({store,vault,events,office:{...office,async provisionTenant(request) {
         const {allocation,stage,input:recordedInput}=store.getProvisioning(owner,request.operationKey);
@@ -157,6 +199,28 @@ async function provisioningReplayFixture(root,phase) {
         }
       }
     } else {
+      const staffTenant=store.getProvisioning(owner,'staff-company').allocation.tenantId;
+      const hire=store.executorReservation(staffTenant,'hire-one');
+      const pending=store.executorReservation(staffTenant,'hire-before-office');
+      const readyId={employeeId:hire.allocation.employeeId,agentId:hire.allocation.agentId};
+      const noProfile=createCompanies({store,office,events,vault:{...vault,available:()=>false}});
+      const restored=store.getInstallation(readyId.agentId,'office');
+      assert.equal(restored.grantRevision,2);
+      assert.notEqual(restored.grantId,hire.allocation.applications.office.grantId);
+      assert.deepEqual(await noProfile.addExecutor({tenantId:staffTenant},null,toBody(hire.input,'hire-one')),readyId);
+      assert.deepEqual(store.getInstallation(readyId.agentId,'office'),restored);
+      await assert.rejects(companies.addExecutor({tenantId:staffTenant},null,{...toBody(hire.input,'hire-one'),name:'Different'}),
+        {publicCode:'IDEMPOTENCY_CONFLICT'});
+      await assert.rejects(noProfile.addExecutor({tenantId:staffTenant},null,toBody(pending.input,'hire-before-office')),
+        {code:'PROVISIONING_CONFLICT'});
+      assert.equal((await office.readOrganization(staffTenant)).employees.length,4);
+      assert.deepEqual(await companies.addExecutor({tenantId:staffTenant},null,toBody(pending.input,'hire-before-office')),
+        {employeeId:pending.allocation.employeeId,agentId:pending.allocation.agentId});
+      const staffed=await office.readOrganization(staffTenant);
+      assert.equal(staffed.employees.length,5);
+      assert.equal(staffed.employees.find(e=>e.employeeId===readyId.employeeId).profile,'Approved ordinary background after the first commit.');
+      assert.equal(store.getInstallation(pending.allocation.agentId,'office').grantId,pending.allocation.applications.office.grantId);
+
       for (const key of ['fresh','legacy','legacy-ready','saved','invalid']) {
         const persisted=store.getProvisioning(owner,key);
         const {input,allocation,stage}=persisted;
@@ -368,6 +432,20 @@ test('Owner company metadata stays current across both displays, conflicts and H
     const agent=(await server.call(base+'organization/employees/'+executor.employeeId)).data.profile;
     assert.equal(agent.bioOrInstructionsSummary,editProfile.text);
     assert.equal(agent.agentId,executor.agentId);
+    const addRoute=base+'organization/employees';
+    const joinTeam={operationKey:'local-new-hire',name:'New executor',departmentId:depart.departmentId,modelProfileId:profile.profileId};
+    assert.equal(depart.canAddExecutor,true);
+    assert.equal((await server.call(addRoute,joinTeam,'invalid')).status,403);
+    assert.equal((await server.call('tenants/'+other+'/organization/employees',joinTeam)).status,404);
+    const pair=await Promise.all([server.call(addRoute,{...joinTeam,role:'chief'}),server.call(addRoute,joinTeam)]);
+    assert.equal(pair[0].status,200,JSON.stringify(pair[0].data));
+    assert.deepEqual(pair[0].data,pair[1].data);
+    const newlyBound=(await server.call(base+'organization/employees/'+pair[0].data.employeeId)).data.profile;
+    assert.equal(newlyBound.role,'executor');
+    assert.equal(newlyBound.modelProfile.profileId,profile.profileId);
+    assert.equal(newlyBound.bioOrInstructionsSummary,'');
+    const full=(await server.call(base+'organization')).data.departments[0];
+    assert.equal(full.executors.filter(e=>e.employeeId===newlyBound.employeeId).length,1);
     await server.close();server=undefined;
     server=await start(parent);
     const {data:{companies}}=await server.call('system/bootstrap-status');
@@ -380,6 +458,7 @@ test('Owner company metadata stays current across both displays, conflicts and H
     const reopenedProfile=(await server.call(base+'organization/employees/'+executor.employeeId)).data.profile;
     assert.equal(reopenedProfile.profileRevision,2);
     assert.equal(reopenedProfile.bioOrInstructionsSummary,editProfile.text);
+    assert.deepEqual((await server.call(addRoute,joinTeam)).data,pair[0].data);
   } finally {try {await server?.close();} finally {await rm(parent,{recursive:true,force:true});}}
 });
 

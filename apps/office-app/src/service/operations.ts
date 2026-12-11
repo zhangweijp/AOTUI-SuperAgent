@@ -8,7 +8,7 @@ import { getEmployeeWork, grantCleanupRole, listAuditConversations, listTasks, o
 import type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
 import { emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeeOperation, type EmployeeOperation } from './employee-operations.js';
-import { addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getTenant, provisionTenant } from './organization.js';
+import { addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getTenant, provisionTenant, readAddedExecutor } from './organization.js';
 import { officeSnapshot, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
   pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, workerActor,
@@ -26,6 +26,7 @@ export function officeOperations(options: OfficeServiceOptions) {
     close: () => db.close(),
     provisionTenant: (input: ProvisionTenantInput) => db.write(() => provisionTenant(db, options.spaceId, input)),
     addExecutor: (tenantId: string, input: AddExecutorInput) => db.write(() => addExecutor(db, tenantId, options.spaceId, input)),
+    readAddedExecutor: (tenantId: string, input: AddExecutorInput) => db.read(() => readAddedExecutor(db, tenantId, options.spaceId, input)),
     readCompany: (tenantId: string) => db.read(() => getTenant(db, tenantId)),
     editCompany: (tenantId: string, input: EditCompanyInput) => db.write(() => editCompany(db, tenantId, options.spaceId, input)),
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) =>

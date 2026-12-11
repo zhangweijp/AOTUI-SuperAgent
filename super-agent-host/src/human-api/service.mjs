@@ -113,7 +113,8 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const employees = await Promise.all(org.employees.map(async employee => profile(org, employee, await activity(tenantId, employee))));
       return { tenant: companySummary(system.company(tenantId), org.tenant), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
         departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
-          return { departmentId: d.departmentId, name: d.name, overview: d.overview, revision: d.revision, router: members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null,
+          const router = members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null;
+          return { departmentId: d.departmentId, name: d.name, overview: d.overview, revision: d.revision, router, ...(router && {canAddExecutor:true}),
             executors: members.filter(e => e.role === 'executor' && e.employmentStatus === 'active'), inactiveMembers: members.filter(e => e.employmentStatus !== 'active') };
         }), unassignedOrInactiveEmployees: employees.filter(e => (e.role !== 'chief' && !e.departmentId) || e.employmentStatus !== 'active'), asOf: org.asOf };
     },
