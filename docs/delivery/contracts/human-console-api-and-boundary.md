@@ -955,6 +955,8 @@ export interface RenameOrganizationInput {
 
 **新增员工的可信岗位工作说明。** 只有 `OrganizationSnapshot.supportsStaffingPositionBrief === true` 时，两条新增路由才接受可选 `positionBrief`。去首尾空白后非空、上限 2048 UTF-8 字节、无 NUL；未填写就省略，不改变旧请求或回执。提交含说明的新请求或重试前，要从同一本机连接重新确认当前公司的能力；旧 Host 可以忽略未知字段，因此缺能力时保留原草稿但不 POST、不删说明后暗中重试。说明加入原意图指纹；原键同参回原永久 ID，改参冲突。Owner 员工详情可在 `profile.positionBrief` 只读核对；普通 Profile 写入仍不能设置或变更此字段。在使用过这一功能的 Office 空间，旧版程序必须拒读。
 
+**新增员工时不安装个人 Memory。** 当前 Tenant 的 `OrganizationSnapshot.supportsStaffingMemoryOptOut === true` 才可把显式 `memoryEnabled: false` 交给上述两条新增路由；开启（默认）时不要发送字段，显式其他值拒绝。Office 始终安装，旧操作和旧员工原样。只在原入职操作固定选择，成功回执同前。若同时选说明和不安装，提交或重试前一次读取同时核对当前 Tenant 的两项能力；后端未确认其中任一就保留原意图而不提交，不以删除字段降级。
+
 
 ```ts
 export interface EmployeeProfileSummary {
@@ -982,6 +984,7 @@ export interface OrganizationSnapshot {
   canCreateDepartment?: true;
   canRenameOrganization?: true;
   supportsStaffingPositionBrief?: true;
+  supportsStaffingMemoryOptOut?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
