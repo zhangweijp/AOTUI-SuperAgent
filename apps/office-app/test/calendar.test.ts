@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 import { officeViews } from '../dist/app/views.js';
 import { openOfficeService } from '../dist/service/index.js';
@@ -197,5 +198,78 @@ it('keeps Calendar out of the C0 View definitions and all model-facing expiry/ad
   } finally {
     await office.close();
     await rm(path, { recursive: true, force: true });
+  }
+});
+
+it('reconciles real-clock expiry after shutdown, retries the original receipt, and hides an invalidated due source', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'office-calendar-reopen-'));
+  const options = { dbPath: join(dir, 'db.sqlite'), spaceId: 'space', launchId: 'first', hostEpoch: 1, calendarEnabled: true } as const;
+  let office = await openOfficeService(options);
+  try {
+    const triggerAt = Date.now() + 1800;
+    function inspect<T>(action: (db: OfficeDb) => T) {
+      const db = new OfficeDb(options.dbPath, Date.now, true);
+      try { return action(db); } finally { db.close(); }
+    }
+    const { plain, sourced, task } = inspect(db => {
+      seed(db, 'company');
+      const chief = db.employee('company', 'chief'), executor = db.employee('company', 'executor');
+      return db.write(() => {
+        const task = createTask(db, chief, { operationKey: 'source', title: 'Synthetic source', brief: 'Authorized records only',
+          internalOnly: true, assignee: { entity_type: 'employee', id: 'department_router' } });
+        const plain = createReminder(db, executor, { operationKey: 'across-shutdown', triggerAt: iso(triggerAt), note: 'Check next record' });
+        const sourced = createReminder(db, executor, { operationKey: 'source-follow-up', triggerAt: iso(triggerAt),
+          note: 'private-sentinel-note', linkedEntity: { entity_type: 'task', id: task.taskId } });
+        return { plain, sourced, task };
+      });
+    });
+    await office.close();
+    await delay(Math.max(0, triggerAt - Date.now()) + 20);
+    expect(inspect(db => ownReminders(db, db.employee('company', 'executor'), false).map(row => row.status))).toEqual(['scheduled', 'scheduled']);
+    expect(inspect(calendarRows)).toEqual([]);
+
+    office = await openOfficeService({ ...options, launchId: 'restart', hostEpoch: 2 });
+    const candidates = async () => (await office.listPendingAttentions()).filter(row => row.employeeId === 'executor');
+    const stop = Date.now() + 5000;
+    let original = await candidates();
+    while (original.length < 2 && Date.now() < stop) { await delay(40); original = await candidates(); }
+    expect(original).toHaveLength(2);
+    expect(original.every(row => row.createdAt >= triggerAt && row.grantId === 'company-executor-grant')).toBe(true);
+    const requestFor = (reminderId: string) => inspect(db => db.get<{ request_id: string }>(
+      "SELECT request_id FROM outbox WHERE subject_type = 'reminder' AND subject_id = ?", reminderId))!.request_id;
+    const plainId = requestFor(plain.reminderId), sourcedId = requestFor(sourced.reminderId);
+    expect(await office.canForwardAttention!(plainId)).toBe(true);
+    expect(await office.canForwardAttention!(sourcedId)).toBe(true);
+
+    // Listing did not prove a Host ACK. Reopen and retry the same outstanding identities, not new notifications.
+    await office.close();
+    office = await openOfficeService({ ...options, launchId: 'reconnected', hostEpoch: 3 });
+    expect(await candidates()).toEqual(original);
+    await office.acknowledgeAttention(plainId);
+    const originalAck = inspect(calendarRows);
+    await office.acknowledgeAttention(plainId);
+    expect(inspect(calendarRows)).toEqual(originalAck);
+    expect(originalAck).toEqual(expect.arrayContaining([expect.objectContaining({ request_id: plainId, accepted_at: expect.any(Number), handed_off_at: null })]));
+
+    // The Task remained an object of record, but its cancellation invalidates the linked reminder's current details.
+    inspect(db => db.write(() => cancelTask(db, getTask(db, 'company', task.taskId), 'employee:chief', task,
+      { operationKey: 'stop-source', reason: 'No longer required', externalEffects: 'none' }, db.employee('company', 'chief'))));
+    expect(await office.canForwardAttention!(sourcedId)).toBe(false);
+    const launch = await office.prepareWorker(makeBinding('company', 'executor'));
+    await office.bindWorkerInstance(launch.bindingId, 'read-after-source-lost');
+    const call = async (method: string, ...args: unknown[]) => (await fetch(launch.config.office.endpoint, {
+      method: 'POST', headers: { authorization: 'Bearer ' + launch.config.office.credential, 'content-type': 'application/json' },
+      body: JSON.stringify({ method, args }),
+    })).json();
+    const { result } = await call('register');
+    const snapshot = await call('snapshot', result.registrationId, { details: [], search: { generation: '1', visible: 10,
+      targetReminderId: sourced.reminderId, input: {} } });
+    expect(snapshot.ok).toBe(true);
+    expect(JSON.stringify(snapshot.result)).not.toContain('private-sentinel-note');
+    expect(snapshot.result.search.items[0].reminder).toEqual({ reminderId: sourced.reminderId, status: 'due', revision: 2 });
+    expect(inspect(calendarRows)).toEqual(originalAck);
+  } finally {
+    await office.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
