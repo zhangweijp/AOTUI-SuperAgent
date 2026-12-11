@@ -22,9 +22,18 @@ function textField(value, label, max = 512, required = true) {
 
 function inputForCompany(body) {
   const names = Object.fromEntries(roles.map(({ slot }) => [slot, textField(body.employeeNames?.[slot], slot + ' name', 200)]));
-  return { name: textField(body.name, 'company name', 240), overview: textField(body.overview, 'overview', 8192, false),
+  const input = { name: textField(body.name, 'company name', 240), overview: textField(body.overview, 'overview', 8192, false),
     modelProfileId: textField(body.modelProfileId, 'model profile ID'), employeeNames: names,
     departmentName: textField(body.departmentName ?? '交付部', 'department name', 200) };
+  const overrides = body.roleModelProfileIds;
+  if (overrides === undefined) return input;
+  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides) ||
+      Object.keys(overrides).some(key => !roles.some(({ slot }) => slot === key))) {
+    throw apiError('VALIDATION_ERROR', 'Choose model profiles only for Chief, department router, or executor.');
+  }
+  const selected = Object.entries(overrides).map(([slot, value]) => [slot, textField(value, slot + ' model profile ID')]);
+  if (selected.length) input.roleModelProfileIds = Object.fromEntries(selected);
+  return input;
 }
 
 function allocate() {
@@ -76,6 +85,13 @@ export function createCompanies({ store, office, vault, events }) {
     return match;
   }
 
+  function validateProfiles(input) {
+    for (const id of new Set([input.modelProfileId, ...Object.values(input.roleModelProfileIds ?? {})])) {
+      const profile = store.getModelProfile(id);
+      if (!profile || !vault.available(profile.credentialRef)) throw apiError('VALIDATION_ERROR', 'Choose a valid model profile.');
+    }
+  }
+
   async function provision(record) {
     const { operationKey, input, allocation } = record;
     const { tenantId, departmentId } = allocation;
@@ -100,7 +116,7 @@ export function createCompanies({ store, office, vault, events }) {
         const { desktopId } = allocation.employees[slot];
         const { instructions } = seeds[slot];
         const { agentId, employeeId, name } = employee;
-        const agent = { agentId, tenantId, desktopId, name, instructions, modelProfileId: input.modelProfileId };
+        const agent = { agentId, tenantId, desktopId, name, instructions, modelProfileId: input.roleModelProfileIds?.[slot] ?? input.modelProfileId };
         const officeBinding = store.ensureAgentBinding({ ...agent, installationId: 'office', appDefinitionId: 'office' });
         store.ensureAgentBinding({ ...agent, installationId: 'memory', appDefinitionId: 'memory' });
         return { tenantId, employeeId, agentId, installationId: 'office', incarnationId: officeBinding.incarnationId, grantId: officeBinding.grantId };
@@ -121,7 +137,7 @@ export function createCompanies({ store, office, vault, events }) {
     bootstrap() {
       const profiles = store.listModelProfiles().map(profile => publicProfile(profile, vault));
       return { hostOnline: true, hasValidModelProfile: profiles.some(profile => profile.status === 'valid'),
-        modelProfiles: profiles, companies: store.listProvisionings(owner).map(companySummary), asOf: now() };
+        supportsRoleModelProfileIds: true, modelProfiles: profiles, companies: store.listProvisionings(owner).map(companySummary), asOf: now() };
     },
     modelProfile(_p, _q, body) {
       const providerId = textField(body.providerId, 'provider ID', 100);
@@ -142,13 +158,14 @@ export function createCompanies({ store, office, vault, events }) {
       const { operationKey } = body;
       const input = inputForCompany(body);
       const prior = store.getProvisioning(owner, operationKey);
-      if (!prior) {
-        const profile = store.getModelProfile(input.modelProfileId);
-        if (!profile || !vault.available(profile.credentialRef)) throw apiError('VALIDATION_ERROR', 'Choose a valid model profile.');
-      }
+      if (!prior) validateProfiles(input);
       const record = store.beginProvisioning({ principalId: owner, operationKey, input, allocation: prior?.allocation ?? allocate() });
       if (['ready', 'failed'].includes(record.status)) return progress(record);
-      if (!inProgress.has(operationKey)) inProgress.set(operationKey, provision(record).finally(() => inProgress.delete(operationKey)));
+      if (!inProgress.has(operationKey)) {
+        // Check resumed overrides without changing their IDs or requiring new credentials to read a finished operation.
+        if (prior && record.input.roleModelProfileIds) validateProfiles(record.input);
+        inProgress.set(operationKey, provision(record).finally(() => inProgress.delete(operationKey)));
+      }
       return inProgress.get(operationKey);
     },
     provisioning({ operationKey }) {
