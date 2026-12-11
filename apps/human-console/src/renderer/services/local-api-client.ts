@@ -162,10 +162,18 @@ export class LocalHumanApiClient implements HumanApiClient {
     return this.requestJson('POST', '/system/model-profiles', input, opts);
   }
 
-  createCompany(
+  async createCompany(
     input: CreateCompanyInput,
     opts?: RequestOptions,
   ): Promise<CompanyProvisioningResult> {
+    if (Object.keys(input.roleModelProfileIds ?? {}).length > 0 &&
+      (await this.getBootstrapStatus(opts))?.supportsRoleModelProfileIds !== true) {
+      throw new ApiClientError(409, {
+        code: 'PROVISIONING_CONFLICT',
+        message: '当前后台不支持为岗位单独选择模型。请切回兼容版本，原建司草稿不会改动。',
+        retryable: false,
+      });
+    }
     return this.requestJson('POST', '/companies', input, opts);
   }
 

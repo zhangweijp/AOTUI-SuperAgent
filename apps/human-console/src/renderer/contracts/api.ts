@@ -146,6 +146,7 @@ export interface BootstrapStatusResponse {
   hostOnline: boolean;
   hostVersion?: string;
   hasValidModelProfile: boolean;
+  supportsRoleModelProfileIds?: true;
   modelProfiles: ModelProfileSummary[];
   companies: CompanySummary[];
   asOf: IsoUtcString;
@@ -179,6 +180,7 @@ export interface CreateCompanyInput {
   name: string;
   overview: string;
   modelProfileId: string;
+  roleModelProfileIds?: Partial<Record<'chief' | 'router' | 'executor', string>>;
   employeeNames: {
     chief: string;
     router: string;
