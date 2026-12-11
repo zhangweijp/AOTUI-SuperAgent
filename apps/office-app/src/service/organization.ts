@@ -1,4 +1,4 @@
-import type { AddExecutorInput, EditCompanyInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
+import type { AddExecutorInput, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 
 type Tenant = OfficeOrganization['tenant'];
@@ -166,19 +166,39 @@ export function editOrganization(db: OfficeDb, actor: EmployeeRow, target: Entit
       requireOffice(unique, 'EDIT_MATCH_NOT_UNIQUE', 'Select one exact occurrence in the current text.');
       const body = current.body.slice(0, first) + input.newText + current.body.slice(first + input.oldText.length);
       text(body, 'edited text', 8192, true);
-      if (body === current.body) return { revision };
-      if (target.entity_type === 'department') {
-        db.run('UPDATE departments SET overview = ?, revision = revision + 1 WHERE tenant_id = ? AND department_id = ?',
-          body, actor.tenant_id, target.id);
-        db.run(`UPDATE employees SET my_role_revision = my_role_revision + 1
-          WHERE tenant_id = ? AND department_id = ? AND active = 1`, actor.tenant_id, target.id);
-      } else {
-        db.run(`UPDATE employees SET profile = ?, revision = revision + 1, my_role_revision = my_role_revision + 1
-          WHERE tenant_id = ? AND employee_id = ?`, body, actor.tenant_id, target.id);
-      }
-      db.run('UPDATE employees SET home_projection_seq = home_projection_seq + 1 WHERE tenant_id = ? AND active = 1', actor.tenant_id);
-      return { revision: revision + 1 };
+      return writeOrganizationText(db, actor.tenant_id, target, revision, current.body, body);
     });
+}
+
+export function editOwnerOrganizationText(db: OfficeDb, tenantId: string, spaceId: string, input: EditOrganizationTextInput) {
+  const { operationKey, expectedRevision, target, text: body } = input;
+  requireOffice(target && (target.entity_type === 'department' || target.entity_type === 'employee'), 'INVALID_INPUT', 'Choose a department or employee.');
+  text(target.id, 'organization resource ID');
+  text(body, 'edited text', 8192, true);
+  requireOffice(Number.isSafeInteger(expectedRevision) && expectedRevision > 0, 'INVALID_INPUT', 'A current organization revision is required.');
+  requireOffice(db.chief(tenantId).space_id === spaceId, 'NOT_FOUND', 'The company is unavailable.');
+  const { entity_type, id } = target;
+  return db.operation(tenantId, HUMAN, operationKey,
+    { kind: 'edit_owner_organization_text', target: { entity_type, id }, expectedRevision, body }, () => {
+      const current = entity_type === 'department' ? getDepartment(db, tenantId, id) : db.employee(tenantId, id);
+      requireOffice(current.revision === expectedRevision, 'REVISION_CONFLICT', '资料已更新，请重新读取再编辑。');
+      return writeOrganizationText(db, tenantId, target, expectedRevision, 'overview' in current ? current.overview : current.profile, body);
+    });
+}
+
+function writeOrganizationText(db: OfficeDb, tenantId: string, target: EntityRef, revision: number, old: string, body: string) {
+  if (body === old) return { revision };
+  if (target.entity_type === 'department') {
+    db.run('UPDATE departments SET overview = ?, revision = revision + 1 WHERE tenant_id = ? AND department_id = ?',
+      body, tenantId, target.id);
+    db.run(`UPDATE employees SET my_role_revision = my_role_revision + 1
+      WHERE tenant_id = ? AND department_id = ? AND active = 1`, tenantId, target.id);
+  } else {
+    db.run(`UPDATE employees SET profile = ?, revision = revision + 1, my_role_revision = my_role_revision + 1
+      WHERE tenant_id = ? AND employee_id = ?`, body, tenantId, target.id);
+  }
+  db.run('UPDATE employees SET home_projection_seq = home_projection_seq + 1 WHERE tenant_id = ? AND active = 1', tenantId);
+  return { revision: revision + 1 };
 }
 
 export function myRole(db: OfficeDb, actor: EmployeeRow): { snapshotRevision: number; entries: [{ key: 'my_role'; version: number; content: string }] } {

@@ -57,6 +57,13 @@ export interface EditCompanyInput {
   overview: string;
 }
 
+export interface EditOrganizationTextInput {
+  operationKey: string;
+  expectedRevision: number;
+  target: { entity_type: 'department' | 'employee'; id: string };
+  text: string;
+}
+
 export interface AddExecutorInput {
   operationKey: string;
   employee: OfficeEmployeeSeed & { role: 'executor'; departmentId: string };
