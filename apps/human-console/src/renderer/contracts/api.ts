@@ -671,6 +671,13 @@ export interface EditOrganizationTextInput {
   text: string;
 }
 
+export interface RenameOrganizationInput {
+  operationKey: string;
+  expectedRevision: number;
+  target: EditOrganizationTextInput['target'];
+  name: string;
+}
+
 export interface AddExecutorInput {
   operationKey: string;
   departmentId: string;
@@ -708,6 +715,7 @@ export interface DepartmentNode {
 export interface OrganizationSnapshot {
   tenant: CompanySummary;
   canCreateDepartment?: true;
+  canRenameOrganization?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
@@ -1021,6 +1029,11 @@ export interface HumanApiClient {
   editOrganizationText(
     tenantId: string,
     input: EditOrganizationTextInput,
+    opts?: RequestOptions,
+  ): Promise<{ revision: number }>;
+  renameOrganization(
+    tenantId: string,
+    input: RenameOrganizationInput,
     opts?: RequestOptions,
   ): Promise<{ revision: number }>;
   addExecutor(

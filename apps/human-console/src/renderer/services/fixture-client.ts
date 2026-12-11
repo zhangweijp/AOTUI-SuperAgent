@@ -36,6 +36,7 @@ import type {
   NeedsYouItem,
   OrganizationSnapshot,
   RecordHumanVerificationInput,
+  RenameOrganizationInput,
   RequestOptions,
   RevokeCleanupRoleInput,
   SendChiefMessageInput,
@@ -1987,7 +1988,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '资料内容或类型无效。' });
     }
     const op = JSON.stringify([tenantId, input.operationKey]);
-    const intent = JSON.stringify([target.entity_type, target.id, input.expectedRevision, text]);
+    const intent = JSON.stringify(['text', target.entity_type, target.id, input.expectedRevision, text]);
     const prior = this.organizationEdits.get(op);
     if (this.companyEdits.has(op) || (prior && prior.intent !== intent)) {
       throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
@@ -2005,6 +2006,46 @@ export class FixtureHumanApiClient implements HumanApiClient {
     this.organizationEdits.set(op, { intent, revision });
     this.organizationText.set(key, { revision, text });
     if (revision !== current.revision) this.emitInvalidation(tenantId, ['organization', 'overview']);
+    return { revision };
+  }
+
+  async renameOrganization(tenantId: string, input: RenameOrganizationInput): Promise<{ revision: number }> {
+    const company = this.getTenantOrThrow(tenantId);
+    const { target, name, expectedRevision, operationKey } = input, next = name.trim();
+    const encoder = new TextEncoder();
+    if (!target || !['department', 'employee'].includes(target.entity_type) || !Number.isSafeInteger(expectedRevision) ||
+        expectedRevision < 1 || !next || /[\u0000-\u001f\u007f]/u.test(name) || encoder.encode(next).byteLength > 200 ||
+        new TextDecoder('utf-8', { ignoreBOM: true }).decode(encoder.encode(name)) !== name) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '名称或组织资源无效。' });
+    }
+    const op = JSON.stringify([tenantId, operationKey]);
+    const intent = JSON.stringify(['rename', target.entity_type, target.id, expectedRevision, next]);
+    const prior = this.organizationEdits.get(op);
+    if (this.companyEdits.has(op) || prior && prior.intent !== intent) {
+      throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
+    }
+    if (prior) return { revision: prior.revision };
+    const department = target.entity_type === 'department' ? company.departments.find(dept => dept.departmentId === target.id) : undefined;
+    const employee = target.entity_type === 'employee'
+      ? this.employees(company).find(member => member.employeeId === target.id && member.employmentStatus === 'active') : undefined;
+    if (!department && !employee) throw new ApiClientError(404, { code: 'NOT_FOUND', message: '找不到当前组织资料。' });
+    const key = JSON.stringify([tenantId, target.entity_type, target.id]);
+    const current = this.organizationText.get(key) ?? { revision: 1, text: employee ? defaultEmployeeBio(employee.role) : '' };
+    if (current.revision !== expectedRevision) throw new ApiClientError(409, { code: 'REVISION_CONFLICT', message: '资料已更新，请重新读取。' });
+    const changed = (department?.name ?? employee?.displayName) !== next;
+    const revision = current.revision + Number(changed);
+    if (changed && department) {
+      department.name = next;
+      for (const member of [department.router, ...department.executors]) member.departmentName = next;
+    }
+    if (changed && employee) {
+      employee.displayName = employee.activity.displayName = next;
+      const agent = company.governance.agents.find(item => item.agentId === employee.agentId);
+      if (agent) agent.displayName = agent.activity.displayName = next;
+    }
+    this.organizationEdits.set(op, { intent, revision });
+    this.organizationText.set(key, { ...current, revision });
+    if (changed) this.emitInvalidation(tenantId, ['organization', 'overview', 'tasks', 'conversations', 'governance_host']);
     return { revision };
   }
 
@@ -2094,6 +2135,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     return {
       tenant: t.company,
       canCreateDepartment: true,
+      canRenameOrganization: true,
       chief: t.chief,
       departments: t.departments.map(dept => {
         const saved = this.organizationText.get(JSON.stringify([tenantId, 'department', dept.departmentId]));

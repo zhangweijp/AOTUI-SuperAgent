@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, MessageCircle } from 'lucide-react';
+import { ChevronRight, MessageCircle, Pencil } from 'lucide-react';
 import type { EditOrganizationTextInput, EmployeeProfileSummary, ModelProfileSummary } from '../../contracts/api';
 import {
   describeBlockingReason,
@@ -26,8 +26,8 @@ type OrganizationDraft = {
   name: string;
   text: string;
   revision: number;
-  target?: EditOrganizationTextInput['target'];
-};
+} & ({ rename?: false; target?: EditOrganizationTextInput['target'] } |
+  { rename: true; target: EditOrganizationTextInput['target'] });
 
 const validRevision = (value?: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -72,6 +72,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const ready = Boolean(client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active');
   const departments = orgQuery.data?.departments ?? [];
   const canCreateDepartment = ready && orgQuery.data?.canCreateDepartment === true;
+  const canRename = ready && orgQuery.data?.canRenameOrganization === true;
   const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
     validRevision(revision) ? { ...currentCompany, revision } : null;
   const otherCompanyDraft = Boolean(editor && editor.tenantId !== tenantId);
@@ -89,7 +90,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const employee = inspectorQuery.isSuccess ? inspectorQuery.data.profile : null;
   const editableEmployee = client && employee?.employmentStatus === 'active' && validRevision(employee?.profileRevision)
     ? { ...employee, revision: employee.profileRevision } : null;
-  const currentEditorRevision = editor?.target?.entity_type === 'department'
+  const currentEditorRevision = editor?.rename && !canRename ? undefined : editor?.target?.entity_type === 'department'
     ? orgQuery.isSuccess ? orgQuery.data.departments.find((d) => d.departmentId === editor.target?.id)?.revision : undefined
     : editor?.target?.entity_type === 'employee'
       ? editableEmployee?.employeeId === editor.target.id ? editableEmployee.revision : undefined
@@ -172,13 +173,22 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
             <div key={dept.departmentId} className="space-y-1">
               <div className="flex items-center justify-between gap-1 px-2.5 pb-0.5 text-[11px] font-medium"
                 style={{ color: 'var(--text-tertiary)' }}>
-                <span>{dept.name}</span>
-                {orgQuery.isSuccess && typeof dept.overview === 'string' && validRevision(dept.revision) && (
-                  <GlassButton variant="ghost" size="sm" disabled={otherCompanyDraft} onClick={() => openEditor({
-                    tenantId, name: dept.name, text: dept.overview!, revision: dept.revision!,
-                    target: { entity_type: 'department', id: dept.departmentId },
-                  })}>编辑部门简介</GlassButton>
-                )}
+                <span className="min-w-0 truncate" title={dept.name}>{dept.name}</span>
+                <div className="flex shrink-0 items-center">
+                  {canRename && validRevision(dept.revision) && (
+                    <GlassButton variant="ghost" size="icon" aria-label="更正部门名称" title="更正部门名称"
+                      disabled={otherCompanyDraft} onClick={() => openEditor({
+                        tenantId, name: dept.name, text: '', revision: dept.revision!, rename: true,
+                        target: { entity_type: 'department', id: dept.departmentId },
+                      })}><Pencil className="h-3 w-3" aria-hidden="true" /></GlassButton>
+                  )}
+                  {orgQuery.isSuccess && typeof dept.overview === 'string' && validRevision(dept.revision) && (
+                    <GlassButton variant="ghost" size="sm" disabled={otherCompanyDraft} onClick={() => openEditor({
+                      tenantId, name: dept.name, text: dept.overview!, revision: dept.revision!,
+                      target: { entity_type: 'department', id: dept.departmentId },
+                    })}>编辑部门简介</GlassButton>
+                  )}
+                </div>
               </div>
               {dept.overview && <p className="line-clamp-2 px-2.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>{dept.overview}</p>}
               <div className="space-y-0.5">
@@ -281,6 +291,13 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                     <h2 className="font-display text-[21px] font-semibold tracking-[-0.025em]">
                       {inspectorQuery.data.profile.displayName}
                     </h2>
+                    {canRename && editableEmployee && (
+                      <GlassButton variant="ghost" size="icon" aria-label="更正员工姓名" title="更正员工姓名"
+                        disabled={otherCompanyDraft} onClick={() => openEditor({
+                          tenantId, name: editableEmployee.displayName, text: '', revision: editableEmployee.revision, rename: true,
+                          target: { entity_type: 'employee', id: editableEmployee.employeeId },
+                        })}><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></GlassButton>
+                    )}
                     <HostStatusBadge
                       status={inspectorQuery.data.profile.activity.hostStatus}
                       pendingAttentionCount={
@@ -641,14 +658,15 @@ function OrganizationTextEditor({
 
   const refresh = () => Promise.all([
     ...(!draft.target ? [queryClient.invalidateQueries({ queryKey: ['system', 'bootstrap-status'] })] : []),
-    queryClient.invalidateQueries({ queryKey: tenantQueryKey(draft.tenantId, 'organization') }),
-    queryClient.invalidateQueries({ queryKey: tenantQueryKey(draft.tenantId, 'overview') }),
+    ...(draft.rename ? ['organization', 'overview', 'tasks', 'conversations', 'governance_host'] as const : ['organization', 'overview'] as const)
+      .map(resource => queryClient.invalidateQueries({ queryKey: tenantQueryKey(draft.tenantId, resource) })),
   ]);
   const save = useMutation({
     mutationFn: async ({ operationKey, expectedRevision, name, text }: NonNullable<typeof attempt.current>) => {
       if (!client || useUiStore.getState().activeTenantId !== draft.tenantId) {
         throw new Error('请切回正在编辑的公司。');
       }
+      if (draft.rename) return client.renameOrganization(draft.tenantId, { operationKey, expectedRevision, target: draft.target, name });
       if (draft.target) return client.editOrganizationText(draft.tenantId, { operationKey, expectedRevision, target: draft.target, text });
       return client.editCompany(draft.tenantId, { operationKey, expectedRevision, name, overview: text });
     },
@@ -671,15 +689,19 @@ function OrganizationTextEditor({
   const locked = attempt.current !== null;
   const refreshRequired = conflict || (available && !locked && currentRevision !== draft.revision);
   const trimmedName = name.trim();
-  const changed = draft.target ? body !== draft.text : trimmedName !== draft.name || body !== draft.text;
-  const canSave = available && !refreshRequired && (locked || (changed && Boolean(draft.target || trimmedName))) && !save.isPending;
-  const label = draft.target?.entity_type === 'department' ? '部门简介' : draft.target ? '员工资料' : '公司资料';
+  const nameBytes = draft.rename ? new TextEncoder().encode(name) : null;
+  const isNameValid = !draft.rename || Boolean(trimmedName) && !/[\u0000-\u001f\u007f]/u.test(name) &&
+    new TextEncoder().encode(trimmedName).byteLength <= 200 && new TextDecoder('utf-8', { ignoreBOM: true }).decode(nameBytes!) === name;
+  const changed = draft.rename ? trimmedName !== draft.name : draft.target ? body !== draft.text : trimmedName !== draft.name || body !== draft.text;
+  const canSave = available && !refreshRequired && (locked || changed && isNameValid && Boolean(draft.target || trimmedName)) && !save.isPending;
+  const isDepartment = draft.target?.entity_type === 'department';
+  const label = draft.rename ? isDepartment ? '部门名称' : '员工姓名' : isDepartment ? '部门简介' : draft.target ? '员工资料' : '公司资料';
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="company-editor-title"
       className="modal-scrim fixed inset-0 z-50 flex items-center justify-center p-6">
       <GlassSurface variant="sheet" className="w-full max-w-[480px] p-6">
-        <h2 id="company-editor-title" className="font-display text-[17px] font-semibold">编辑{label}</h2>
+        <h2 id="company-editor-title" className="font-display text-[17px] font-semibold">{draft.rename ? '更正' : '编辑'}{label}</h2>
         <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>{draft.name}
           {draft.target?.entity_type === 'employee' && ' · 不改变系统指令或权限'}</p>
         <form className="mt-4 space-y-3.5" onSubmit={(event) => {
@@ -690,20 +712,22 @@ function OrganizationTextEditor({
             operationKey: createOperationKey(), expectedRevision: draft.revision, name: trimmedName, text: body,
           });
         }}>
-          {!draft.target && (
+          {(!draft.target || draft.rename) && (
             <div>
-              <label htmlFor="company-editor-name" className="mb-1 block text-[12px] font-medium">公司名称</label>
+              <label htmlFor="company-editor-name" className="mb-1 block text-[12px] font-medium">{draft.rename ? label : '公司名称'}</label>
               <input id="company-editor-name" required value={name} autoComplete="off"
                 disabled={locked || refreshRequired || !available} onChange={(event) => setName(event.currentTarget.value)}
                 className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60" />
             </div>
           )}
-          <div>
-            <label htmlFor="company-editor-overview" className="mb-1 block text-[12px] font-medium">{draft.target ? label : '公司简介'}</label>
-            <textarea id="company-editor-overview" rows={4} value={body}
-              disabled={locked || refreshRequired || !available} onChange={(event) => setBody(event.currentTarget.value)}
-              className="apple-input w-full resize-y px-3 py-2 text-[13px] disabled:opacity-60" />
-          </div>
+          {!draft.rename && (
+            <div>
+              <label htmlFor="company-editor-overview" className="mb-1 block text-[12px] font-medium">{draft.target ? label : '公司简介'}</label>
+              <textarea id="company-editor-overview" rows={4} value={body}
+                disabled={locked || refreshRequired || !available} onChange={(event) => setBody(event.currentTarget.value)}
+                className="apple-input w-full resize-y px-3 py-2 text-[13px] disabled:opacity-60" />
+            </div>
+          )}
           {refreshRequired ? (
             <p role="alert" className="text-[12px]" style={{ color: 'var(--state-danger)' }}>
               资料已变更。请重新读取，再决定要改哪里。
@@ -712,9 +736,11 @@ function OrganizationTextEditor({
             <p role="status" className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
               当前资料不可读，已保留输入，暂不能保存。
             </p>
-          ) : error && (
-            <p role="alert" className="text-[12px]" style={{ color: 'var(--state-danger)' }}>{error}</p>
-          )}
+          ) : error || !isNameValid && name.length > 0 ? (
+            <p role="alert" className="text-[12px]" style={{ color: 'var(--state-danger)' }}>
+              {error ?? '请填写有效名称，最多 200 个 UTF-8 字节。'}
+            </p>
+          ) : null}
           <div className="flex justify-end gap-2 pt-2">
             <GlassButton type="button" variant="ghost" onClick={onClose} disabled={save.isPending}>关闭</GlassButton>
             {refreshRequired ? (

@@ -27,6 +27,7 @@ import type {
   HumanApiClient,
   OrganizationSnapshot,
   RecordHumanVerificationInput,
+  RenameOrganizationInput,
   RequestOptions,
   RevokeCleanupRoleInput,
   SendChiefMessageInput,
@@ -403,6 +404,20 @@ export class LocalHumanApiClient implements HumanApiClient {
     opts?: RequestOptions,
   ): Promise<{ revision: number }> {
     return this.requestJson('POST', `/tenants/${encodeURIComponent(tenantId)}/organization/text`, input, opts);
+  }
+
+  async renameOrganization(
+    tenantId: string,
+    { operationKey, expectedRevision, target, name }: RenameOrganizationInput,
+    opts?: RequestOptions,
+  ): Promise<{ revision: number }> {
+    const result = await this.requestJson<{ revision: number }>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/names`,
+      { operationKey, expectedRevision, target: { entity_type: target.entity_type, id: target.id }, name }, opts);
+    if (!Number.isSafeInteger(result?.revision) || result.revision < 1) {
+      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '保存结果未确认。请按原参数重试。', retryable: true });
+    }
+    return { revision: result.revision };
   }
 
   async addExecutor(
