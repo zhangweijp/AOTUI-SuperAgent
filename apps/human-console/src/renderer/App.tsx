@@ -348,7 +348,7 @@ export const App: React.FC = () => {
         onClose={() => setModelConfigModalOpen(false)}
       />
       <CreateCompanyModal
-        open={createCompanyModalOpen || needsFirstRunCompany}
+        open={!needsFirstRunModel && (createCompanyModalOpen || needsFirstRunCompany)}
         mandatory={needsFirstRunCompany}
         modelProfiles={modelProfiles}
         supportsRoleModelProfileIds={bootstrapQuery.isSuccess && bootstrapQuery.data.supportsRoleModelProfileIds === true}
