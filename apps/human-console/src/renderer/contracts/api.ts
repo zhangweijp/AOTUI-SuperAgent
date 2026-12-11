@@ -686,12 +686,16 @@ export function isStaffingPositionBrief(value: unknown): value is string {
     !value.includes('\0') && new TextEncoder().encode(value).byteLength <= STAFFING_POSITION_BRIEF_MAX_BYTES;
 }
 
-export interface AddExecutorInput {
+export interface StaffingOptions {
+  positionBrief?: string;
+  memoryEnabled?: false;
+}
+
+export interface AddExecutorInput extends StaffingOptions {
   operationKey: string;
   departmentId: string;
   name: string;
   modelProfileId: string;
-  positionBrief?: string;
 }
 
 export interface AddExecutorResult {
@@ -699,12 +703,11 @@ export interface AddExecutorResult {
   agentId: string;
 }
 
-export interface CreateDepartmentInput {
+export interface CreateDepartmentInput extends StaffingOptions {
   operationKey: string;
   name: string;
   routerName: string;
   modelProfileId: string;
-  positionBrief?: string;
 }
 
 export interface CreateDepartmentResult extends AddExecutorResult {
@@ -727,6 +730,7 @@ export interface OrganizationSnapshot {
   canCreateDepartment?: true;
   canRenameOrganization?: true;
   supportsStaffingPositionBrief?: true;
+  supportsStaffingMemoryOptOut?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];

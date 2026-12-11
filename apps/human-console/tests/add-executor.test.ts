@@ -107,6 +107,48 @@ describe('Add Executor', () => {
     } finally { vi.unstubAllGlobals(); vi.resetModules(); }
   });
 
+  it('never drops a pending Memory opt-out when only position briefs are supported', async () => {
+    const local = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => local.set(key, value),
+      removeItem: (key: string) => local.delete(key),
+    });
+    const combined = { ...draft, positionBrief: '仅汇总已有办件。', memoryEnabled: false as const };
+    const { tenantId, kind: _kind, ...body } = combined;
+    const calls: unknown[] = [];
+    let supportsPosition = true, supportsMemory = false;
+    const client = new LocalHumanApiClient('http://127.0.0.1:4000/api/v1', async (_url, opts) => {
+      if (opts?.method === 'GET') {
+        calls.push('GET');
+        return Response.json({ tenant: { tenantId, status: 'active' },
+          ...(supportsPosition && { supportsStaffingPositionBrief: true }), ...(supportsMemory && { supportsStaffingMemoryOptOut: true }) });
+      }
+      calls.push(JSON.parse(String(opts?.body)));
+      return Response.json(receipt);
+    });
+    try {
+      vi.resetModules();
+      const { useUiStore } = await import('../src/renderer/stores/ui-preferences');
+      expect(useUiStore.getState().setPendingStaffingDraft(combined)).toBe(true);
+      const raw = JSON.parse(local.get('human-console:v1:pending-executor')!);
+      expect(raw).toEqual({ withoutMemory: { tenantId, ...body } });
+      expect(raw).not.toHaveProperty('operationKey');
+      expect(raw).not.toHaveProperty('withPosition');
+      vi.resetModules();
+      const saved = (await import('../src/renderer/stores/ui-preferences')).useUiStore.getState().pendingStaffingDraft;
+      expect(saved).toEqual(combined);
+      if (saved?.kind !== 'executor') throw new Error('Original Memory opt-out missing');
+      await expect(client.addExecutor(tenantId, saved)).rejects.toMatchObject({ code: 'PROVISIONING_CONFLICT' });
+      supportsPosition = false; supportsMemory = true;
+      await expect(client.addExecutor(tenantId, saved)).rejects.toMatchObject({ code: 'PROVISIONING_CONFLICT' });
+      supportsPosition = true;
+      await expect(client.addExecutor(tenantId, saved)).resolves.toEqual(receipt);
+      await expect(client.addExecutor(tenantId, saved)).resolves.toEqual(receipt);
+      expect(calls).toEqual(['GET', 'GET', 'GET', body, 'GET', body]);
+    } finally { vi.unstubAllGlobals(); vi.resetModules(); }
+  });
+
   it('does not pretend a draft is durable when local storage rejects the write', async () => {
     vi.stubGlobal('localStorage', {
       getItem: () => null,

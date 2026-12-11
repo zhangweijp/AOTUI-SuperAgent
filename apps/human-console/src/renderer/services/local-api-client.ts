@@ -34,6 +34,7 @@ import type {
   SendChiefMessageResponse,
   SetInitialEmployeeModelInput,
   SetInitialEmployeeModelResult,
+  StaffingOptions,
   SubmitAuthorizedCleanupActionInput,
   TaskDetailResponse,
   TaskTreeFilter,
@@ -422,38 +423,40 @@ export class LocalHumanApiClient implements HumanApiClient {
     return { revision: result.revision };
   }
 
-  private async requireStaffingPositionBrief(tenantId: string, opts?: RequestOptions) {
+  private async requireStaffingOptions(tenantId: string, { positionBrief, memoryEnabled }: StaffingOptions, opts?: RequestOptions) {
     const org = await this.getOrganization(tenantId, opts).catch(() => undefined);
     opts?.signal?.throwIfAborted();
-    if (org?.tenant?.tenantId !== tenantId || org.tenant.status !== 'active' || org.supportsStaffingPositionBrief !== true) {
+    if (org?.tenant?.tenantId !== tenantId || org.tenant.status !== 'active' ||
+        positionBrief !== undefined && org.supportsStaffingPositionBrief !== true ||
+        memoryEnabled !== undefined && org.supportsStaffingMemoryOptOut !== true) {
       throw new ApiClientError(409, {
-        code: 'PROVISIONING_CONFLICT', message: '未能确认当前后台支持入职岗位说明，原参数已保留。请连接兼容后台后重试。',
+        code: 'PROVISIONING_CONFLICT', message: '未能确认当前后台支持所选入职设置，原参数已保留。请连接兼容后台后重试。',
       });
     }
   }
 
   async addExecutor(
     tenantId: string,
-    { operationKey, departmentId, name, modelProfileId, positionBrief }: AddExecutorInput,
+    { operationKey, departmentId, name, modelProfileId, positionBrief, memoryEnabled }: AddExecutorInput,
     opts?: RequestOptions,
   ): Promise<AddExecutorResult> {
-    if (positionBrief !== undefined) await this.requireStaffingPositionBrief(tenantId, opts);
+    if (positionBrief !== undefined || memoryEnabled !== undefined) await this.requireStaffingOptions(tenantId, { positionBrief, memoryEnabled }, opts);
     const receipt = await this.requestJson<AddExecutorResult>('POST',
       `/tenants/${encodeURIComponent(tenantId)}/organization/employees`,
-      { operationKey, departmentId, name, modelProfileId, positionBrief }, opts);
+      { operationKey, departmentId, name, modelProfileId, positionBrief, memoryEnabled }, opts);
     if (!receiptId(receipt?.employeeId) || !receiptId(receipt?.agentId)) throw unconfirmedAddition();
     return { employeeId: receipt.employeeId, agentId: receipt.agentId };
   }
 
   async createDepartment(
     tenantId: string,
-    { operationKey, name, routerName, modelProfileId, positionBrief }: CreateDepartmentInput,
+    { operationKey, name, routerName, modelProfileId, positionBrief, memoryEnabled }: CreateDepartmentInput,
     opts?: RequestOptions,
   ): Promise<CreateDepartmentResult> {
-    if (positionBrief !== undefined) await this.requireStaffingPositionBrief(tenantId, opts);
+    if (positionBrief !== undefined || memoryEnabled !== undefined) await this.requireStaffingOptions(tenantId, { positionBrief, memoryEnabled }, opts);
     const receipt = await this.requestJson<CreateDepartmentResult>('POST',
       `/tenants/${encodeURIComponent(tenantId)}/organization/departments`,
-      { operationKey, name, routerName, modelProfileId, positionBrief }, opts);
+      { operationKey, name, routerName, modelProfileId, positionBrief, memoryEnabled }, opts);
     if (!receiptId(receipt?.departmentId) || !receiptId(receipt?.employeeId) || !receiptId(receipt?.agentId)) {
       throw unconfirmedAddition();
     }

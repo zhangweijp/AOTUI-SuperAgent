@@ -91,6 +91,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const departments = orgQuery.data?.departments ?? [];
   const canCreateDepartment = ready && orgQuery.data?.canCreateDepartment === true;
   const supportsPositionBrief = ready && orgQuery.data?.supportsStaffingPositionBrief === true;
+  const supportsMemoryOptOut = ready && orgQuery.data?.supportsStaffingMemoryOptOut === true;
   const canRename = ready && orgQuery.data?.canRenameOrganization === true;
   const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
     validRevision(revision) ? { ...currentCompany, revision } : null;
@@ -541,6 +542,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
       {addingHere && (
         <StaffingDialog key={addingHere.tenantId + ':' + (addingHere.kind === 'executor' ? addingHere.departmentId : 'new-department')}
           target={addingHere} modelProfiles={modelProfiles} supportsPositionBrief={supportsPositionBrief}
+          supportsMemoryOptOut={supportsMemoryOptOut}
           pending={pendingHere && matchesStaffing(pendingHere, addingHere) ? pendingHere : null}
           canStart={addingHere.kind === 'department' ? canCreateDepartment :
             ready && departments.some(dept => dept.departmentId === addingHere.departmentId && dept.canAddExecutor === true)}
@@ -653,12 +655,13 @@ function InitialModelEditor({ target, modelProfiles, visible, currentControlRevi
   );
 }
 
-function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPositionBrief, onClose }: {
+function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPositionBrief, supportsMemoryOptOut, onClose }: {
   target: StaffingTarget;
   modelProfiles: ModelProfileSummary[];
   pending: PendingStaffingDraft | null;
   canStart: boolean;
   supportsPositionBrief: boolean;
+  supportsMemoryOptOut: boolean;
   onClose: () => void;
 }) {
   const { client, getTenantSignal } = useAppRuntime();
@@ -667,6 +670,7 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPosi
   const [routerName, setRouterName] = useState(pending?.kind === 'department' ? pending.routerName : '');
   const [model, setModel] = useState(pending?.modelProfileId ?? '');
   const [positionBrief, setPositionBrief] = useState(pending?.positionBrief ?? '');
+  const [memoryEnabled, setMemoryEnabled] = useState(pending?.memoryEnabled !== false);
   const [error, setError] = useState<string | null>(null);
   const availableProfiles = modelProfiles.filter(profile => profile.status === 'valid');
   const selectedModel = pending?.modelProfileId ?? model;
@@ -674,7 +678,8 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPosi
   const selectedBrief = pending ? pending.positionBrief ?? '' : positionBrief;
   const trimmedBrief = selectedBrief.trim();
   const validBrief = trimmedBrief === '' || isStaffingPositionBrief(trimmedBrief);
-  const briefUnavailable = Boolean(trimmedBrief && !supportsPositionBrief);
+  const includeMemory = pending ? pending.memoryEnabled !== false : memoryEnabled;
+  const optionsUnavailable = Boolean(trimmedBrief && !supportsPositionBrief || !includeMemory && !supportsMemoryOptOut);
   const usableModel = availableProfiles.some(profile => profile.profileId === selectedModel);
   const isDepartment = target.kind === 'department';
   const validNames = validStaffingName(trimName) && (!isDepartment || validStaffingName(routerName.trim()));
@@ -706,9 +711,9 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPosi
       }
     },
   });
-  const canSave = !!client && !add.isPending && validBrief && !briefUnavailable &&
+  const canSave = !!client && !add.isPending && validBrief && !optionsUnavailable &&
     (Boolean(pending) || canStart && validNames && usableModel);
-  const formStatus = error ?? (briefUnavailable ? '当前后台未确认支持入职岗位说明，原参数不会改动。' :
+  const formStatus = error ?? (optionsUnavailable ? '当前后台未确认支持所选入职设置，原参数不会改动。' :
     !validBrief ? '岗位说明最多 2,048 个 UTF-8 字节，且不能含空字符。' :
     pending ? '已保留原参数，可安全重试。' :
     !canStart ? '当前不可新增，请重新读取团队。' :
@@ -729,7 +734,7 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPosi
           const saved = ui.pendingStaffingDraft;
           if (saved && !matchesStaffing(saved, target)) return;
           const base = { tenantId: target.tenantId, name: trimName, modelProfileId: selectedModel,
-            ...(trimmedBrief && { positionBrief: trimmedBrief }) };
+            ...(trimmedBrief && { positionBrief: trimmedBrief }), ...(!includeMemory && { memoryEnabled: false as const }) };
           const draft: PendingStaffingDraft = saved ?? (target.kind === 'department'
             ? { ...base, kind: 'department', routerName: routerName.trim(), operationKey: createOperationKey() }
             : { ...base, kind: 'executor', departmentId: target.departmentId, operationKey: createOperationKey() });
@@ -777,6 +782,14 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPosi
                 仅在新增时设置，用于说明工作职责，不授予权限。请勿填写密钥或机密资料。
               </p>
             </div>
+          )}
+          {(!includeMemory || supportsMemoryOptOut && !pending) && (
+            <label className="flex items-center gap-2 text-[12px]">
+              <input id="staffing-memory" type="checkbox" checked={includeMemory}
+                disabled={Boolean(pending) || !canStart || !supportsMemoryOptOut}
+                onChange={event => setMemoryEnabled(event.currentTarget.checked)} />
+              安装个人记忆（Memory，默认开启）
+            </label>
           )}
           {formStatus && (
             <p role={error || !validBrief ? 'alert' : 'status'} className="text-[12px]"

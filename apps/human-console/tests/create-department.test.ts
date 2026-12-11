@@ -111,3 +111,25 @@ it('keeps the Router and Executor briefs separate from their editable ordinary P
   expect(JSON.stringify(await client.getOrganization(a.tenantId))).not.toContain(positionBrief);
   await expect(client.getEmployeeInspector(b.tenantId, created.employeeId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
 });
+
+it('leaves private Memory absent only for the selected new Router and Executor, including exact retries', async () => {
+  const client = new FixtureHumanApiClient();
+  const { companies: [tenant], modelProfiles: [model] } = await client.getBootstrapStatus();
+  const { tenantId } = tenant;
+  expect((await client.getOrganization(tenantId)).supportsStaffingMemoryOptOut).toBe(true);
+  const intent = { ...input, modelProfileId: model.profileId };
+  await expect(client.createDepartment(tenantId, { ...intent, memoryEnabled: true as never }))
+    .rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  const department = await client.createDepartment(tenantId, { ...intent, memoryEnabled: false });
+  await expect(client.createDepartment(tenantId, { ...intent, memoryEnabled: false })).resolves.toEqual(department);
+  await expect(client.createDepartment(tenantId, intent)).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  const hire = { operationKey: 'only-office', departmentId: department.departmentId, name: 'Office-only employee', modelProfileId: model.profileId };
+  const selected = await client.addExecutor(tenantId, { ...hire, memoryEnabled: false });
+  const unchanged = await client.addExecutor(tenantId, { ...hire, operationKey: 'legacy-default', name: 'Default employee' });
+  const { agents } = await client.getGovernanceSnapshot(tenantId);
+  const apps = (agentId: string) => agents.find(row => row.agentId === agentId)?.appGrants.map(grant => grant.installationId);
+  expect(apps(department.agentId)).toEqual(['office']);
+  expect(apps(selected.agentId)).toEqual(['office']);
+  expect(apps(unchanged.agentId)).toEqual(['office', 'memory']);
+  expect(agents.find(row => row.agentId === selected.agentId)?.pendingAttentionCount).toBe(0);
+});

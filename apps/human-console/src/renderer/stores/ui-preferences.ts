@@ -99,12 +99,17 @@ function readStaffingDraft(kind: PendingStaffingDraft['kind']): PendingStaffingD
   try {
     const parsed = JSON.parse(raw);
     const withPosition = Object.hasOwn(parsed, 'withPosition');
-    const { tenantId, operationKey, departmentId, routerName, name, modelProfileId, positionBrief } =
-      withPosition ? parsed.withPosition : parsed;
+    const withoutMemory = Object.hasOwn(parsed, 'withoutMemory');
+    if (withPosition && withoutMemory) return null;
+    const { tenantId, operationKey, departmentId, routerName, name, modelProfileId, positionBrief, memoryEnabled } =
+      withoutMemory ? parsed.withoutMemory : withPosition ? parsed.withPosition : parsed;
     if (![tenantId, operationKey, name, modelProfileId, kind === 'executor' ? departmentId : routerName].every(
       value => typeof value === 'string' && value.trim() === value && value.length > 0 && !value.includes('\0')) ||
-        (withPosition ? !isStaffingPositionBrief(positionBrief) : positionBrief !== undefined)) return null;
-    const base = { tenantId, operationKey, name, modelProfileId, ...(withPosition && { positionBrief }) };
+        (withoutMemory ? memoryEnabled !== false : memoryEnabled !== undefined) ||
+        (withPosition || positionBrief !== undefined) &&
+          (!(withPosition || withoutMemory) || !isStaffingPositionBrief(positionBrief))) return null;
+    const base = { tenantId, operationKey, name, modelProfileId,
+      ...(positionBrief !== undefined && { positionBrief }), ...(withoutMemory && { memoryEnabled: false as const }) };
     return kind === 'executor' ? { ...base, kind, departmentId } : { ...base, kind, routerName };
   } catch {
     return null;
@@ -306,18 +311,21 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   setPendingStaffingDraft: (draft) => {
     const prior = get().pendingStaffingDraft;
-    if (draft && (prior || draft.positionBrief !== undefined && !isStaffingPositionBrief(draft.positionBrief))) return false;
+    if (draft && (prior || draft.positionBrief !== undefined && !isStaffingPositionBrief(draft.positionBrief) ||
+        draft.memoryEnabled !== undefined && draft.memoryEnabled !== false)) return false;
     const kind = draft?.kind ?? prior?.kind;
     if (!kind) return true;
     const saved = draft && { tenantId: draft.tenantId, operationKey: draft.operationKey,
       name: draft.name, modelProfileId: draft.modelProfileId,
       ...(draft.kind === 'executor' ? { departmentId: draft.departmentId } : { routerName: draft.routerName }) };
-    // An old Console must not recover a position-bearing intent with its brief silently removed.
-    const record = draft?.positionBrief !== undefined ? { withPosition: { ...saved, positionBrief: draft.positionBrief } } : saved;
+    // An older Console must not recover an intent after silently dropping a staffing option.
+    const position = draft?.positionBrief !== undefined ? { positionBrief: draft.positionBrief } : {};
+    const record = draft?.memoryEnabled === false ? { withoutMemory: { ...saved, ...position, memoryEnabled: false } } :
+      draft?.positionBrief !== undefined ? { withPosition: { ...saved, ...position } } : saved;
     if (!writeStoredString(staffingKeys[kind], record ? JSON.stringify(record) : null)) return false;
     const recovered = readStaffingDraft('executor') ?? readStaffingDraft('department');
     if (draft && (recovered?.kind !== kind || recovered.operationKey !== draft.operationKey ||
-        recovered.positionBrief !== draft.positionBrief)) return false;
+        recovered.positionBrief !== draft.positionBrief || recovered.memoryEnabled !== draft.memoryEnabled)) return false;
     set({ pendingStaffingDraft: recovered });
     return true;
   },

@@ -55,7 +55,7 @@ import type {
   WatchdogReportsQuery,
   WatchdogReportsResponse,
 } from '../contracts/api';
-import { isStaffingPositionBrief } from '../contracts/api';
+import { isStaffingPositionBrief, type StaffingOptions } from '../contracts/api';
 import { ApiClientError } from './local-api-client';
 
 interface FixtureDepartment {
@@ -2077,8 +2077,16 @@ export class FixtureHumanApiClient implements HumanApiClient {
     return model;
   }
 
+  private staffingOptions({ positionBrief, memoryEnabled }: StaffingOptions) {
+    if (positionBrief !== undefined && !isStaffingPositionBrief(positionBrief) ||
+        memoryEnabled !== undefined && memoryEnabled !== false) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '入职设置无效。' });
+    }
+    return [...(positionBrief ? [positionBrief] : []), ...(memoryEnabled === false ? [false] : [])];
+  }
+
   private staffEmployee(t: TenantFixtureData, departmentId: string, departmentName: string, displayName: string,
-    role: 'executor' | 'department_router', modelProfile: ModelProfileSummary, positionBrief?: string): EmployeeProfileSummary {
+    role: 'executor' | 'department_router', modelProfile: ModelProfileSummary, { positionBrief, memoryEnabled }: StaffingOptions): EmployeeProfileSummary {
     const tenantId = t.company.tenantId, asOf = nowIso();
     const employeeId = 'emp_'+tenantId+'_staff_'+t.governance.agents.length, agentId = 'agt_'+employeeId;
     const activity: AgentActivitySummary = {
@@ -2087,7 +2095,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     };
     t.governance.agents.push({ employeeId, agentId, displayName, role, activity, pendingAttentionCount: 0,
       operationalControl: { paused: false, controlRevision: 1, recoveryBlocked: false, revocationConverging: false },
-      appGrants: ['office', 'memory'].map(app => ({ installationId: app, appDefinitionId: app,
+      appGrants: (memoryEnabled === false ? ['office'] : ['office', 'memory']).map(app => ({ installationId: app, appDefinitionId: app,
         appName: app, grantId: 'grant_'+app+'_'+employeeId, status: 'active', updatedAt: asOf })),
       lastCloseReport: null,
     });
@@ -2107,12 +2115,9 @@ export class FixtureHumanApiClient implements HumanApiClient {
 
   async addExecutor(tenantId: string, input: AddExecutorInput): Promise<AddExecutorResult> {
     const t = this.getTenantOrThrow(tenantId);
-    const name = input.name.trim(), { positionBrief } = input;
-    if (positionBrief !== undefined && !isStaffingPositionBrief(positionBrief)) {
-      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '岗位说明无效。' });
-    }
+    const name = input.name.trim();
     const key = JSON.stringify([tenantId, input.operationKey]);
-    const intent = JSON.stringify(['executor', input.departmentId, name, input.modelProfileId, ...(positionBrief ? [positionBrief] : [])]);
+    const intent = JSON.stringify(['executor', input.departmentId, name, input.modelProfileId, ...this.staffingOptions(input)]);
     const prior = this.staffReceipt(key, intent);
     if (prior) return { ...prior };
     const department = t.departments.find(dept => dept.departmentId === input.departmentId);
@@ -2120,7 +2125,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       throw new ApiClientError(404, { code: 'NOT_FOUND', message: '该部门当前不可新增执行员工。' });
     }
     const model = this.staffingModel(input.modelProfileId, name);
-    const employee = this.staffEmployee(t, department.departmentId, department.name, name, 'executor', model, positionBrief);
+    const employee = this.staffEmployee(t, department.departmentId, department.name, name, 'executor', model, input);
     department.executors.push(employee);
     const { employeeId, agentId } = employee, result = { employeeId, agentId };
     this.staffing.set(key, { intent, result });
@@ -2130,17 +2135,14 @@ export class FixtureHumanApiClient implements HumanApiClient {
 
   async createDepartment(tenantId: string, input: CreateDepartmentInput): Promise<CreateDepartmentResult> {
     const t = this.getTenantOrThrow(tenantId);
-    const name = input.name.trim(), routerName = input.routerName.trim(), { positionBrief } = input;
-    if (positionBrief !== undefined && !isStaffingPositionBrief(positionBrief)) {
-      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '岗位说明无效。' });
-    }
+    const name = input.name.trim(), routerName = input.routerName.trim();
     const key = JSON.stringify([tenantId, input.operationKey]);
-    const intent = JSON.stringify(['department', name, routerName, input.modelProfileId, ...(positionBrief ? [positionBrief] : [])]);
+    const intent = JSON.stringify(['department', name, routerName, input.modelProfileId, ...this.staffingOptions(input)]);
     const prior = this.staffReceipt(key, intent);
     if (prior && 'departmentId' in prior) return { ...prior };
     const model = this.staffingModel(input.modelProfileId, name, routerName);
     const departmentId = 'dept_'+tenantId+'_new_'+t.departments.length;
-    const router = this.staffEmployee(t, departmentId, name, routerName, 'department_router', model, positionBrief);
+    const router = this.staffEmployee(t, departmentId, name, routerName, 'department_router', model, input);
     t.departments.push({ departmentId, name, router, executors: [] });
     const { employeeId, agentId } = router, result = { departmentId, employeeId, agentId };
     this.staffing.set(key, { intent, result });
@@ -2155,6 +2157,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       canCreateDepartment: true,
       canRenameOrganization: true,
       supportsStaffingPositionBrief: true,
+      supportsStaffingMemoryOptOut: true,
       chief: t.chief,
       departments: t.departments.map(dept => {
         const saved = this.organizationText.get(JSON.stringify([tenantId, 'department', dept.departmentId]));
