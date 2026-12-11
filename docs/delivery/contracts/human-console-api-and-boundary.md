@@ -183,6 +183,7 @@ export interface CursorPage<T> {
 | 录入人工核查 | `POST /api/v1/tenants/:tenantId/tasks/:taskId/human-verifications` | `recordHumanVerification(tenantId, taskId, input, opts?)` | `operationKey` + `expectedTaskRevision`；仅记录证据，不代签确认 | `A03 §4.2` |
 | 提交清理动作 | `POST /api/v1/tenants/:tenantId/tasks/:taskId/cleanup-actions` | `submitAuthorizedCleanupAction(tenantId, taskId, input, opts?)` | `operationKey` + `expectedTaskRevision`；强校验报告者 ≠ 确认者 | `A03 §4.2` |
 | 组织架构 | `GET /api/v1/tenants/:tenantId/organization` | `getOrganization(tenantId, opts?)` | C0 只读；含离任/撤权态标注 | `A01` / `D05 §6` |
+| Owner 公司资料（组织增量） | `POST /api/v1/tenants/:tenantId/organization/company` | `editCompany(tenantId, input, opts?)` | 只更新名称和简介；当前 revision 与原 `operationKey` | `A01 §3.1` |
 | 员工主页 | `GET /api/v1/tenants/:tenantId/organization/employees/:employeeId` | `getEmployeeInspector(tenantId, employeeId, opts?)` | C0 只读；仅点亮 `Profile / Tasks / Chat` | `D05 §6`（策略 A） |
 | Host 治理快照 | `GET /api/v1/tenants/:tenantId/governance/host` | `getGovernanceSnapshot(tenantId, opts?)` | 只读；含容量、控制态、授权、`CloseReport` | `H02 §10.2` / `H05` |
 | Host 控制动作 | `POST /api/v1/tenants/:tenantId/governance/host/actions` | `executeHostControl(tenantId, input, opts?)` | `operationKey` + 可选 `expectedControlRevision`；返回真实收敛态 | `H02 §10` / `H05` |
@@ -338,6 +339,8 @@ export interface CompanySummary {
   tenantId: string;
   name: string;
   overview: string;
+  /** 当前 Office 公司资料的 revision；旧 Host、未完成建司或 Office 资料不可读时无此字段。 */
+  revision?: number;
   status: 'active' | 'provisioning_incomplete';
   createdAt: IsoUtcString;
 }
@@ -897,6 +900,20 @@ export interface SubmitAuthorizedCleanupActionInput {
 4. 明确展示 `reportActor !== confirmActor` 分离原则（Human 本人亦受同一任务不可自报自审的约束）；提交 `recordHumanVerification` 后界面明确说明“已登记人工核查依据，仍需合法确认者提交确认”，绝不伪装已结算。
 
 #### 2.4.6 组织与员工主页（C0 只读 + 策略 A 零空壳）
+
+**后续增量：Owner 公司编辑。** 团队头部仅在已就绪公司的 `CompanySummary.revision` 可用时显示编辑入口。旧 Host 不受影响；Office 不可读时保留公司 ID／建司状态，明确资料不可读，不能把初始建司资料冒作当前值。旧 POST 建司仍按其原回执重放。
+
+```ts
+interface EditCompanyInput {
+  operationKey: string;
+  expectedRevision: number;
+  name: string;
+  overview: string;
+}
+// editCompany(tenantId, input, opts?): Promise<CompanySummary>
+```
+
+成功返回写入回执对应的当前版本；同键同参可能读回较早的原回执，页面应重查当前组织、概览及公司列表，不拿原回执覆盖更新更晚的记录。编辑期间保留原租户与原意图；同键变参或过期 revision 各按现有错误码冲突。这里只是公司资料，不新增员工/部门/权限编辑。
 
 ```ts
 export interface EmployeeProfileSummary {

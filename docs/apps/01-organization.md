@@ -35,6 +35,12 @@ Owner 已确认当前仅一名人类用户，砍掉 Human Membership；不新增
 
 离任/转岗保留历史身份、作者与业务责任；撤业务 credential 先于 Host 收敛，按 A00 §3 执行。未结 Task 由 A03 收敛，必要时可信 Human 仅为指定取消任务配置 cleanup-only 替代职责；不自动迁移旧 Task reviewer/assignee、原员工私聊或 Memory。冷休眠不等于离任。
 
+### 3.1 Owner 更新公司资料（组织增量）
+
+- 只允许现有可信本机人类入口更新当前已就绪 Tenant 的名称、简介 Markdown；Owner 身份和 Tenant 从可信入口路由确定，不读请求内角色/主体。Agent/Office Worker 不获得公司编辑 Tool，普通目录及现有员工/主管编辑权不变。
+- Office 为当前名称、简介及单调 revision 的唯一权威。写入需要当前 revision 和 `operationKey`，同键同参数返回原回执，同键改参冲突；实质变化在同一事务更新公司记录与所有活跃员工的 `MyRole` 版本及 Home 投影序号。无变化不推进版本；不新增 Attention、权限、安装、Session 变更或系统指令。旧建司输入/回执留作原请求凭据，不充当当前资料或被本操作改写。
+- 增量只增加现有 Tenant 行的 revision（旧记录起始为 1）；迁移在现有事务内保留业务记录。旧程序不可读取升级的 Office 库，不把覆盖旧备份当作无损回退。端到端验收：授权及旧 revision 负例、丢回执同键、跨租户隔离、三角色当前 `MyRole` 与业务状态不变。
+
 ## 4. 各角色视角与操作
 
 Root 介绍应用工作方式；MyRole 供应稳定背景；Home 按 Chief 部门/负责人、Router 团队 Profile 摘要、Executor 自己/主管提供 Ref。目录可按需 search/open_detail；OrganizationDetail 为 multiple key=kind+id，Employee 或 Department 模式。复用同一 View 实例，不要求打开主管 Profile 才能用已知 Ref 委托；从 Task 可反向打开员工资料。
