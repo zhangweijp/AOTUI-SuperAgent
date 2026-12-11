@@ -44,7 +44,7 @@ assigned 包含可执行/实际工作中；不加 start_work Tool 或根据 Host
 | submit_work | 当前 assignee、assigned/revision_requested、Task revision 与当前 req 匹配、父任务未取消；保存完整成果新版本，转 pending_review，通知 reviewer。父任务取消后禁止正常提交。 |
 | review_work | 当前 reviewer、pending_review、Task revision 与当前 req/sub 版本匹配；接受→accepted，默认不唤醒已无行动的员工；退回→revision_requested，feedback 必需，通知执行者。父任务取消后禁止 accept/revise，须走取消清理。 |
 | update_requirements | 当前合法 reviewer、Task 非终态、整对象 revision 匹配、没有未结子责任（含取消清理未收敛）；新 req + revision，回 assigned，旧提交保留但不当当前结果；通知执行人。 |
-| reassign | 当前合法 reviewer、Task 非终态、整对象 revision 匹配、没有未结子责任（含取消清理未收敛）；child Task 只能改派给同部门 Executor，root Task 只能改派给同 Tenant 的其他合格 Department Router；同一 ID 责任变更，revision 增加，历史保留，旧写权收敛，通知新负责人。C0 的主要改派场景是同部门 Executor 之间改派。 |
+| reassign | 当前合法 reviewer、Task 非终态、整对象 revision 匹配、没有未结子责任（含取消清理未收敛）；child Task 只能改派给同部门 Executor，root Task 只能改派给同 Tenant 的其他合格 Department Router；同一 ID 责任变更，revision 增加，历史保留，旧写权收敛，通知新负责人。新接手人必须按现有权限读得了当前要求的全部引用，否则同事务拒绝、不改责任或发通知；不把旧私聊权限带过去。先经原要求编辑补上已获准分享的材料，再用实际当前版本改派。C0 的主要改派场景是同部门 Executor 之间改派。 |
 | cancel_task | C0 必须能力；reason、external_effects（必填 none/settled/unknown）、partial_result?、links?、operation_key。正常 reviewer 发起取消；父已取消时当前合法报告者/确认者可按清理授权发起 Child 取消。已 cancelled 的后续报告/确认仍用同一 Tool。所有动作校验 Task revision，保留历史。 |
 | parent cancellation | root 取消不递归改写 child；禁止新建 child、正常 submit_work 与 review accept/revise。root 与未结 child 的当前合法报告者收到停止/清理责任。父取消前 accepted 的 child 保留；其余 child 必须 cancelled+settled。 |
 | cleanup settlement | 每个 Task own cleanup 先有合法停止/外部效果报告、再由不同合法主体确认；自身确认并不等于父聚合 settled。root 自身已结算且所有 child 已 accepted（父取消前）或 cancelled+settled 时才可 settled。unknown 仍 pending；不得伪报外部操作已撤销。 |
