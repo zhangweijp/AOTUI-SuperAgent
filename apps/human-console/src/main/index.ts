@@ -12,12 +12,17 @@ import {
   resolveDaemonConnection,
   type ResolvedDaemonConnection,
 } from './api-bootstrap';
-import { startPackagedBackendLauncher, type PackagedBackendHandle } from './packaged-launcher';
+import {
+  prepareOfficePreviewUserData,
+  readOfficePreviewFlags,
+  startPackagedBackendLauncher,
+  type PackagedBackendHandle,
+} from './packaged-launcher';
 import { applyWindowLiquidGlass, getCurrentAppearanceState } from './window-glass';
 
 let mainWindow: BrowserWindow | null = null;
 let glassCapability: GlassCapability = 'web-refraction-only';
-let daemonConnection: ResolvedDaemonConnection = resolveDaemonConnection(process.env);
+let daemonConnection: ResolvedDaemonConnection;
 let packagedBackend: PackagedBackendHandle | null = null;
 let isShuttingDown = false;
 
@@ -152,8 +157,25 @@ function registerIpcHandlers(): void {
   );
 }
 
-const gotSingleLock = app.requestSingleInstanceLock();
-if (!gotSingleLock) {
+let officePreview: ReturnType<typeof readOfficePreviewFlags>;
+let startupError: string | undefined;
+try {
+  officePreview = readOfficePreviewFlags(process.argv.slice(1), process.env, app.isPackaged);
+  if (officePreview) {
+    const userData = prepareOfficePreviewUserData(app.getPath('userData'), officePreview);
+    app.setPath('userData', userData);
+    app.setPath('sessionData', userData);
+  }
+} catch (error) {
+  startupError = error instanceof Error && !('code' in error)
+    ? error.message
+    : '无法安全准备 Office 预览目录或清单。';
+}
+
+if (startupError) {
+  process.stderr.write(`${startupError}\n`);
+  app.exit(1);
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
@@ -177,19 +199,22 @@ if (!gotSingleLock) {
   app.whenReady().then(async () => {
     app.setName('AOTUI Super Agent');
 
+    if (app.isPackaged && !hasExplicitDevOverride(process.env)) {
+      packagedBackend = await startPackagedBackendLauncher({
+        resourcesPath: process.resourcesPath,
+        userDataPath: app.getPath('userData'),
+        officePreview,
+      });
+      daemonConnection = packagedBackend.connection;
+    } else {
+      daemonConnection = resolveDaemonConnection(process.env);
+    }
+
     if (
       daemonConnection.fixtureMode &&
       (process.env.AOTUI_PREVIEW_THEME === 'light' || process.env.AOTUI_PREVIEW_THEME === 'dark')
     ) {
       nativeTheme.themeSource = process.env.AOTUI_PREVIEW_THEME;
-    }
-
-    if (app.isPackaged && !hasExplicitDevOverride(process.env)) {
-      packagedBackend = await startPackagedBackendLauncher({
-        resourcesPath: process.resourcesPath,
-        userDataPath: app.getPath('userData'),
-      });
-      daemonConnection = packagedBackend.connection;
     }
 
     if (daemonConnection.apiUrl && daemonConnection.token) {

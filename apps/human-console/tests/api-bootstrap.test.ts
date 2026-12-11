@@ -1,3 +1,6 @@
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   isSafeExternalUrl,
@@ -8,6 +11,8 @@ import {
 import {
   buildPackagedLauncherPaths,
   isLauncherReadyLine,
+  prepareOfficePreviewUserData,
+  readOfficePreviewFlags,
 } from '../src/main/packaged-launcher';
 
 describe('api-bootstrap security & descriptor validation', () => {
@@ -78,5 +83,55 @@ describe('api-bootstrap security & descriptor validation', () => {
     expect(paths.launcherEntry).toContain('/backend/super-agent-host/src/desktop-launch.mjs');
     expect(paths.dataDir.endsWith('/space')).toBe(true);
     expect(paths.descriptorPath.endsWith('/human-api.json')).toBe(true);
+  });
+});
+
+describe('packaged Office preview boundary', () => {
+  it('only accepts the closed packaged-startup flags, never ambient or late overrides', () => {
+    const manifest = join(realpathSync.native(tmpdir()), 'private channels=x.json');
+    const calendar = '--aotui-office-calendar';
+    const channels = `--aotui-office-channels=${manifest}`;
+    expect(readOfficePreviewFlags(['--office-calendar', '--free-model-test'], { AOTUI_OFFICE_CALENDAR: '1' }, true)).toBeUndefined();
+    expect(readOfficePreviewFlags([calendar, '--aotui-office-knowledge', channels], {}, true)).toEqual({
+      calendar: true, knowledge: true, channelsPath: manifest,
+    });
+    for (const args of [
+      [calendar, calendar], [channels, channels], ['--aotui-office-calendar=false'], ['--aotui-office-other'],
+      ['--aotui-office-channels', manifest], ['--aotui-office-channels=relative.json'],
+      [`--aotui-office-channels=${manifest}/../other.json`],
+    ]) expect(() => readOfficePreviewFlags(args, {}, true)).toThrow();
+    for (const key of ['AOTUI_HUMAN_API_DESCRIPTOR', 'AOTUI_HUMAN_API_URL', 'AOTUI_FIXTURE_MODE', 'ELECTRON_RENDERER_URL']) {
+      expect(() => readOfficePreviewFlags([calendar], { [key]: '' }, true)).toThrow('随包后台');
+    }
+    expect(() => readOfficePreviewFlags([calendar], {}, false)).toThrow('随包后台');
+  });
+
+  it('checks manifest privacy before creating a profile and refuses aliases back into the normal store', () => {
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'aotui-preview-profile-'));
+    const normal = join(root, 'normal');
+    const preview = join(normal, 'office-preview');
+    const manifest = join(root, 'rooms.json');
+    try {
+      writeFileSync(manifest, '[]', { mode: 0o644 });
+      expect(() => prepareOfficePreviewUserData(normal, { channelsPath: manifest })).toThrow('仅本人');
+      expect(existsSync(normal)).toBe(false);
+      chmodSync(manifest, 0o600);
+      const alias = join(root, 'alias.json');
+      symlinkSync(manifest, alias);
+      expect(() => prepareOfficePreviewUserData(normal, { channelsPath: alias })).toThrow('符号链接');
+      expect(existsSync(normal)).toBe(false);
+
+      mkdirSync(join(normal, 'space'), { recursive: true });
+      symlinkSync(normal, preview);
+      expect(() => prepareOfficePreviewUserData(normal, { channelsPath: manifest })).toThrow('独立目录');
+      rmSync(preview);
+      expect(prepareOfficePreviewUserData(normal, { channelsPath: manifest })).toBe(preview);
+      expect(lstatSync(preview).mode & 0o777).toBe(0o700);
+      expect(existsSync(join(preview, 'space'))).toBe(false);
+      symlinkSync(join(normal, 'space'), join(preview, 'space'));
+      expect(() => prepareOfficePreviewUserData(normal, {})).toThrow('后台数据目录');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

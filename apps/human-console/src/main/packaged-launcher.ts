@@ -1,11 +1,74 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { resolveDaemonConnection, type ResolvedDaemonConnection } from './api-bootstrap';
 
 export interface PackagedBackendHandle {
   connection: ResolvedDaemonConnection;
   stop(): Promise<void>;
+}
+
+interface OfficePreviewFlags {
+  calendar?: true;
+  knowledge?: true;
+  channelsPath?: string;
+}
+
+export function readOfficePreviewFlags(
+  argv: readonly string[],
+  env: Record<string, string | undefined>,
+  isPackaged: boolean,
+): OfficePreviewFlags | undefined {
+  const args = argv.filter(arg => arg.startsWith('--aotui-office'));
+  if (!args.length) return;
+  if (!isPackaged || [
+    'AOTUI_HUMAN_API_DESCRIPTOR', 'AOTUI_HUMAN_API_URL', 'AOTUI_FIXTURE_MODE', 'ELECTRON_RENDERER_URL',
+  ].some(key => env[key] !== undefined)) {
+    throw new Error('Office 预览只支持随包后台，不能与外部后台、开发界面或演示模式同时启动。');
+  }
+
+  const flags: OfficePreviewFlags = {};
+  const seen = new Set<string>();
+  const channelsFlag = '--aotui-office-channels=';
+  for (const arg of args) {
+    const [key] = arg.split('=', 1);
+    if (seen.has(key)) throw new Error('Office 预览启动参数不能重复。');
+    seen.add(key);
+    if (arg === '--aotui-office-calendar') flags.calendar = true;
+    else if (arg === '--aotui-office-knowledge') flags.knowledge = true;
+    else if (arg.startsWith(channelsFlag)) {
+      const path = arg.slice(channelsFlag.length);
+      if (!isAbsolute(path) || resolve(path) !== path || path.includes('\0')) {
+        throw new Error('请指定私有频道清单的规范绝对路径。');
+      }
+      flags.channelsPath = path;
+    } else {
+      throw new Error('Office 预览启动参数无效。');
+    }
+  }
+  return flags;
+}
+
+export function prepareOfficePreviewUserData(userDataPath: string, flags: OfficePreviewFlags): string {
+  // Keep unsafe file types/permissions away from first-launch provisioning; Host validates the contents.
+  if (flags.channelsPath) {
+    const stat = lstatSync(flags.channelsPath, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) ||
+        realpathSync.native(flags.channelsPath) !== flags.channelsPath) {
+      throw new Error('私有频道清单必须是当前用户拥有、仅本人可访问且不经符号链接的普通文件。');
+    }
+  }
+  mkdirSync(userDataPath, { recursive: true, mode: 0o700 });
+  const path = join(realpathSync.native(userDataPath), 'office-preview');
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(path);
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) ||
+      realpathSync.native(path) !== path) {
+    throw new Error('Office 预览数据必须放在当前用户独有的独立目录，不能使用别名或符号链接。');
+  }
+  const space = lstatSync(join(path, 'space'), { throwIfNoEntry: false });
+  if (space && !space.isDirectory()) throw new Error('Office 预览后台数据目录不能使用符号链接或文件。');
+  return path;
 }
 
 /**
@@ -36,6 +99,7 @@ export async function startPackagedBackendLauncher(options: {
   resourcesPath: string;
   userDataPath: string;
   readyTimeoutMs?: number;
+  officePreview?: OfficePreviewFlags;
 }): Promise<PackagedBackendHandle> {
   const { nodeBin, launcherEntry, dataDir, descriptorPath } = buildPackagedLauncherPaths(
     options.resourcesPath,
@@ -59,9 +123,13 @@ export async function startPackagedBackendLauncher(options: {
   mkdirSync(dirname(dataDir), { recursive: true });
   mkdirSync(dirname(descriptorPath), { recursive: true });
 
+  const args = [launcherEntry, '--data-dir', dataDir, '--descriptor', descriptorPath];
+  if (options.officePreview?.calendar) args.push('--office-calendar');
+  if (options.officePreview?.knowledge) args.push('--office-knowledge');
+  if (options.officePreview?.channelsPath) args.push('--office-channels', options.officePreview.channelsPath);
   const child: ChildProcess = spawn(
     nodeBin,
-    [launcherEntry, '--data-dir', dataDir, '--descriptor', descriptorPath],
+    args,
     {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
