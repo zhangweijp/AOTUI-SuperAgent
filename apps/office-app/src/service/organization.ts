@@ -1,4 +1,4 @@
-import type { AddExecutorInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
+import type { AddExecutorInput, EditCompanyInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 
 type Tenant = OfficeOrganization['tenant'];
@@ -18,8 +18,9 @@ export function employeeView(row: EmployeeRow): OfficeEmployee {
   };
 }
 
-export function getTenant(db: OfficeDb, tenantId: string): Tenant {
-  const tenant = db.get<Tenant>('SELECT tenant_id AS tenantId, name, overview FROM tenants WHERE tenant_id = ?', tenantId);
+export function getTenant(db: OfficeDb, tenantId: string): Tenant & { revision: number } {
+  const tenant = db.get<Tenant & { revision: number }>(
+    'SELECT tenant_id AS tenantId, name, overview, revision FROM tenants WHERE tenant_id = ?', tenantId);
   requireOffice(tenant, 'NOT_FOUND', 'The company is unavailable.');
   return tenant;
 }
@@ -80,7 +81,26 @@ export function provisionTenant(db: OfficeDb, spaceId: string, input: ProvisionT
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, tenant.tenantId, employee.employeeId, spaceId, employee.agentId,
       employee.name, employee.role, employee.departmentId, employee.profile, db.now());
     }
-    return getOrganization(db, tenant.tenantId);
+    return { ...getOrganization(db, tenant.tenantId),
+      tenant: { tenantId: tenant.tenantId, name: tenant.name, overview: tenant.overview } };
+  });
+}
+
+export function editCompany(db: OfficeDb, tenantId: string, spaceId: string, input: EditCompanyInput) {
+  const { operationKey, expectedRevision, name, overview } = input;
+  text(name, 'company name', 240);
+  text(overview, 'company overview', 8192, true);
+  requireOffice(Number.isSafeInteger(expectedRevision) && expectedRevision > 0, 'INVALID_INPUT', 'A current company revision is required.');
+  requireOffice(db.chief(tenantId).space_id === spaceId, 'NOT_FOUND', 'The company is unavailable.');
+  return db.operation(tenantId, HUMAN, operationKey, { kind: 'edit_company', expectedRevision, name: name.trim(), overview }, () => {
+    const current = getTenant(db, tenantId);
+    requireOffice(current.revision === expectedRevision, 'REVISION_CONFLICT', '请重新打开公司资料，核对当前版本后再编辑。');
+    if (current.name === name.trim() && current.overview === overview) return current;
+    db.run('UPDATE tenants SET name = ?, overview = ?, revision = revision + 1 WHERE tenant_id = ?',
+      name.trim(), overview, tenantId);
+    db.run(`UPDATE employees SET my_role_revision = my_role_revision + 1, home_projection_seq = home_projection_seq + 1
+      WHERE tenant_id = ? AND active = 1`, tenantId);
+    return getTenant(db, tenantId);
   });
 }
 

@@ -118,6 +118,8 @@ export class OfficeDb {
               AND i.installation_id = worker_launches.installation_id AND i.incarnation_id = worker_launches.incarnation_id);
           `);
         }
+        if (version > 0 && version < 5)
+          this.database.exec('ALTER TABLE tenants ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)');
         if (version !== SCHEMA_VERSION) this.database.pragma('user_version = ' + SCHEMA_VERSION);
       });
     } catch (error) {

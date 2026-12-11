@@ -50,6 +50,13 @@ export interface ProvisionTenantInput {
   employees: readonly OfficeEmployeeSeed[];
 }
 
+export interface EditCompanyInput {
+  operationKey: string;
+  expectedRevision: number;
+  name: string;
+  overview: string;
+}
+
 export interface AddExecutorInput {
   operationKey: string;
   employee: OfficeEmployeeSeed & { role: 'executor'; departmentId: string };
@@ -62,7 +69,7 @@ export interface OfficeEmployee extends OfficeEmployeeSeed {
 }
 
 export interface OfficeOrganization {
-  tenant: ProvisionTenantInput['tenant'];
+  tenant: ProvisionTenantInput['tenant'] & { revision?: number };
   departments: Array<ProvisionTenantInput['department'] & { revision: number }>;
   employees: OfficeEmployee[];
   asOf: string;

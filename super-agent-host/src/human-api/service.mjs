@@ -111,11 +111,17 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
     async organization({ tenantId }) {
       const org = await office.readOrganization(tenantId);
       const employees = await Promise.all(org.employees.map(async employee => profile(org, employee, await activity(tenantId, employee))));
-      return { tenant: companySummary(system.company(tenantId)), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
+      return { tenant: companySummary(system.company(tenantId), org.tenant), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
         departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
           return { departmentId: d.departmentId, name: d.name, router: members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null,
             executors: members.filter(e => e.role === 'executor' && e.employmentStatus === 'active'), inactiveMembers: members.filter(e => e.employmentStatus !== 'active') };
         }), unassignedOrInactiveEmployees: employees.filter(e => (e.role !== 'chief' && !e.departmentId) || e.employmentStatus !== 'active'), asOf: org.asOf };
+    },
+    async editCompany({ tenantId }, _q, { operationKey, expectedRevision, name, overview }) {
+      const record = system.company(tenantId);
+      const result = await officeCall('editCompany', tenantId, { operationKey, expectedRevision, name, overview });
+      events.invalidate(tenantId, ['overview','organization']);
+      return companySummary(record, result);
     },
     async employee({ tenantId, employeeId }) {
       const org = await office.readOrganization(tenantId);
@@ -164,7 +170,8 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
           sections.needsYou = section(needsYou, asOf);
         }
       }
-      return { tenant: companySummary(system.company(tenantId)), hostOnline: true, asOf, sections };
+      return { tenant: companySummary(system.company(tenantId), org.status === 'fulfilled' ? org.value.tenant : undefined),
+        hostOnline: true, asOf, sections };
     },
   };
 }

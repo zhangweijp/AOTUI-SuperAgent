@@ -1,4 +1,4 @@
-import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, EntityRef, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
+import type { AddExecutorInput, AppReleaseProof, EditCompanyInput, ChiefMessagesQuery, EntityRef, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
   ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { listChiefMessages, sendChiefMessage } from './chat.js';
 import { OfficeDb, requireOffice, text } from './database.js';
@@ -8,7 +8,7 @@ import { getEmployeeWork, grantCleanupRole, listAuditConversations, listTasks, o
 import type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
 import { emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeeOperation, type EmployeeOperation } from './employee-operations.js';
-import { addExecutor, getOrganization, provisionTenant } from './organization.js';
+import { addExecutor, editCompany, getOrganization, getTenant, provisionTenant } from './organization.js';
 import { officeSnapshot, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
   pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, workerActor,
@@ -26,6 +26,8 @@ export function officeOperations(options: OfficeServiceOptions) {
     close: () => db.close(),
     provisionTenant: (input: ProvisionTenantInput) => db.write(() => provisionTenant(db, options.spaceId, input)),
     addExecutor: (tenantId: string, input: AddExecutorInput) => db.write(() => addExecutor(db, tenantId, options.spaceId, input)),
+    readCompany: (tenantId: string) => db.read(() => getTenant(db, tenantId)),
+    editCompany: (tenantId: string, input: EditCompanyInput) => db.write(() => editCompany(db, tenantId, options.spaceId, input)),
     readOrganization: (tenantId: string) => db.read(() => getOrganization(db, tenantId)),
     configureInstallation: (binding: OfficeWorkerBinding) => db.write(() => {
       requireOffice(db.employee(binding.tenantId, binding.employeeId).space_id === options.spaceId,

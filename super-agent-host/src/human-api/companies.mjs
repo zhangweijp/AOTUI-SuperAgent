@@ -67,9 +67,12 @@ function employeeSeeds(allocation) {
   return seeds;
 }
 
-export function companySummary(record) {
-  return { tenantId: record.allocation.tenantId, name: record.input.name, overview: record.input.overview,
-    status: record.status === 'ready' ? 'active' : 'provisioning_incomplete', createdAt: record.createdAt };
+export function companySummary(record, metadata) {
+  const ready = record.status === 'ready';
+  const current = !ready ? record.input : metadata ?? { name: '公司资料暂不可读', overview: '' };
+  return { tenantId: record.allocation.tenantId, name: current.name, overview: current.overview,
+    status: ready ? 'active' : 'provisioning_incomplete', createdAt: record.createdAt,
+    ...(ready && Number.isSafeInteger(current.revision) && { revision: current.revision }) };
 }
 
 function progress(record) {
@@ -134,10 +137,15 @@ export function createCompanies({ store, office, vault, events }) {
 
   return {
     company,
-    bootstrap() {
+    async bootstrap() {
       const profiles = store.listModelProfiles().map(profile => publicProfile(profile, vault));
+      const companies = await Promise.all(store.listProvisionings(owner).map(async record => {
+        if (record.status !== 'ready') return companySummary(record);
+        try { return companySummary(record, await office.readCompany(record.allocation.tenantId)); }
+        catch { return companySummary(record); }
+      }));
       return { hostOnline: true, hasValidModelProfile: profiles.some(profile => profile.status === 'valid'),
-        supportsRoleModelProfileIds: true, modelProfiles: profiles, companies: store.listProvisionings(owner).map(companySummary), asOf: now() };
+        supportsRoleModelProfileIds: true, modelProfiles: profiles, companies, asOf: now() };
     },
     modelProfile(_p, _q, body) {
       const providerId = textField(body.providerId, 'provider ID', 100);

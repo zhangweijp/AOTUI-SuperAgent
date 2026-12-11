@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const GRANT_HISTORY = `
 CREATE TABLE revoked_installation_grants (
@@ -19,7 +19,8 @@ export const SCHEMA = `
 CREATE TABLE tenants (
   tenant_id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL,
-  overview TEXT NOT NULL
+  overview TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)
 ) STRICT;
 
 CREATE TABLE departments (
