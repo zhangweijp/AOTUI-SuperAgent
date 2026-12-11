@@ -185,6 +185,7 @@ export interface CursorPage<T> {
 | 组织架构 | `GET /api/v1/tenants/:tenantId/organization` | `getOrganization(tenantId, opts?)` | C0 只读；含离任/撤权态标注 | `A01` / `D05 §6` |
 | Owner 公司资料（组织增量） | `POST /api/v1/tenants/:tenantId/organization/company` | `editCompany(tenantId, input, opts?)` | 只更新名称和简介；当前 revision 与原 `operationKey` | `A01 §3.1` |
 | Owner 部门简介／员工资料（AD-023） | `POST /api/v1/tenants/:tenantId/organization/text` | `editOrganizationText(tenantId, input, opts?)` | 只更新普通资料；沿用资源 revision 与人类原操作键，不改权限 | `A01 §3` |
+| Owner 更换员工首次调用前的模型 | `POST /api/v1/tenants/:tenantId/organization/employees/:employeeId/initial-model` | `setInitialEmployeeModel(tenantId, employeeId, input, opts?)` | 仅已暂停、未发送、资源已释放的在职员工，保持暂停 | `H03` / `A01 §3` |
 | Owner 更正部门／员工名称 | `POST /api/v1/tenants/:tenantId/organization/names` | `renameOrganization(tenantId, input, opts?)` | 仅现行显示名；同资源 revision、原键原参 | `A01 §3` |
 | Owner 新增执行人（已有部门） | `POST /api/v1/tenants/:tenantId/organization/employees` | `addExecutor(tenantId, input, opts?)` | 固定 Executor 与现有两 App；原键原参恢复，已完成只回读原身份 | `A01 §3` |
 | Owner 新建部门及一名主管 | `POST /api/v1/tenants/:tenantId/organization/departments` | `createDepartment(tenantId, input, opts?)` | 复用持久分配及精确回执；不自动增员或授权旧数据 | `A01 §3` |
@@ -331,6 +332,7 @@ export interface HumanApiClient {
 ```ts
 export interface ModelProfileSummary {
   profileId: string;
+  configurationRevision?: number;
   label: string;
   providerId: string;
   modelId: string;
@@ -934,6 +936,8 @@ interface EditOrganizationTextInput {
 
 Tenant 取当前受信路径，主体只取已认证本机 Owner；跨租户、未知或离任对象不得写。仅变动当前普通文本，空值合法，最多 8192 UTF-8 字节。过期 revision 不推进，原键原参读原回执，原键变参冲突。错误回复不允许把草稿隐式套到另一资源。
 
+**Owner 在首个模型请求前更换员工配置。** `GET .../organization/employees/:employeeId` 的 `profile.initialModelControlRevision?: number` 只在当前员工依现有治理暂停、无模型发送记录或旧会话内容、实际资源已释放且没有未决恢复时出现；旧 Host 省略。现有 ModelProfile 摘要的 `configurationRevision?: number` 标识配置代次，只有已知版本且可用的现有配置可选。请求 `{operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision}`，成功 `{agentId,modelProfileId,controlRevision}`。原键原参先返回原回执，不重新改绑，即使其后已开跑或配置已失效；同键改参、过期配置或已经进入发送准入均拒绝。前端读取当前事实，保持暂停、不自动恢复。此路径不适用于已有模型请求的会话，不是热切换。
+
 **Owner 更正显示名称。** 仅 `OrganizationSnapshot.canRenameOrganization === true` 且目标有当前 revision 时显示入口，缺能力的旧 Host 没有写入口。仍用原部门/员工 ID；名称为去首尾空白后非空且至多 200 UTF‑8 字节的合法文本，不能带 ASCII 控制字节。这不是普通资料写入。Owner、作用域、版本与重放规则同上；刷新当前名称，不以旧回执显示旧名称。
 
 ```ts
@@ -984,6 +988,7 @@ export interface EmployeeInspectorResponse {
   /** C0 严格仅点亮 Profile / Tasks / Chat，不为 Desktop/Memory/Trace/Calendar 渲染空壳 */
   profile: EmployeeProfileSummary & {
     bioOrInstructionsSummary?: string | null;
+    initialModelControlRevision?: number;
     createdAt: IsoUtcString;
   };
   tasks: {
