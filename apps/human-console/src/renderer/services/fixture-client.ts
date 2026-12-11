@@ -18,6 +18,7 @@ import type {
   CompanySummary,
   CreateCompanyInput,
   CursorPage,
+  EditCompanyInput,
   EmployeeInspectorResponse,
   EmployeeProfileSummary,
   GovernanceHostSnapshot,
@@ -70,6 +71,7 @@ function nowIso(): string {
 function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
   const tenantId = 'tenant_northstar';
   const company: CompanySummary = {
+    revision: 1,
     tenantId,
     name: '北极星财税工作室',
     overview: '专注高准确度财务票据复核、异常差额排查与合规 SOP 沉淀。',
@@ -957,6 +959,7 @@ function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
 function makeTenantOrion(profile: ModelProfileSummary): TenantFixtureData {
   const tenantId = 'tenant_orion';
   const company: CompanySummary = {
+    revision: 1,
     tenantId,
     name: '猎户座研发运营中心',
     overview: '独立租户演练公司：验证多公司切换原子中断与零串数据隔离。',
@@ -1166,6 +1169,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     string,
     { inputHash: string; result: CompanyProvisioningResult }
   >();
+  private companyEdits = new Map<string, { intent: string; result: CompanySummary }>();
   private subscribers = new Map<string, Set<TenantEventHandlers>>();
   private seqByTenant = new Map<string, number>();
   private streamEpoch = 'fixture-epoch-1';
@@ -1309,6 +1313,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     const deptName = input.departmentName?.trim() || '核心业务部';
     const createdAt = nowIso();
     const company: CompanySummary = {
+      revision: 1,
       tenantId,
       name: input.name.trim(),
       overview: input.overview.trim(),
@@ -1936,6 +1941,32 @@ export class FixtureHumanApiClient implements HumanApiClient {
     }
     this.emitInvalidation(tenantId, ['tasks', 'overview']);
     return { ...detail, asOf: now };
+  }
+
+  async editCompany(tenantId: string, input: EditCompanyInput): Promise<CompanySummary> {
+    const data = this.getTenantOrThrow(tenantId);
+    const name = input.name.trim();
+    const overview = input.overview;
+    const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
+    if (!name || bytes(name) > 240 || bytes(overview) > 8192 || name.includes('\0') || overview.includes('\0')) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '公司名称或简介无效。' });
+    }
+    const key = JSON.stringify([tenantId, input.operationKey]);
+    const intent = JSON.stringify([input.expectedRevision, name, overview]);
+    const prior = this.companyEdits.get(key);
+    if (prior) {
+      if (prior.intent !== intent) throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
+      return { ...prior.result };
+    }
+    const { revision } = data.company;
+    if (revision === undefined || input.expectedRevision !== revision) {
+      throw new ApiClientError(409, { code: 'REVISION_CONFLICT', message: '公司资料已更新，请重新读取。' });
+    }
+    const changed = name !== data.company.name || overview !== data.company.overview;
+    if (changed) data.company = { ...data.company, name, overview, revision: revision + 1 };
+    this.companyEdits.set(key, { intent, result: data.company });
+    if (changed) this.emitInvalidation(tenantId, ['organization', 'overview']);
+    return { ...data.company };
   }
 
   async getOrganization(tenantId: string): Promise<OrganizationSnapshot> {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CreateCompanyInput } from '../src/renderer/contracts/api';
+import type { CreateCompanyInput, EditCompanyInput } from '../src/renderer/contracts/api';
 import { FixtureHumanApiClient } from '../src/renderer/services/fixture-client';
 import { ApiClientError, LocalHumanApiClient } from '../src/renderer/services/local-api-client';
 
@@ -105,6 +105,46 @@ describe('LocalHumanApiClient route parity & security', () => {
         conclusion: '已核对银行回单未发起',
       },
     });
+  });
+});
+
+describe('Company profile editing', () => {
+  it('sends the unchanged intent to the pinned company path on retry', async () => {
+    const source: EditCompanyInput = { operationKey: 'edit-original', expectedRevision: 3, name: '北辰', overview: '  # 原样保留\n' };
+    const calls: Array<[string, string | undefined, BodyInit | null | undefined]> = [];
+    const client = new LocalHumanApiClient('http://127.0.0.1:43120/api/v1', async (input, init) => {
+      calls.push([new URL(String(input)).pathname, init?.method, init?.body]);
+      if (calls.length === 1) throw new Error('Simulated missing reply');
+      return Response.json({ tenantId: 'original/company', revision: 4, name: source.name, overview: source.overview });
+    });
+    await expect(client.editCompany('original/company', source)).rejects.toMatchObject({ code: 'HOST_UNAVAILABLE' });
+    await expect(client.editCompany('original/company', source)).resolves.toMatchObject({ revision: 4 });
+    expect(calls).toEqual(Array.from({ length: 2 }, () => [
+      '/api/v1/tenants/original%2Fcompany/organization/company', 'POST', JSON.stringify(source),
+    ]));
+  });
+
+  it('keeps edits tenant-scoped, returns the original receipt, and rejects an old revision', async () => {
+    const fx = new FixtureHumanApiClient();
+    const { companies } = await fx.getBootstrapStatus();
+    const [first, other] = companies;
+    expect(first.revision).toBe(1);
+    const request = { operationKey: 'edit-same-key', expectedRevision: 1, name: '北辰', overview: '  # 初版\n' };
+    const receipt = await fx.editCompany(first.tenantId, request);
+    expect(receipt).toMatchObject({ revision: 2, overview: request.overview });
+    expect((await fx.getOrganization(other.tenantId)).tenant).toEqual(other);
+    const editedAgain = await fx.editCompany(first.tenantId, {
+      ...request, operationKey: 'later-edit', expectedRevision: 2, name: '北辰复核',
+    });
+    expect(editedAgain.revision).toBe(3);
+    await expect(fx.editCompany(first.tenantId, request)).resolves.toEqual(receipt);
+    await expect(fx.editCompany(first.tenantId, { ...request, name: '异参' }))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+    await expect(fx.editCompany(first.tenantId, { ...request, operationKey: 'new-stale-edit' }))
+      .rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect((await fx.getOrganization(first.tenantId)).tenant).toEqual(editedAgain);
+    expect((await fx.getCompanyOverview(first.tenantId)).tenant).toEqual(editedAgain);
+    expect((await fx.getBootstrapStatus()).companies.find((company) => company.tenantId === first.tenantId)).toEqual(editedAgain);
   });
 });
 

@@ -10,8 +10,10 @@ import type {
   ChiefMessagesQuery,
   CompanyOverviewResponse,
   CompanyProvisioningResult,
+  CompanySummary,
   CreateCompanyInput,
   CursorPage,
+  EditCompanyInput,
   EmployeeInspectorResponse,
   GovernanceHostSnapshot,
   GrantCleanupRoleInput,
@@ -372,6 +374,14 @@ export class LocalHumanApiClient implements HumanApiClient {
       undefined,
       opts,
     );
+  }
+
+  editCompany(
+    tenantId: string,
+    input: EditCompanyInput,
+    opts?: RequestOptions,
+  ): Promise<CompanySummary> {
+    return this.requestJson('POST', `/tenants/${encodeURIComponent(tenantId)}/organization/company`, input, opts);
   }
 
   getEmployeeInspector(

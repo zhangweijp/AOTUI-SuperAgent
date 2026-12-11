@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, MessageCircle } from 'lucide-react';
-import type { EmployeeProfileSummary } from '../../contracts/api';
+import type { CompanySummary, EditCompanyInput, EmployeeProfileSummary } from '../../contracts/api';
 import {
   describeBlockingReason,
   describeHostStatus,
@@ -10,7 +10,8 @@ import {
 } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
 import { useUiStore } from '../../stores/ui-preferences';
-import { GlassToolbar, SegmentedControl } from '../../components/glass';
+import { GlassButton, GlassSurface, GlassToolbar, SegmentedControl } from '../../components/glass';
+import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import {
   AvatarMonogram,
   BlockingReasonBadge,
@@ -21,8 +22,7 @@ import {
 } from '../../components/status/StatusBadges';
 
 /**
- * 团队与员工档案（C0 只读 + 策略 A 零空壳）：
- * 仅展示 档案 / 任务 / 会话 三个真实 C0 分区。
+ * 团队与员工档案只读。支持当前版本的 Host 可由 Owner 单独更新公司名称和简介。
  */
 export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
   const { client, getTenantSignal } = useAppRuntime();
@@ -33,6 +33,7 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
   const setActiveTab = useUiStore((s) => s.setActiveTab);
 
   const [inspectorTab, setInspectorTab] = useState<'profile' | 'tasks' | 'chat'>('profile');
+  const [companyEditor, setCompanyEditor] = useState<(CompanySummary & { revision: number }) | null>(null);
 
   const orgQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, 'organization'),
@@ -41,6 +42,11 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
       client!.getOrganization(tenantId, { signal: signal ?? getTenantSignal() }),
   });
 
+  const currentCompany = orgQuery.isSuccess ? orgQuery.data.tenant : null;
+  const revision = currentCompany?.revision;
+  const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
+    typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0 ? { ...currentCompany, revision } : null;
+  const otherCompanyDraft = Boolean(companyEditor && companyEditor.tenantId !== tenantId);
   const activeEmployeeId = selectedEmployeeId ?? orgQuery.data?.chief?.employeeId ?? null;
 
   const inspectorQuery = useQuery({
@@ -63,14 +69,26 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
           className="titlebar-drag border-b px-4 pt-3.5 pb-3"
           style={{ borderColor: 'var(--canvas-hairline)' }}
         >
-          <h1 className="font-display text-[17px] font-semibold tracking-[-0.02em]">团队</h1>
-          {orgQuery.data && (
-            <p
-              className="mt-1 line-clamp-2 text-[12px] leading-relaxed"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {orgQuery.data.tenant.overview}
-            </p>
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="font-display text-[17px] font-semibold tracking-[-0.02em]">团队</h1>
+            {editableCompany && (
+              <GlassButton
+                variant="ghost"
+                size="sm"
+                className="titlebar-no-drag"
+                disabled={otherCompanyDraft}
+                title={otherCompanyDraft ? '请切回原公司处理尚未结束的编辑。' : undefined}
+                onClick={() => setCompanyEditor((open) => open ?? editableCompany)}
+              >
+                编辑公司资料
+              </GlassButton>
+            )}
+          </div>
+          {currentCompany && (
+            <div className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              <p className="truncate">{currentCompany.name}</p>
+              {currentCompany.overview && <p className="line-clamp-2">{currentCompany.overview}</p>}
+            </div>
           )}
         </div>
 
@@ -402,9 +420,125 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
           )}
         </div>
       </section>
+      {companyEditor && (
+        <CompanyProfileEditor
+          company={companyEditor}
+          visible={companyEditor.tenantId === tenantId}
+          currentRevision={editableCompany?.revision}
+          onClose={() => setCompanyEditor(null)}
+        />
+      )}
     </div>
   );
 };
+
+function CompanyProfileEditor({
+  company,
+  visible,
+  currentRevision,
+  onClose,
+}: {
+  company: CompanySummary & { revision: number };
+  visible: boolean;
+  currentRevision?: number;
+  onClose: () => void;
+}) {
+  const { client } = useAppRuntime();
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(company.name);
+  const [overview, setOverview] = useState(company.overview);
+  const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const attempt = useRef<EditCompanyInput | null>(null);
+
+  const refreshCompany = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['system', 'bootstrap-status'] }),
+    queryClient.invalidateQueries({ queryKey: tenantQueryKey(company.tenantId, 'organization') }),
+    queryClient.invalidateQueries({ queryKey: tenantQueryKey(company.tenantId, 'overview') }),
+  ]);
+  const save = useMutation({
+    mutationFn: (input: EditCompanyInput) => {
+      if (!client || useUiStore.getState().activeTenantId !== company.tenantId) {
+        throw new Error('请切回正在编辑的公司。');
+      }
+      return client.editCompany(company.tenantId, input);
+    },
+    onSuccess: async () => {
+      await refreshCompany();
+      onClose();
+    },
+    onError: (cause) => {
+      if (cause instanceof ApiClientError) {
+        if (cause.code === 'REVISION_CONFLICT' || cause.code === 'IDEMPOTENCY_CONFLICT') setConflict(true);
+        if (cause.code === 'VALIDATION_ERROR') attempt.current = null;
+      }
+      setError(cause instanceof Error ? cause.message : '保存结果未确认。可按原参数重新提交。');
+    },
+  });
+
+  if (!visible) return null;
+
+  const available = currentRevision !== undefined && Boolean(client);
+  const locked = attempt.current !== null;
+  const refreshRequired = conflict || (available && !locked && currentRevision !== company.revision);
+  const trimmedName = name.trim();
+  const changed = trimmedName !== company.name || overview !== company.overview;
+  const canSave = available && !refreshRequired && (locked || Boolean(trimmedName && changed)) && !save.isPending;
+
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="company-editor-title"
+      className="modal-scrim fixed inset-0 z-50 flex items-center justify-center p-6">
+      <GlassSurface variant="sheet" className="w-full max-w-[480px] p-6">
+        <h2 id="company-editor-title" className="font-display text-[17px] font-semibold">编辑公司资料</h2>
+        <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>{company.name}</p>
+        <form className="mt-4 space-y-3.5" onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSave) return;
+          setError(null);
+          save.mutate(attempt.current ??= {
+            operationKey: createOperationKey(), expectedRevision: company.revision, name: trimmedName, overview,
+          });
+        }}>
+          <div>
+            <label htmlFor="company-editor-name" className="mb-1 block text-[12px] font-medium">公司名称</label>
+            <input id="company-editor-name" required value={name} autoComplete="off"
+              disabled={locked || refreshRequired || !available} onChange={(event) => setName(event.currentTarget.value)}
+              className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60" />
+          </div>
+          <div>
+            <label htmlFor="company-editor-overview" className="mb-1 block text-[12px] font-medium">公司简介</label>
+            <textarea id="company-editor-overview" rows={4} value={overview}
+              disabled={locked || refreshRequired || !available} onChange={(event) => setOverview(event.currentTarget.value)}
+              className="apple-input w-full resize-y px-3 py-2 text-[13px] disabled:opacity-60" />
+          </div>
+          {refreshRequired ? (
+            <p role="alert" className="text-[12px]" style={{ color: 'var(--state-danger)' }}>
+              公司资料已变更。请重新读取，再决定要改哪里。
+            </p>
+          ) : !available ? (
+            <p role="status" className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+              当前公司资料不可读，已保留输入，暂不能保存。
+            </p>
+          ) : error && (
+            <p role="alert" className="text-[12px]" style={{ color: 'var(--state-danger)' }}>{error}</p>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <GlassButton type="button" variant="ghost" onClick={onClose} disabled={save.isPending}>关闭</GlassButton>
+            {refreshRequired ? (
+              <GlassButton type="button" variant="prominent" onClick={() => {
+                void refreshCompany().then(onClose);
+              }}>重新读取资料</GlassButton>
+            ) : (
+              <GlassButton type="submit" variant="prominent" disabled={!canSave}>
+                {save.isPending ? '保存中…' : locked ? '按原参数重试' : '保存'}
+              </GlassButton>
+            )}
+          </div>
+        </form>
+      </GlassSurface>
+    </div>
+  );
+}
 
 const EmployeeListButton: React.FC<{
   employee: EmployeeProfileSummary;

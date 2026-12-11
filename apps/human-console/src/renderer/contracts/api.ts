@@ -138,6 +138,7 @@ export interface CompanySummary {
   tenantId: string;
   name: string;
   overview: string;
+  revision?: number;
   status: 'active' | 'provisioning_incomplete';
   createdAt: IsoUtcString;
 }
@@ -187,6 +188,13 @@ export interface CreateCompanyInput {
     executor: string;
   };
   departmentName?: string;
+}
+
+export interface EditCompanyInput {
+  operationKey: string;
+  expectedRevision: number;
+  name: string;
+  overview: string;
 }
 
 export interface CompanyProvisioningResult {
@@ -970,6 +978,11 @@ export interface HumanApiClient {
     tenantId: string,
     opts?: RequestOptions,
   ): Promise<OrganizationSnapshot>;
+  editCompany(
+    tenantId: string,
+    input: EditCompanyInput,
+    opts?: RequestOptions,
+  ): Promise<CompanySummary>;
   getEmployeeInspector(
     tenantId: string,
     employeeId: string,
