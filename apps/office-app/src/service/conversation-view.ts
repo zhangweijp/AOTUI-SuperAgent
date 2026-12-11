@@ -1,7 +1,8 @@
 import type { EntityRef } from '../contracts.js';
+import { channelScope, isChannelConversation } from './channels.js';
 import { otherEmployee } from './chat.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, requireOffice } from './database.js';
-import { getConversation, getMessage, visibleLinks, type MessageRow } from './read-model.js';
+import { getConversation, getVisibleMessage, visibleLinks, type MessageRow } from './read-model.js';
 
 export interface ConversationWindow {
   history: readonly number[];
@@ -22,19 +23,21 @@ export function extendConversation(db: OfficeDb, actor: EmployeeRow, conversatio
   anchor: EntityRef, direction: 'before' | 'after' | 'around', count = RECENT): ConversationWindow & { capacityLimited: boolean } {
   const tenantId = actor.tenant_id;
   const principal = employeePrincipal(actor.employee_id);
-  const conversation = getConversation(db, tenantId, conversationId, principal);
+  const room = isChannelConversation(db,tenantId,conversationId) ? channelScope(db,tenantId,conversationId,principal) : null;
+  if (!room) getConversation(db,tenantId,conversationId,principal);
+  const start=room?.readFromSeq??1;
   requireOffice(anchor.entity_type === 'message', 'NOT_FOUND', 'The anchor is unavailable.');
-  const chosen = getMessage(db, tenantId, anchor.id, principal);
+  const chosen = getVisibleMessage(db, tenantId, anchor.id, principal);
   requireOffice(chosen.conversation_id === conversationId, 'NOT_FOUND', 'The anchor is unavailable.');
   requireOffice(Number.isSafeInteger(count) && count >= 1 && count <= 20, 'INVALID_INPUT', 'Load 1–20 messages at a time.');
-  const base = 'SELECT seq FROM messages WHERE tenant_id = ? AND conversation_id = ?';
+  const base = 'SELECT seq FROM messages WHERE tenant_id = ? AND conversation_id = ? AND seq >= ?';
   const requested = direction === 'around' ? db.all<{ seq: number }>(
-    base + ' AND seq BETWEEN ? AND ? ORDER BY seq', tenantId, conversationId, chosen.seq - 2, chosen.seq + 2) :
+    base + ' AND seq BETWEEN ? AND ? ORDER BY seq', tenantId, conversationId, start, chosen.seq - 2, chosen.seq + 2) :
     db.all<{ seq: number }>(base + (direction === 'before' ? ' AND seq < ? ORDER BY seq DESC LIMIT ?' : ' AND seq > ? ORDER BY seq LIMIT ?'),
-      tenantId, conversationId, chosen.seq, count);
+      tenantId, conversationId, start, chosen.seq, count);
   const read = lastRead(db, tenantId, conversationId, principal);
-  const recent = new Set(db.all<{ seq: number }>(base + ' ORDER BY seq DESC LIMIT ?', tenantId, conversationId, RECENT).map(message => message.seq));
-  const selected = new Set(window.history);
+  const recent = new Set(db.all<{ seq: number }>(base + ' ORDER BY seq DESC LIMIT ?', tenantId, conversationId, start, RECENT).map(message => message.seq));
+  const selected = new Set(window.history.filter(seq=>seq>=start));
   function addHistory(seq: number): boolean {
     if (selected.has(seq)) return true;
     if (selected.size >= CAPACITY - RECENT) {
@@ -59,16 +62,18 @@ export function extendConversation(db: OfficeDb, actor: EmployeeRow, conversatio
 export function conversationView(db: OfficeDb, actor: EmployeeRow, id: string, window: ConversationWindow) {
   const tenantId = actor.tenant_id;
   const principal = employeePrincipal(actor.employee_id);
-  const conversation = getConversation(db, tenantId, id, principal);
-  const counterpartId = otherEmployee(conversation, principal);
+  const room = isChannelConversation(db,tenantId,id) ? channelScope(db,tenantId,id,principal) : null;
+  const conversation = room ?? getConversation(db, tenantId, id, principal);
+  const start = room?.readFromSeq ?? 1;
+  const counterpartId = room ? null : otherEmployee(getConversation(db,tenantId,id,principal), principal);
   const counterpart = counterpartId === null ? null : db.employee(tenantId, counterpartId, false);
-  const last = lastRead(db, tenantId, id, principal);
-  const base = 'SELECT * FROM messages WHERE tenant_id = ? AND conversation_id = ?';
-  const recent = db.all<MessageRow>(base + ' ORDER BY seq DESC LIMIT ?', tenantId, id, RECENT).reverse();
+  const last = Math.max(start-1,lastRead(db, tenantId, id, principal));
+  const base = 'SELECT * FROM messages WHERE tenant_id = ? AND conversation_id = ? AND seq >= ?';
+  const recent = db.all<MessageRow>(base + ' ORDER BY seq DESC LIMIT ?', tenantId, id, start, RECENT).reverse();
   requireOffice(window.history.length <= CAPACITY - RECENT && window.history.every(seq => Number.isSafeInteger(seq) && seq > 0),
     'INVALID_OBSERVATION', 'The history window is invalid.');
   const history = window.history.length === 0 ? [] : db.all<MessageRow>(
-    base + ' AND seq IN (' + window.history.map(() => '?').join(', ') + ') ORDER BY seq', tenantId, id, ...window.history);
+    base + ' AND seq IN (' + window.history.map(() => '?').join(', ') + ') ORDER BY seq', tenantId, id, start, ...window.history);
   const visible = [...new Map([...recent, ...history].map(row => [row.seq, row])).values()].sort((left, right) => left.seq - right.seq);
   const firstUnseen = db.get<{ first: number | null }>(`SELECT MIN(seq) AS first FROM messages WHERE tenant_id = ?
     AND conversation_id = ? AND seq > ? AND author <> ?${visible.length ? ' AND seq NOT IN (' + visible.map(() => '?').join(', ') + ')' : ''}`,
@@ -77,7 +82,7 @@ export function conversationView(db: OfficeDb, actor: EmployeeRow, id: string, w
     'SELECT COUNT(*) AS count FROM messages WHERE tenant_id = ? AND conversation_id = ? AND seq > ? AND author <> ?',
     tenantId, id, last, principal)?.count ?? 0;
   const recentSeq = new Set(recent.map(message => message.seq));
-  const deliveries = counterpartId === null && visible.length ? db.all<{
+  const deliveries = !room && counterpartId === null && visible.length ? db.all<{
     messageId: string; taskId: string; title: string; receiptId: string; terminalRevision: number;
   }>(`SELECT d.delivered_message_id AS messageId, d.root_task_id AS taskId, t.title, d.receipt_id AS receiptId,
     d.terminal_revision AS terminalRevision
@@ -86,11 +91,17 @@ export function conversationView(db: OfficeDb, actor: EmployeeRow, id: string, w
       AND d.delivered_message_id IN (${visible.map(() => '?').join(', ')})`,
   tenantId, HUMAN, ...visible.map(message => message.message_id)) : [];
   const deliveryByMessage = new Map(deliveries.map(delivery => [delivery.messageId, delivery]));
+  const threads = room?.kind === 'channel' && visible.length ? db.all<{root_message_id:string;conversation_id:string}>(
+    'SELECT root_message_id,conversation_id FROM conversations WHERE tenant_id=? AND channel_id=? AND root_message_id IN (' +
+      visible.map(()=>'?').join(',')+')',tenantId,id,...visible.map(row=>row.message_id)) : [];
+  const threadsByRoot = new Map(threads.map(thread=>[thread.root_message_id,thread.conversation_id]));
+  const root = room?.kind === 'thread' ? getVisibleMessage(db,tenantId,room.root_message_id,principal) : null;
   const messages = visible.map(row => {
     const quote = row.quoted_context === null ? null : JSON.parse(row.quoted_context) as { sourceLabel: string; excerpt: string };
     return {
       target: { entity_type: 'message' as const, id: row.message_id },
-      seq: row.seq,
+      seq: row.seq - start + 1,
+      ...(threadsByRoot.has(row.message_id) && {thread:{entity_type:'thread' as const,id:threadsByRoot.get(row.message_id)!}}),
       author: row.author === HUMAN ? 'Owner' : db.employee(tenantId, row.author.slice('employee:'.length), false).name,
       rootSource: actor.role === 'chief' && row.author === HUMAN,
       content: row.content,
@@ -104,11 +115,16 @@ export function conversationView(db: OfficeDb, actor: EmployeeRow, id: string, w
   });
   return {
     conversationId: id,
-    name: counterpart?.name ?? 'Owner',
+    name: room ? room.displayTitle + (room.kind==='thread'?' · Thread':'') : counterpart?.name ?? 'Owner',
+    ...(room && {room: {kind:room.kind, description:room.description, readFromSeq:room.readFromSeq,
+      subscribed:db.get<{subscribed:number}>('SELECT subscribed FROM read_states WHERE tenant_id=? AND conversation_id=? AND principal=?',
+        tenantId,id,principal)?.subscribed===1,
+      ...(root && {root:{target:{entity_type:'message' as const,id:root.message_id},content:root.content}}),
+    }}),
     canSend: counterpart === null || counterpart.active === 1,
     lastReadSeq: last,
     observedContiguousSeq: firstUnseen - 1,
-    total: conversation.last_seq,
+    total: Math.max(0,conversation.last_seq - start + 1),
     unread,
     messages,
   };

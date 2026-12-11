@@ -1,12 +1,13 @@
-import type { EntityRef, EntityType, KnowledgeRef, OfficeRef, ReminderRef } from '../contracts.js';
+import type { ChannelRef, EntityRef, EntityType, KnowledgeRef, OfficeRef, ReminderRef } from '../contracts.js';
 import { ownReminders, readReminder, type ReminderView } from './calendar.js';
 import { cancellationAction, cancellationDetail } from './cleanup.js';
 import { otherEmployee } from './chat.js';
+import { channelScope, isChannelConversation } from './channels.js';
 import { conversationView, emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeePrincipal, HUMAN, OfficeError, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 import { readKnowledge, visibleKnowledge, type KnowledgeView } from './knowledge.js';
 import { getDepartment, myRole, organizationDetail } from './organization.js';
-import { assertReference, deliveryReceipt, getConversation, getMessage, getTask, isTerminal,
+import { assertReference, deliveryReceipt, getConversation, getVisibleMessage, getTask, isTerminal,
   type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
 import { awaitsSubmission, observation, taskCommands, taskDetail } from './tasks.js';
 
@@ -14,12 +15,12 @@ export interface SearchInput {
   query?: string;
   entityTypes?: readonly OfficeRef['entity_type'][];
   scope?: 'all' | 'mine' | 'department' | 'actionable' | 'unread';
-  within?: EntityRef;
+  within?: EntityRef | ChannelRef;
   operationKey?: string;
 }
 
 export interface SearchNavigation { generation: string; visible: number; input: SearchInput; targetReminderId?: string }
-export interface DetailNavigation { ref: EntityRef | KnowledgeRef; window?: ConversationWindow }
+export interface DetailNavigation { ref: EntityRef | KnowledgeRef | ChannelRef; window?: ConversationWindow }
 export interface Navigation {
   search?: SearchNavigation;
   details: readonly DetailNavigation[];
@@ -226,12 +227,22 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
   const scope = input.scope ?? (input.query === undefined && input.entityTypes === undefined && input.within === undefined ? 'actionable' : 'all');
   requireOffice(['all', 'mine', 'department', 'actionable', 'unread'].includes(scope), 'INVALID_INPUT', 'Choose an available search scope.');
   const enabledTypes: readonly OfficeRef['entity_type'][] = [...types, ...(db.calendarEnabled ? ['reminder' as const] : []),
-    ...(db.knowledgeEnabled ? ['knowledge' as const] : [])];
+    ...(db.knowledgeEnabled ? ['knowledge' as const] : []), ...(db.channelsEnabled ? ['channel' as const,'thread' as const] : [])];
   const selected = input.entityTypes ?? enabledTypes;
   requireOffice(selected.every(type => enabledTypes.includes(type)), 'INVALID_INPUT', 'Choose only enabled Office entity types.');
   if (input.within) {
-    requireOffice(input.within.entity_type === 'dm', 'NOT_FOUND', 'The requested conversation is unavailable.');
-    getConversation(db, tenantId, input.within.id, principal);
+    const within=input.within;
+    if (within.entity_type==='channel' || within.entity_type==='thread') {
+      try { channelScope(db,tenantId,within.id,principal,within.entity_type); }
+      catch (error) {
+        if (!(error instanceof OfficeError) || error.code!=='NOT_FOUND') throw error;
+        // A revoked scope clears only its search, not the rest of the Office.
+        return {generation,items:[],total:0,receipt:null};
+      }
+    } else {
+      requireOffice(within.entity_type==='dm','NOT_FOUND','The requested conversation is unavailable.');
+      getConversation(db,tenantId,within.id,principal);
+    }
   }
   const items: ResultItem<OfficeRef>[] = [];
   const matches = (...values: (string | null | undefined)[]) => values.some(value => value?.toLowerCase().includes(query));
@@ -291,6 +302,29 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
       }
     }
   }
+  if (db.channelsEnabled && (scope==='all' || scope==='mine' || scope==='unread') && input.within?.entity_type!=='dm' &&
+    selected.some(type=>type==='channel'||type==='thread'||type==='message')) {
+    const groups=db.all<{conversation_id:string}>(`SELECT c.conversation_id FROM channel_members m JOIN conversations c
+      ON c.tenant_id=m.tenant_id AND (c.conversation_id=m.channel_id OR c.channel_id=m.channel_id)
+      WHERE m.tenant_id=? AND m.employee_id=? AND (? IS NULL OR c.conversation_id=?)
+      ORDER BY c.updated_at DESC,c.conversation_id`,tenantId,actor.employee_id,input.within?.id??null,input.within?.id??null);
+    for(const item of groups) {
+      let room;
+      try { room=channelScope(db,tenantId,item.conversation_id,principal); }
+      catch(error) { if(error instanceof OfficeError && error.code==='NOT_FOUND') continue; throw error; }
+      const last=db.get<{last_read_seq:number}>('SELECT last_read_seq FROM read_states WHERE tenant_id=? AND conversation_id=? AND principal=?',
+        tenantId,room.conversation_id,principal)?.last_read_seq??0;
+      const unread = scope==='unread';
+      const queried = db.all<MessageRow>(`SELECT * FROM messages WHERE tenant_id=? AND conversation_id=? AND seq>=?
+        AND (?='' OR instr(lower(content),?)>0) AND (?=0 OR (seq>? AND author<>?))
+        ORDER BY seq ${unread?'ASC':'DESC'}`,tenantId,room.conversation_id,room.readFromSeq,query,query,Number(unread),last,principal);
+      if (selected.includes(room.kind) && matches(room.displayTitle,room.description) && (!unread||queried.length)) items.push({
+        ref:{entity_type:room.kind,id:room.conversation_id},label:room.displayTitle,summary:room.kind==='thread'?'Private thread':'Private channel',
+      });
+      if (selected.includes('message')) items.push(...queried.map(message=>({ref:ref('message',message.message_id),
+        label:room.displayTitle+' · message',summary:teaser(message.content)})));
+    }
+  }
   return { generation, items: items.slice(0, visible), total: items.length, receipt: null };
 }
 
@@ -303,12 +337,18 @@ export function openDetail(db: OfficeDb, actor: EmployeeRow, target: OfficeRef, 
     readKnowledge(db, actor, target.id);
     return { ref: target };
   }
-  assertReference(db, actor.tenant_id, employeePrincipal(actor.employee_id), target);
-  if (target.entity_type === 'message') {
-    const message = getMessage(db, actor.tenant_id, target.id, employeePrincipal(actor.employee_id));
-    const previous = existing.find(item => item.ref.entity_type === 'dm' && item.ref.id === message.conversation_id);
-    const window = extendConversation(db, actor, message.conversation_id, previous?.window ?? emptyWindow, target, 'around');
-    return { ref: ref('dm', message.conversation_id), window };
+  const principal=employeePrincipal(actor.employee_id);
+  if(target.entity_type==='channel'||target.entity_type==='thread') channelScope(db,actor.tenant_id,target.id,principal,target.entity_type);
+  else {
+    assertReference(db, actor.tenant_id, principal, target as EntityRef);
+    if (target.entity_type === 'message') {
+      const message = getVisibleMessage(db, actor.tenant_id, target.id, principal);
+      const kind = isChannelConversation(db,actor.tenant_id,message.conversation_id)
+        ? channelScope(db,actor.tenant_id,message.conversation_id,principal).kind : 'dm';
+      const previous = existing.find(item => item.ref.entity_type === kind && item.ref.id === message.conversation_id);
+      const window = extendConversation(db, actor, message.conversation_id, previous?.window ?? emptyWindow, target, 'around');
+      return { ref: {entity_type:kind,id:message.conversation_id}, window };
+    }
   }
   return existing.find(item => item.ref.entity_type === target.entity_type && item.ref.id === target.id) ?? { ref: target };
 }
@@ -318,8 +358,11 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
   const principal = employeePrincipal(actor.employee_id);
   try {
     if (target.entity_type === 'knowledge') return { kind: 'knowledge' as const, target, view: readKnowledge(db, actor, target.id) };
-    if (target.entity_type === 'dm') return { kind: 'dm' as const, target,
-      view: conversationView(db, actor, target.id, navigation.window ?? emptyWindow) };
+    if (target.entity_type === 'dm' || target.entity_type === 'channel' || target.entity_type === 'thread') {
+      if (target.entity_type !== 'dm') channelScope(db,actor.tenant_id,target.id,principal,target.entity_type);
+      else getConversation(db,actor.tenant_id,target.id,principal);
+      return { kind: 'dm' as const, target, view: conversationView(db, actor, target.id, navigation.window ?? emptyWindow) };
+    }
     if (target.entity_type === 'task') {
       const row = getTask(db, actor.tenant_id, target.id);
       const { asOf: _asOf, ...view } = taskDetail(db, row, principal, true);
@@ -332,7 +375,7 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
         cleanupAction: cancellationAction(db, row, principal) ?? null,
         cancellation: cancellationDetail(db, row, principal) };
     }
-    return { kind: 'organization' as const, target, view: organizationDetail(db, actor, target) };
+    return { kind: 'organization' as const, target, view: organizationDetail(db, actor, target as EntityRef) };
   } catch (error) {
     if (error instanceof OfficeError && error.code === 'NOT_FOUND') return { kind: 'unavailable' as const, target };
     throw error;

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { openSync, closeSync, writeFileSync, fsyncSync, renameSync, unlinkSync, lstatSync } from 'node:fs';
+import { constants, fstatSync, openSync, closeSync, readSync, writeFileSync, fsyncSync, renameSync, unlinkSync, lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openOfficeService } from '@aotui/office-app/service';
@@ -25,8 +25,24 @@ function publishDescriptor(path, connection) {
   };
 }
 
+function loadPrivateChannels(path) {
+  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try {
+    const stat=fstatSync(fd);
+    if(!stat.isFile() || stat.uid!==process.getuid() || (stat.mode&0o077) || stat.size>256*1024)
+      throw Object.assign(Error('Use an Owner-controlled private channel configuration.'),{code:'INVALID_CHANNEL_CONFIG'});
+    const bytes=Buffer.alloc(256*1024+1);
+    const size=readSync(fd,bytes,0,bytes.length,0);
+    if(size!==stat.size) throw Object.assign(Error('The private channel configuration changed while being read.'),{code:'INVALID_CHANNEL_CONFIG'});
+    const entries=JSON.parse(bytes.subarray(0,size).toString('utf8'));
+    if(!Array.isArray(entries) || entries.length>40)
+      throw Object.assign(Error('Use an array of private channel seeds.'),{code:'INVALID_CHANNEL_CONFIG'});
+    return entries;
+  } finally {closeSync(fd);}
+}
+
 async function run() {
-  const { values } = parseArgs({ options: { 'data-dir': { type: 'string' }, descriptor: { type: 'string' }, 'free-model-test': { type: 'boolean' }, 'office-calendar': { type: 'boolean' }, 'office-knowledge': { type: 'boolean' } } });
+  const { values } = parseArgs({ options: { 'data-dir': { type: 'string' }, descriptor: { type: 'string' }, 'free-model-test': { type: 'boolean' }, 'office-calendar': { type: 'boolean' }, 'office-knowledge': { type: 'boolean' }, 'office-channels': { type: 'string' } } });
   const root = values['data-dir'];
   let store, office, scheduler, endpoint, removeDescriptor;
   let stop;
@@ -38,8 +54,10 @@ async function run() {
   try {
     store = await openHostFromParent(root);
     const vault = modelKeyFiles(root);
+    const channels=values['office-channels'] === undefined ? undefined : loadPrivateChannels(values['office-channels']);
     office = await openOfficeService({ dbPath: join(root, 'office.sqlite'), spaceId: store.spaceId, hostEpoch: store.hostEpoch, launchId: store.launchId,
-      ...(values['office-calendar'] && { calendarEnabled: true }), ...(values['office-knowledge'] && { knowledgeEnabled: true }) });
+      ...(values['office-calendar'] && { calendarEnabled: true }), ...(values['office-knowledge'] && { knowledgeEnabled: true }),
+      ...(channels && { channelsEnabled: true, channelSeeds: channels }) });
     const events = new TenantEvents();
     scheduler = createScheduler({ store, office, events, vault, root, freeModelsOnly: values['free-model-test'] === true });
     const api = createHumanService({ store, office, events, vault, scheduler });

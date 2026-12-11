@@ -12,7 +12,7 @@ function localPath(input) {
 
 export async function launchDesktop(args = process.argv.slice(2)) {
   if (process.versions.node.split('.')[0] !== '24') throw new Error('This desktop requires the bundled Node 24 runtime.');
-  const { values } = parseArgs({ args, options: { 'data-dir': { type: 'string' }, descriptor: { type: 'string' }, 'free-model-test': { type: 'boolean' }, 'office-calendar': { type: 'boolean' }, 'office-knowledge': { type: 'boolean' } } });
+  const { values } = parseArgs({ args, options: { 'data-dir': { type: 'string' }, descriptor: { type: 'string' }, 'free-model-test': { type: 'boolean' }, 'office-calendar': { type: 'boolean' }, 'office-knowledge': { type: 'boolean' }, 'office-channels': { type: 'string' } } });
   const inputRoot = localPath(values['data-dir']);
   const descriptor = localPath(values.descriptor);
   const parent = dirname(inputRoot);
@@ -25,6 +25,7 @@ export async function launchDesktop(args = process.argv.slice(2)) {
   if (values['free-model-test']) childArgs.push('--free-model-test');
   if (values['office-calendar']) childArgs.push('--office-calendar');
   if (values['office-knowledge']) childArgs.push('--office-knowledge');
+  if (values['office-channels'] !== undefined) childArgs.push('--office-channels',localPath(values['office-channels']));
   const childEnv = Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','TZ'].flatMap(k => typeof process.env[k] === 'string' ? [[k, process.env[k]]] : []));
   const worker = startHostProcess({ root, entry: fileURLToPath(new URL('./daemon.mjs', import.meta.url)), args: childArgs, env: childEnv });
   const stop = () => { if (worker.child.connected) worker.child.send({ type: 'aotui.shutdown' }, () => {}); };

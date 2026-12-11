@@ -88,7 +88,7 @@ export function listAuditConversations(db: OfficeDb, tenantId: string, query: Au
   text(search, 'conversation query', 256, true);
   const scope = digest(JSON.stringify(['audit', tenantId, search]));
   const anchor = parseCursor(scope, query.cursor);
-  const rows = db.all<ConversationRow>(`SELECT c.* FROM conversations c WHERE c.tenant_id = ? AND
+  const rows = db.all<ConversationRow>(`SELECT c.* FROM conversations c WHERE c.tenant_id = ? AND c.participant_a IS NOT NULL AND
     (? = '' OR EXISTS (SELECT 1 FROM employees e WHERE e.tenant_id = c.tenant_id
       AND 'employee:' || e.employee_id IN (c.participant_a, c.participant_b) AND instr(lower(e.name), lower(?)) > 0)
       OR EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id = c.tenant_id AND m.conversation_id = c.conversation_id

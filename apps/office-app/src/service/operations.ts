@@ -1,7 +1,8 @@
-import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
+import type { PrivateChannelSeed, AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
   ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { dueReminderIsCurrent, expireReminders } from './calendar.js';
 import { listChiefMessages, sendChiefMessage } from './chat.js';
+import { configurePrivateChannels } from './channels.js';
 import { OfficeDb, requireOffice, text } from './database.js';
 import { getEmployeeWork, grantCleanupRole, listAuditConversations, listTasks, overviewTasks, readAuditMessages, readTask,
   recordHumanVerification, revokeCleanupRole, submitAuthorizedCleanupAction,
@@ -22,7 +23,8 @@ export function officeOperations(options: OfficeServiceOptions) {
   text(options.launchId, 'Host launch');
   requireOffice(Number.isSafeInteger(options.hostEpoch) && options.hostEpoch > 0,
     'INVALID_INPUT', 'Office requires a trusted positive Host epoch.');
-  const db = new OfficeDb(options.dbPath, Date.now, options.calendarEnabled === true, options.knowledgeEnabled === true);
+  const db = new OfficeDb(options.dbPath, Date.now, options.calendarEnabled === true, options.knowledgeEnabled === true, options.channelsEnabled === true,
+    options.channelSeeds === undefined ? undefined : db=>configurePrivateChannels(db,options.spaceId,options.channelSeeds!));
   return {
     ready: () => true,
     close: () => db.close(),
@@ -31,6 +33,7 @@ export function officeOperations(options: OfficeServiceOptions) {
     readAddedExecutor: (tenantId: string, input: AddExecutorInput) => db.read(() => readAddedExecutor(db, tenantId, options.spaceId, input)),
     addDepartment: (tenantId: string, input: CreateDepartmentInput) => db.write(() => addDepartment(db, tenantId, options.spaceId, input)),
     readAddedDepartment: (tenantId: string, input: CreateDepartmentInput) => db.read(() => readAddedDepartment(db, tenantId, options.spaceId, input)),
+    configurePrivateChannels: (entries: readonly PrivateChannelSeed[]) => db.write(() => configurePrivateChannels(db,options.spaceId,entries)),
     readCompany: (tenantId: string) => db.read(() => getTenant(db, tenantId)),
     editCompany: (tenantId: string, input: EditCompanyInput) => db.write(() => editCompany(db, tenantId, options.spaceId, input)),
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) =>

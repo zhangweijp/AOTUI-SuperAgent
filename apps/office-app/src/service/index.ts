@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { Worker } from 'node:worker_threads';
-import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
+import type { PrivateChannelSeed, AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
   OfficeWorkerLaunch, ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { OfficeError, requireOffice } from './database.js';
 import { type OfficeMethod, type OfficeOperations, type Reply, type Request, workerMethods } from './operations.js';
@@ -143,6 +143,7 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     readAddedExecutor: (tenantId: string, input: AddExecutorInput) => call('readAddedExecutor', tenantId, input),
     addDepartment: (tenantId: string, input: CreateDepartmentInput) => call('addDepartment', tenantId, input),
     readAddedDepartment: (tenantId: string, input: CreateDepartmentInput) => call('readAddedDepartment', tenantId, input),
+    ...(options.channelsEnabled === true ? { configurePrivateChannels: (entries: readonly PrivateChannelSeed[]) => call('configurePrivateChannels',entries) } : {}),
     readCompany: (tenantId: string) => call('readCompany', tenantId),
     editCompany: (tenantId: string, input: EditCompanyInput) => call('editCompany', tenantId, input),
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) => call('editOwnerOrganizationText', tenantId, input),
@@ -176,7 +177,8 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     async prepareWorker(input: OfficeWorkerBinding): Promise<OfficeWorkerLaunch> {
       const { bindingId, credential } = await call('prepareWorker', input);
       return { bindingId, config: { office: { endpoint, credential, ...(options.calendarEnabled === true ? { calendarEnabled: true as const } : {}),
-        ...(options.knowledgeEnabled === true ? { knowledgeEnabled: true as const } : {}) } } };
+        ...(options.knowledgeEnabled === true ? { knowledgeEnabled: true as const } : {}),
+        ...(options.channelsEnabled === true ? { channelsEnabled: true as const } : {}) } } };
     },
     bindWorkerInstance: (bindingId: string, runtimeInstanceId: string) => call('bindWorkerInstance', bindingId, runtimeInstanceId),
     discardUnstartedWorker: (bindingId: string) => call('discardUnstartedWorker', bindingId),

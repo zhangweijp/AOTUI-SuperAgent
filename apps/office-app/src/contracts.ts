@@ -6,7 +6,8 @@ export type EntityType = 'employee' | 'department' | 'dm' | 'message' | 'task';
 export type EntityRef = Readonly<{ entity_type: EntityType; id: string }>;
 export type ReminderRef = Readonly<{ entity_type: 'reminder'; id: string }>;
 export type KnowledgeRef = Readonly<{ entity_type: 'knowledge'; id: string }>;
-export type OfficeRef = EntityRef | ReminderRef | KnowledgeRef;
+export type ChannelRef = Readonly<{ entity_type: 'channel' | 'thread'; id: string }>;
+export type OfficeRef = EntityRef | ReminderRef | KnowledgeRef | ChannelRef;
 
 export interface OfficeWorkerBinding {
   tenantId: string;
@@ -19,7 +20,7 @@ export interface OfficeWorkerBinding {
 
 export interface OfficeWorkerLaunch {
   bindingId: string;
-  config: { office: { endpoint: string; credential: string; calendarEnabled?: true; knowledgeEnabled?: true } };
+  config: { office: { endpoint: string; credential: string; calendarEnabled?: true; knowledgeEnabled?: true; channelsEnabled?: true } };
 }
 
 export interface OfficeAttention extends OfficeWorkerBinding {
@@ -30,6 +31,14 @@ export interface OfficeAttention extends OfficeWorkerBinding {
 
 export type OfficeAttentionCursor = Pick<OfficeAttention, 'createdAt' | 'requestId'>;
 
+export interface PrivateChannelSeed {
+  tenantId: string;
+  channelId: string;
+  title: string;
+  purpose?: string;
+  members: readonly { employeeId: string; readFromSeq: number }[];
+}
+
 export interface OfficeServiceOptions {
   dbPath: string;
   spaceId: string;
@@ -37,6 +46,8 @@ export interface OfficeServiceOptions {
   hostEpoch: number;
   calendarEnabled?: true;
   knowledgeEnabled?: true;
+  channelsEnabled?: true;
+  channelSeeds?: readonly PrivateChannelSeed[];
 }
 
 export interface OfficeEmployeeSeed {

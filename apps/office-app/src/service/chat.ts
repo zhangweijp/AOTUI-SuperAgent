@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { ChiefMessageItem, ChiefMessagesPage, ChiefMessagesQuery, ChiefQuotedContextInput, EntityRef,
+import type { ChiefMessageItem, ChiefMessagesPage, ChiefMessagesQuery, ChiefQuotedContextInput, ChannelRef, EntityRef,
   SendChiefMessageInput, SendChiefMessageResponse } from '../contracts.js';
+import { channelReaders, channelScope, isChannelConversation } from './channels.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, parseTime, requireOffice, text } from './database.js';
-import { checkedLinks, getConversation, getMessage, getTask, isTerminal, memberOf, rootAnchor,
+import { checkedLinks, getConversation, getMessage, getVisibleMessage, getTask, isTerminal, memberOf, rootAnchor,
   type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
 
 export function findDm(db: OfficeDb, tenantId: string, principal: string, counterpart: string): ConversationRow | undefined {
@@ -32,7 +33,9 @@ export function otherEmployee(conversation: ConversationRow, principal: string):
   return other === HUMAN ? null : other.slice('employee:'.length);
 }
 
-function writeMessage(db: OfficeDb, conversation: ConversationRow, author: string, content: string, links: EntityRef[],
+type MessageConversation = Pick<ConversationRow,'tenant_id'|'conversation_id'|'last_seq'>;
+
+function writeMessage(db: OfficeDb, conversation: MessageConversation, author: string, content: string, links: EntityRef[],
   mentions: string[], quotedContext?: ChiefQuotedContextInput): MessageRow {
   const time = db.now();
   const seq = db.get<{ last_seq: number }>(`UPDATE conversations SET last_seq = last_seq + 1, updated_at = ?
@@ -43,7 +46,9 @@ function writeMessage(db: OfficeDb, conversation: ConversationRow, author: strin
   db.run(`INSERT INTO messages (tenant_id, message_id, conversation_id, seq, author, content, links, mentions, quoted_context, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, conversation.tenant_id, id, conversation.conversation_id, seq.last_seq,
   author, content, JSON.stringify(links), JSON.stringify(mentions), quotedContext ? JSON.stringify(quotedContext) : null, time);
-  return getMessage(db, conversation.tenant_id, id, author);
+  const saved=db.get<MessageRow>('SELECT * FROM messages WHERE tenant_id=? AND message_id=?',conversation.tenant_id,id);
+  requireOffice(saved,'OFFICE_STORAGE_ERROR','Could not read back the stored message.');
+  return saved;
 }
 
 function validateQuote(db: OfficeDb, tenantId: string, value: ChiefQuotedContextInput): ChiefQuotedContextInput {
@@ -158,9 +163,11 @@ export interface AgentMessageReceipt {
   messageId: string;
   seq: number;
   receiptId?: string;
+  message?: EntityRef;
+  thread?: ChannelRef;
 }
 
-export function markRead(db: OfficeDb, conversation: ConversationRow, principal: string, observed: number): number {
+export function markRead(db: OfficeDb, conversation: MessageConversation, principal: string, observed: number): number {
   requireOffice(Number.isSafeInteger(observed) && observed >= 0 && observed <= conversation.last_seq,
     'INVALID_OBSERVATION', 'Inspect the conversation again.');
   const row = db.get<{ last_read_seq: number }>(`INSERT INTO read_states (tenant_id, conversation_id, principal, last_read_seq)
@@ -185,9 +192,45 @@ function checkDelivery(db: OfficeDb, actor: EmployeeRow, conversation: Conversat
   return task;
 }
 
+function sendPrivateMessage(db: OfficeDb, actor: EmployeeRow, conversationId: string, observed: number,
+  input: AgentMessageInput, observedFloor: number | undefined): AgentMessageReceipt {
+  const tenantId=actor.tenant_id, principal=employeePrincipal(actor.employee_id);
+  const room=channelScope(db,tenantId,conversationId,principal);
+  text(input.content,'message content',16384);
+  requireOffice(input.requestAttention===false && input.deliveryFor===undefined,'INVALID_INPUT',
+    'Private channel messages cannot request attention or deliver work to the Owner in this release.');
+  const links=checkedLinks(db,tenantId,principal,input.links);
+  const mentions=checkedLinks(db,tenantId,principal,input.mentions);
+  requireOffice(typeof input.operationKey==='string' && /^[!-~]{1,128}$/.test(input.operationKey),'INVALID_INPUT','A valid operation key is required.');
+  const nextReaders=channelReaders(db,tenantId,room,room.last_seq+1);
+  requireOffice(mentions.every(ref=>ref.entity_type==='employee' && nextReaders.includes(ref.id)),'NOT_FOUND','The selected member is unavailable.');
+  const intent={kind:'private_channel_send',conversationId,content:input.content,links,mentions};
+  return db.operation<AgentMessageReceipt>(tenantId,principal,input.operationKey,intent,()=>{
+    const row=writeMessage(db,room,principal,input.content,links,mentions.map(ref=>ref.id));
+    let thread:ChannelRef|undefined;
+    if(room.kind==='channel') {
+      thread={entity_type:'thread',id:randomUUID()};
+      db.run(`INSERT INTO conversations (tenant_id,conversation_id,last_seq,updated_at,kind,channel_id,root_message_id)
+        VALUES (?,?,0,?,'thread',?,?)`,tenantId,thread.id,db.now(),conversationId,row.message_id);
+    }
+    if(observedFloor===room.readFromSeq && row.seq===Math.max(observed,room.readFromSeq-1)+1) markRead(db,{...room,last_seq:row.seq},principal,row.seq);
+    db.bumpHome(tenantId,nextReaders);
+    return {messageId:row.message_id,seq:row.seq-room.readFromSeq+1,message:{entity_type:'message',id:row.message_id},...(thread&&{thread})};
+  }, {recheck(saved) {
+    const visible=getVisibleMessage(db,tenantId,saved.messageId,principal);
+    requireOffice(visible.conversation_id===conversationId,'NOT_FOUND','The requested object is unavailable.');
+    if(saved.thread) {
+      const thread=channelScope(db,tenantId,saved.thread.id,principal,'thread');
+      requireOffice(thread.channel_id===conversationId && thread.root_message_id===visible.message_id,'NOT_FOUND',
+        'The requested object is unavailable.');
+    }
+  }});
+}
+
 export function sendAgentMessage(db: OfficeDb, actor: EmployeeRow, conversationId: string, observed: number,
-  input: AgentMessageInput): AgentMessageReceipt {
+  input: AgentMessageInput, observedFloor?: number): AgentMessageReceipt {
   const tenantId = actor.tenant_id;
+  if (isChannelConversation(db,tenantId,conversationId)) return sendPrivateMessage(db,actor,conversationId,observed,input,observedFloor);
   const principal = employeePrincipal(actor.employee_id);
   const conversation = getConversation(db, tenantId, conversationId, principal);
   const other = otherEmployee(conversation, principal);

@@ -1,5 +1,6 @@
 import type { ChiefRootTaskAnchor, CleanupStatus, EntityRef, HumanDeliveryReceipt, RootTaskDeliveryStage,
   TaskChildCounts, TaskStatus } from '../contracts.js';
+import { channelScope, isChannelConversation } from './channels.js';
 import { HUMAN, iso, type OfficeDb, requireOffice } from './database.js';
 
 export type ConversationRow = {
@@ -51,7 +52,7 @@ export function memberOf(conversation: ConversationRow, principal: string): bool
 
 export function getConversation(db: OfficeDb, tenantId: string, id: string, principal: string, ownerAudit = false): ConversationRow {
   const row = db.get<ConversationRow>('SELECT * FROM conversations WHERE tenant_id = ? AND conversation_id = ?', tenantId, id);
-  requireOffice(row && (ownerAudit && principal === HUMAN || memberOf(row, principal)), 'NOT_FOUND', 'The requested object is unavailable.');
+  requireOffice(row && row.participant_a !== null && (ownerAudit && principal === HUMAN || memberOf(row, principal)), 'NOT_FOUND', 'The requested object is unavailable.');
   return row;
 }
 
@@ -59,6 +60,16 @@ export function getMessage(db: OfficeDb, tenantId: string, id: string, principal
   const row = db.get<MessageRow>('SELECT * FROM messages WHERE tenant_id = ? AND message_id = ?', tenantId, id);
   requireOffice(row, 'NOT_FOUND', 'The requested object is unavailable.');
   getConversation(db, tenantId, row.conversation_id, principal, ownerAudit);
+  return row;
+}
+
+export function getVisibleMessage(db: OfficeDb, tenantId: string, id: string, principal: string): MessageRow {
+  const row = db.get<MessageRow>('SELECT * FROM messages WHERE tenant_id = ? AND message_id = ?', tenantId,id);
+  requireOffice(row, 'NOT_FOUND', 'The requested object is unavailable.');
+  if (isChannelConversation(db, tenantId, row.conversation_id)) {
+    const room = channelScope(db, tenantId, row.conversation_id, principal);
+    requireOffice(row.seq >= room.readFromSeq, 'NOT_FOUND', 'The requested object is unavailable.');
+  } else getConversation(db, tenantId, row.conversation_id, principal);
   return row;
 }
 
@@ -81,7 +92,7 @@ export function assertReference(db: OfficeDb, tenantId: string, principal: strin
       getConversation(db, tenantId, ref.id, principal);
       return;
     case 'message':
-      getMessage(db, tenantId, ref.id, principal);
+      getVisibleMessage(db, tenantId, ref.id, principal);
       return;
     case 'task':
       getTask(db, tenantId, ref.id);

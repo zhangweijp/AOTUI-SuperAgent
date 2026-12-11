@@ -28,14 +28,15 @@ export const detailSchema = { type: 'object', properties: {
 },
   required: ['target'], additionalProperties: false } as const;
 
-export function homeSchemas(calendar: boolean, knowledge: boolean) {
-  if (!calendar && !knowledge) return { refs: entityRefs, search: searchSchema, detail: detailSchema } as const;
-  const kinds = [...entityType.enum, ...(calendar ? ['reminder' as const] : []), ...(knowledge ? ['knowledge' as const] : [])];
+export function homeSchemas(calendar: boolean, knowledge: boolean, channels: boolean) {
+  if (!calendar && !knowledge && !channels) return { refs: entityRefs, search: searchSchema, detail: detailSchema } as const;
+  const kinds = [...entityType.enum, ...(calendar ? ['reminder' as const] : []), ...(knowledge ? ['knowledge' as const] : []), ...(channels ? ['channel' as const,'thread' as const] : [])];
   const extendedType = { ...entityType, enum: kinds } as const;
   const target = { ...entityRef, properties: { ...entityRef.properties, entity_type: extendedType } } as const;
   return { refs: { ...entityRefs, items: target },
     search: { ...searchSchema, properties: { ...searchSchema.properties,
-      entity_types: { type: 'array', items: extendedType, maxItems: kinds.length } } },
+      entity_types: { type: 'array', items: extendedType, maxItems: kinds.length },
+      ...(channels && {within: { ...entityRef, properties: { ...entityRef.properties, entity_type: {type:'string',enum:['dm','channel','thread']} } } as const}) } },
     detail: { ...detailSchema, properties: { target } },
   } as const;
 }

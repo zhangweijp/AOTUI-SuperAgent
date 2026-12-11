@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { CHANNEL_SCHEMA_VERSION, migrateChannelSchema } from './channel-schema.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { EmployeeRole, OfficeWorkerBinding } from '../contracts.js';
 import { CALENDAR_MIGRATION, CALENDAR_SCHEMA, CALENDAR_SCHEMA_VERSION, FIRST_KNOWLEDGE_SCHEMA_VERSION, GRANT_HISTORY,
@@ -83,7 +84,7 @@ interface OperationReplay<T> {
 export class OfficeDb {
   private readonly database: Database.Database;
 
-  constructor(path: string, readonly now: () => number = Date.now, readonly calendarEnabled = false, readonly knowledgeEnabled = false) {
+  constructor(path: string, readonly now: () => number = Date.now, readonly calendarEnabled = false, readonly knowledgeEnabled = false, readonly channelsEnabled = false, initialize?: (db: OfficeDb) => void) {
     this.database = new Database(path, { timeout: 5000 });
     try {
       this.database.pragma('locking_mode = NORMAL');
@@ -97,16 +98,18 @@ export class OfficeDb {
           'Office storage could not establish its required SQLite settings.');
       }
       this.write(() => {
-        const supportedVersion = knowledgeEnabled ? KNOWLEDGE_SCHEMA_VERSION : calendarEnabled ? CALENDAR_SCHEMA_VERSION : SCHEMA_VERSION;
+        const supportedVersion = channelsEnabled ? CHANNEL_SCHEMA_VERSION : knowledgeEnabled ? KNOWLEDGE_SCHEMA_VERSION : calendarEnabled ? CALENDAR_SCHEMA_VERSION : SCHEMA_VERSION;
         const version = this.database.pragma('user_version', { simple: true });
         requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 && version <= supportedVersion,
           'OFFICE_SCHEMA_VERSION',
           'Office storage uses an unsupported schema version for this startup configuration.');
         const hasTable = (name: string) => Boolean(this.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", name));
-        const hasCalendar = hasTable('reminders'), hasKnowledge = hasTable('knowledge');
+        const hasCalendar = hasTable('reminders'), hasKnowledge = hasTable('knowledge'), hasChannels = hasTable('channel_members');
         requireOffice((!hasCalendar || (calendarEnabled && version >= CALENDAR_SCHEMA_VERSION)) &&
           (version !== CALENDAR_SCHEMA_VERSION || hasCalendar) &&
-          hasKnowledge === (version >= FIRST_KNOWLEDGE_SCHEMA_VERSION) && hasKnowledge === hasTable('knowledge_versions'),
+          (!hasKnowledge || knowledgeEnabled) &&
+          (version === CHANNEL_SCHEMA_VERSION || hasKnowledge === (version >= FIRST_KNOWLEDGE_SCHEMA_VERSION)) &&
+          hasKnowledge === hasTable('knowledge_versions') && (version === CHANNEL_SCHEMA_VERSION) === hasChannels,
         'OFFICE_SCHEMA_VERSION', 'Stored Office domains do not match this startup configuration.');
         if (version === 0) {
           this.database.exec(SCHEMA);
@@ -133,7 +136,9 @@ export class OfficeDb {
           else if (version === FIRST_KNOWLEDGE_SCHEMA_VERSION) this.database.exec(KNOWLEDGE_V8_MIGRATION);
           if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_SCHEMA);
         } else if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_MIGRATION);
+        if (channelsEnabled && !hasChannels) migrateChannelSchema(this.database);
         if (version !== supportedVersion) this.database.pragma('user_version = ' + supportedVersion);
+        initialize?.(this);
       });
     } catch (error) {
       this.database.close();

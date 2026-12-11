@@ -9,7 +9,7 @@ import { cancelSchema, createReminderSchema, createTaskSchema, editSchema, entit
 
 type DetailContext = { target: EntityRef; revision: number; canEdit: boolean; canOpenDm: boolean };
 type TaskContext = TaskObservation & { commands: readonly TaskCommand['kind'][]; canCancel: boolean };
-type ConversationContext = { conversationId: string; observed: number; canSend: boolean; canMark: boolean; canPage: boolean };
+type ConversationContext = { conversationId: string; roomKind?: 'channel'|'thread'; observedFloor?: number; unavailable?: boolean; observed: number; canSend: boolean; canMark: boolean; canPage: boolean };
 
 interface Actions {
   search(input: SearchInput): Promise<ToolResult>;
@@ -49,8 +49,8 @@ function observeTask(context: TaskContext): TaskObservation {
   return { taskId: context.taskId, revision: context.revision, reqVersion: context.reqVersion, submissionId: context.submissionId };
 }
 
-export function officeViews(appId: string, calendarEnabled: boolean, actions: Actions, knowledgeEnabled = false) {
-  const schemas = homeSchemas(calendarEnabled, knowledgeEnabled);
+export function officeViews(appId: string, calendarEnabled: boolean, actions: Actions, knowledgeEnabled = false, channelsEnabled = false) {
+  const schemas = homeSchemas(calendarEnabled, knowledgeEnabled, channelsEnabled);
   const homeId = 'home';
   const openTaskExample = JSON.stringify({ args: { target: appId + '.' + homeId + '.tasks[0]' }, refSlots: ['target'] });
   const Root = defineViewType({
@@ -217,23 +217,32 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
   });
   const Conversation = defineViewType<ConversationContext>()({
     name: 'Conversation', idPrefix: 'dm', multiplicity: 'multiple',
-    onClose: { execute: ({ context }) => actions.close({ entity_type: 'dm', id: context.conversationId }) },
+    onClose: { execute: ({ context }) => actions.close({ entity_type: context.roomKind??'dm', id: context.conversationId }) },
     tools: {
       send_message: {
-        description: 'Send a message in this conversation. Request attention when the recipient should act. In the original Owner DM, select an eligible root task for a formal delivery.',
+        description: channelsEnabled ? 'Send to this conversation. Private channels and threads require request_attention=false; formal delivery only uses the original Owner DM.' :
+          'Send a message in this conversation. Request attention when the recipient should act. In the original Owner DM, select an eligible root task for a formal delivery.',
         enabled: ({ context }) => context.canSend, inputSchema: sendSchema,
         execute: ({ input, context }) => actions.execute({ kind: 'send_message', conversationId: context.conversationId,
-          observed: context.observed, input: {
+          observed: context.observed, ...(context.observedFloor===undefined?{}:{observedFloor:context.observedFloor}), input: {
             content: input.content, requestAttention: input.request_attention, operationKey: input.operation_key,
             ...(input.mentions === undefined ? {} : { mentions: input.mentions }),
             ...(input.links === undefined ? {} : { links: input.links }),
             ...(input.delivery_for === undefined ? {} : { deliveryFor: input.delivery_for }),
           } }),
       },
+      ...(channelsEnabled ? {set_subscription: {
+        description:'Choose whether to subscribe to this private channel or thread. Subscribing does not give access or send a notice.',
+        enabled: ({context}: {context:ConversationContext})=>context.roomKind!==undefined && !context.unavailable,
+        inputSchema:{type:'object',properties:{subscribed:{type:'boolean'}},required:['subscribed'],additionalProperties:false} as const,
+        execute: ({input,context}: {input:{subscribed:boolean};context:ConversationContext})=>
+          actions.execute({kind:'set_subscription',conversationId:context.conversationId,subscribed:input.subscribed}),
+      }} : {}),
       mark_read: {
         description: 'Mark the observed, contiguous messages as read. Older unread gaps remain open.',
         enabled: ({ context }) => context.canMark,
-        execute: ({ context }) => actions.execute({ kind: 'mark_read', conversationId: context.conversationId, observed: context.observed }),
+        execute: ({ context }) => actions.execute({ kind: 'mark_read', conversationId: context.conversationId, observed: context.observed,
+          ...(context.observedFloor===undefined?{}:{observedFloor:context.observedFloor}) }),
       },
       load_more: {
         description: 'Expand authorized messages before or after the selected anchor in this conversation.',
@@ -298,7 +307,7 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
       if (detail.kind === 'organization') {
         const { view, target } = detail;
         frames.push(Organization.frame({ key: target.entity_type + '_' + target.id, name: view.name,
-          context: { target, revision: view.revision, canEdit: view.canEdit, canOpenDm: view.canOpenDm },
+          context: { target:target as EntityRef, revision: view.revision, canEdit: view.canEdit, canOpenDm: view.canOpenDm },
           body: ['# ' + label(view.name), view.role?.replaceAll('_', ' ') ?? 'Department overview', view.body].join('\n\n') }));
       } else if (detail.kind === 'task') {
         const { view, target, observation, commands, canDeliver, canSubmitParent, cleanupAction, cancellation } = detail;
@@ -381,6 +390,10 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
       } else if (detail.kind === 'dm') {
         const view = detail.view;
         frames.push(Conversation.frame(({ ref }) => {
+          const threadItems=view.messages.flatMap(message=>message.thread?[message.thread]:[]);
+          const threadLinks=threadItems.length?ref('threads',threadItems,{schema:schemas.refs}):null;
+          const rootLink=view.room?.root?ref('root',view.room.root.target,{schema:entityRef}):null;
+          let threadIndex=0;
           const messages = ref('messages', view.messages.map(message => message.target), { schema: entityRefs });
           const linked = view.messages.flatMap(message => message.links);
           const links = ref('links', linked, { schema: entityRefs });
@@ -402,12 +415,16 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
             return [...gap,
               '### ' + (message.delivery ? 'Formal delivery · ' : '') + heading + ' · ' + message.read,
               message.content,
+              ...(message.thread && threadLinks ? [threadLinks.link('Open thread',threadIndex++)] : []),
               ...(message.share ? ['Owner shared an excerpt from ' + label(message.share.sourceLabel) + ':', message.share.excerpt] : []),
               ...message.links.map(() => links.link('Evidence link ' + (linkedIndex + 1), linkedIndex++)),
             ];
           });
           return { key: view.conversationId, name: view.name, body: [
-            '# Direct conversation · ' + label(view.name), view.messages.length + '/' + view.total + ' messages shown · ' + view.unread + ' unread',
+            (view.room ? '# Private '+view.room.kind+' · ' : '# Direct conversation · ') + label(view.name),
+            ...(view.room ? [view.room.subscribed?'Subscribed':'Not subscribed',view.room.description].filter(Boolean):[]),
+            ...(rootLink && view.room?.root ? ['## '+rootLink.link('Root message'),view.room.root.content]:[]),
+            view.messages.length + '/' + view.total + ' messages shown · ' + view.unread + ' unread',
             ...(deliverySummary ? ['## Formal deliveries in this window', deliverySummary] : []),
             ...(view.messages.some(message => message.rootSource) ?
               ['To route formal delivery here, select the corresponding Owner message as origin_message in Home.create_task. ' +
@@ -415,7 +432,8 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
             '## Messages', ...lines, ...(previous < view.total ? ['Later messages are available.'] : []),
             ...(view.messages.length < view.total ? ['Expand around a shown message or use Home search to locate an unread gap.'] : []),
           ].join('\n\n'), context: { conversationId: view.conversationId, observed: view.observedContiguousSeq,
-            canSend: view.canSend, canMark: view.observedContiguousSeq > view.lastReadSeq, canPage: view.messages.length < view.total } };
+            canSend: view.canSend, canMark: view.observedContiguousSeq > view.lastReadSeq, canPage: view.messages.length < view.total,
+            ...(view.room && {roomKind:view.room.kind,observedFloor:view.room.readFromSeq}) } };
         }));
       } else if (detail.kind === 'knowledge') {
         if (Knowledge) frames.push(Knowledge.frame(detail.target.id, detail.view));
@@ -427,11 +445,12 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
         } else if (target.entity_type === 'task') frames.push(Task.frame({
           key: target.id, body, context: { taskId: target.id, revision: 0, reqVersion: 0, submissionId: null, commands: [], canCancel: false },
         }));
-        else if (target.entity_type === 'dm') frames.push(Conversation.frame({
-          key: target.id, body, context: { conversationId: target.id, observed: 0, canSend: false, canPage: false, canMark: false },
+        else if (target.entity_type === 'dm' || target.entity_type === 'channel' || target.entity_type === 'thread') frames.push(Conversation.frame({
+          key: target.id, body, context: { conversationId: target.id, observed: 0, canSend: false, canPage: false, canMark: false,
+            ...(target.entity_type !== 'dm' && {roomKind:target.entity_type}), unavailable:true },
         }));
         else frames.push(Organization.frame({ key: target.entity_type + '_' + target.id, body,
-          context: { target, revision: 0, canEdit: false, canOpenDm: false } }));
+          context: { target:target as EntityRef, revision: 0, canEdit: false, canOpenDm: false } }));
       }
     }
     return frames;

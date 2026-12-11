@@ -1,6 +1,7 @@
 import type { EntityRef } from '../contracts.js';
 import { createReminder, resolveReminder, type CreateReminder, type ResolveReminder } from './calendar.js';
 import { cancelTask, type CancellationInput } from './cleanup.js';
+import { channelScope, isChannelConversation, setSubscription } from './channels.js';
 import { markRead, openEmployeeDm, sendAgentMessage, type AgentMessageInput } from './chat.js';
 import { employeePrincipal, type EmployeeRow, type OfficeDb, requireOffice } from './database.js';
 import { changeKnowledge, submitKnowledge, type KnowledgeCommand, type KnowledgeObservation, type SubmitKnowledge } from './knowledge.js';
@@ -18,8 +19,9 @@ export type EmployeeOperation =
   | { kind: 'cancel_task'; observed: TaskObservation; input: CancellationInput }
   | { kind: 'open_dm'; employeeId: string }
   | { kind: 'edit_organization'; target: EntityRef; revision: number; input: { operationKey: string; oldText: string; newText: string } }
-  | { kind: 'send_message'; conversationId: string; observed: number; input: AgentMessageInput }
-  | { kind: 'mark_read'; conversationId: string; observed: number };
+  | { kind: 'send_message'; conversationId: string; observed: number; observedFloor?: number; input: AgentMessageInput }
+  | { kind: 'mark_read'; conversationId: string; observed: number; observedFloor?: number }
+  | { kind: 'set_subscription'; conversationId: string; subscribed: boolean };
 
 export function employeeOperation(db: OfficeDb, actor: EmployeeRow, operation: EmployeeOperation) {
   const principal = employeePrincipal(actor.employee_id);
@@ -43,14 +45,19 @@ export function employeeOperation(db: OfficeDb, actor: EmployeeRow, operation: E
     case 'edit_organization':
       return editOrganization(db, actor, operation.target, operation.revision, operation.input);
     case 'send_message':
-      return sendAgentMessage(db, actor, operation.conversationId, operation.observed, operation.input);
+      return sendAgentMessage(db, actor, operation.conversationId, operation.observed, operation.input,operation.observedFloor);
+    case 'set_subscription':
+      return setSubscription(db,actor.tenant_id,operation.conversationId,principal,operation.subscribed);
     case 'mark_read': {
-      const conversation = getConversation(db, actor.tenant_id, operation.conversationId, principal);
+      const room = isChannelConversation(db,actor.tenant_id,operation.conversationId)
+        ? channelScope(db,actor.tenant_id,operation.conversationId,principal) : null;
+      const conversation = room ?? getConversation(db, actor.tenant_id, operation.conversationId, principal);
       const previous = db.get<{ last_read_seq: number }>(`SELECT last_read_seq FROM read_states WHERE tenant_id = ?
         AND conversation_id = ? AND principal = ?`, actor.tenant_id, conversation.conversation_id, principal)?.last_read_seq ?? 0;
-      const lastReadSeq = markRead(db, conversation, principal, operation.observed);
+      if(room) requireOffice(operation.observedFloor===room.readFromSeq,'REVISION_CONFLICT','Inspect the current conversation history.');
+      const lastReadSeq = markRead(db, conversation, principal, room ? Math.max(room.readFromSeq-1,operation.observed) : operation.observed);
       if (lastReadSeq !== previous) db.bumpHome(actor.tenant_id, [actor.employee_id]);
-      return { lastReadSeq };
+      return { lastReadSeq:room ? lastReadSeq-room.readFromSeq+1 : lastReadSeq };
     }
     default:
       requireOffice(false, 'INVALID_OPERATION', 'Unknown Office employee operation.');

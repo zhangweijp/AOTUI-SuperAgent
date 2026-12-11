@@ -52,6 +52,7 @@ export function createOfficeApp() {
     const options = launch && typeof launch === 'object' && !Array.isArray(launch) ? launch : {};
     const calendarEnabled = 'calendarEnabled' in options && options.calendarEnabled === true;
     const knowledgeEnabled = 'knowledgeEnabled' in options && options.knowledgeEnabled === true;
+    const channelsEnabled = 'channelsEnabled' in options && options.channelsEnabled === true;
     let registrationId: string | undefined;
     let leaseDeadline = 0;
     let attemptNo = 0;
@@ -169,7 +170,7 @@ export function createOfficeApp() {
       const result = await publish(withDetail(selected));
       if (!result.ok) return toolError(result);
       const { Organization, Task, Conversation, Knowledge } = views;
-      const viewId = selected.ref.entity_type === 'dm' ? app.readViewId(Conversation, selected.ref.id) :
+      const viewId = selected.ref.entity_type === 'dm' || selected.ref.entity_type==='channel' || selected.ref.entity_type==='thread' ? app.readViewId(Conversation, selected.ref.id) :
         selected.ref.entity_type === 'task' ? app.readViewId(Task, selected.ref.id) :
           selected.ref.entity_type === 'knowledge' && Knowledge ? app.readViewId(Knowledge.type, selected.ref.id) :
           app.readViewId(Organization, selected.ref.entity_type + '_' + selected.ref.id);
@@ -222,12 +223,12 @@ export function createOfficeApp() {
         return result.ok ? { success: true } : toolError(result);
       }),
       loadMessages: (conversationId, anchor, direction, count) => run(async () => {
-        const target = { entity_type: 'dm' as const, id: conversationId };
-        const current = navigation.details.find(item => sameTarget(item.ref, target));
+        const current = navigation.details.find(item => item.ref.id===conversationId &&
+          (item.ref.entity_type==='dm'||item.ref.entity_type==='channel'||item.ref.entity_type==='thread'));
         if (!current) throw new OfficeClientError('NOT_FOUND', 'The conversation is no longer open.');
         const window = await call('conversation_window', activeRegistration(), conversationId, current.window, anchor, direction, count);
         const { capacityLimited, ...nextWindow } = window;
-        const result = await publish(withDetail({ ref: target, window: nextWindow }));
+        const result = await publish(withDetail({ ref: current.ref, window: nextWindow }));
         return result.ok ? { success: true, ...(capacityLimited ? { data: { capacity_limited: true } } : {}) } : toolError(result);
       }),
       execute: (operation: EmployeeOperation) => run(async () => {
@@ -242,7 +243,7 @@ export function createOfficeApp() {
         return { success: true, data: { ...receipt,
           ...(result.ok ? {} : { projection: 'failed', issue: result.code }) } };
       }),
-    }, knowledgeEnabled);
+    }, knowledgeEnabled, channelsEnabled);
     app.defineViewTypes(views.types);
 
     async function tick(): Promise<void> {
