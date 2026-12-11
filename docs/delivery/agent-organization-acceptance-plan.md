@@ -45,3 +45,14 @@ OAC-01/02 是首增量硬门，OAC-03 是已有受影响工作路径的回归。
 - **实际路由与界面。** [三角色受控旅途](../../super-agent-host/test/normal-review-journey.test.mjs) 关联 Host 持久模型配置、实际合成回环请求的模型 ID、目标和凭证匹配（不记录凭证原文）；Chief 自然释放 Worker 后重开仍按原配置。另在 Linux Chromium 打开实际构建的 Console，经仅用于测试的本机桥接连接真实 Host/SQLite，选择一项默认与两项覆盖。Host 提交后的回复被测试网关遮断，刷新后模拟缺少新能力位的旧 Host，只允许核查不续建；恢复能力位后点击续建，Host 读回原建司结果，只有一家公司且三人绑定正确。全部配置显示不可用时，放弃未提交草稿只进入模型配置，不再触发建司。不是 Electron 原生窗口或真实 Provider 验收。
 - **最终分支回归。** Node 24.24.0、pnpm 10.15.1，冻结安装后在 `8dc8b7fa0bf8748e8da3a9ff9ca84da70cea115f` 执行 `pnpm check`，206 项通过，Linux 跳过 1 项 Mac 原生窗口。前两次集成复跑中，既有 W40/W41 夹具在持久状态已 idle、Runtime Turn 尚未释放的间隙手动读取，其中该用例单独复跑通过；最终仅为第一次观察等待真实 Turn 释放，未改变生产路径或原 W40/W41 断言。
 - **未交付。** 未支持在职员工换模型、真实 Provider、Mac 原生签发或原 C0 认证；在职同披露域切换与跨域干净后继的边界见[技术方案](../decisions/agent-organization-technical-plan.md)。
+
+## 统一验收接力记录 · 2026-12-11
+
+| 产品变化 | 已有候选证据与边界 |
+| --- | --- |
+| 修订要求会拒绝接收人无权读取的证据链接 | `5d25bbf`、`e711e27`。已在真实 Office Worker 复现旧代码误接受；候选按既有 ACL 拒绝、无 revision/要求/Outbox 写入。明确获准且由主管主动写入的 PO/GR 材料能被执行人读取，私聊正文仍不可见。只证明这条安全和材料路径，不是自主 F02。 |
+| 保存新记忆须说明为什么值得记住 | `c546ede`。真实旧 v1 SQLite 升级保留 ID、内容、时间、Resident 顺序及 FTS；旧记忆原因缺省。Reason 只在获准 full 读取出现，检索和默认正文不额外披露。错误 scope、迁移故障回滚和旧备份读取已单测；常驻 P01 与 Host 失权后的完整供给另外验证。 |
+| Owner 可改已创建公司的名称和简介 | `3274d41`、`de62c4e`、`c0e9e8b`。真实 Host/Office/SQLite 写与重开、未认证/错误租户/旧 revision/同键不同输入均核对；原建司回执不被改写。旧 v4 库形状恢复，三名 Worker 的 MyRole 同步按版本更新，无新增 Attention。另以 Linux Chromium 驱动实际构建的 Console，经合成本机 Host 验证无 revision 的旧接口不启用编辑、提交后丢回执原样重试、Markdown 保留、旧编辑不能覆盖较新修改。不是 Mac 原生或真实 Provider 验收。 |
+| Chief 和主管在各自分派名单看到当前任务量 | `7800c73` 的实际 Office Worker，21/21；只统计自己负责审查的有效任务，不把已完成、父任务已取消、跨租户任务计入，也不给普通执行人输出管理计数。不改变授予或自动通知。 |
+
+合入 `c0e9e8b55220c0d7e7563346ef8a9dcb6d508d30`：Node 24.24.0 / pnpm 10.15.1，冻结安装后 `pnpm check` 214 项通过；Linux 跳过 1 项 Mac 原生窗口。后续各项应以实际候选 SHA 重跑，不合并先后不同环境的成功当成正式签发。
