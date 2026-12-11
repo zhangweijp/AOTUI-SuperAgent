@@ -87,7 +87,7 @@ export function hasOfficeGrant(store, agentId) {
 }
 
 export function createCompanies({ store, office, vault, events }) {
-  const supportsStaffingPositionBrief = Object.hasOwn(office, 'readPositionBrief') && typeof office.readPositionBrief === 'function';
+  const supportsStaffingPositionBrief = !!office && Object.hasOwn(office, 'readPositionBrief') && typeof office.readPositionBrief === 'function';
   function positionInput(positionBrief) {
     if (positionBrief === undefined) return {};
     if (!supportsStaffingPositionBrief) throw apiError('PROVISIONING_CONFLICT','当前 Office 不支持岗位工作说明。');

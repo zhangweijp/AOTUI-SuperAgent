@@ -31,7 +31,7 @@ function untilAborted(work,signal) {
   return Promise.race([work,aborted]).finally(() => signal.removeEventListener('abort',cancel));
 }
 
-export function createScheduler({ store, office, vault, events, root, applications = [], freeModelsOnly = false, maxConcurrentRuns = 2,
+export function createScheduler({ store, office, vault, events, root, applications = [], readPositionBrief, freeModelsOnly = false, maxConcurrentRuns = 2,
   maxWorkers = 6, idleTimeoutMs = 30000, drainTimeoutMs = 15000, platformFactory = importPlatform }) {
   if (![maxConcurrentRuns,maxWorkers,idleTimeoutMs,drainTimeoutMs].every(n => Number.isSafeInteger(n) && n > 0))
     throw new TypeError('Positive scheduler limits are required.');
@@ -592,7 +592,8 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     if (!store.reserveRecoveryActivation(agent.agentId,pack.activationId).permitted) throw blocked('HOST_RECOVERY_BLOCKED','Previous recovery work needs inspection.');
     const api = await platform();
     check(pack);
-    const positionBrief = office && Object.hasOwn(office,'readPositionBrief') ? await office.readPositionBrief(agent.tenantId,agent.agentId) : null;
+    const positionBrief = readPositionBrief ? await readPositionBrief(agent) : null;
+    if (positionBrief === undefined) throw blocked('OFFICE_POSITION_UNAVAILABLE','The approved position brief could not be read.');
     check(pack);
     const llm = await modelFor(agent);
     check(pack);

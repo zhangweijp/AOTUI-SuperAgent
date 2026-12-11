@@ -59,7 +59,8 @@ async function run() {
       ...(values['office-calendar'] && { calendarEnabled: true }), ...(values['office-knowledge'] && { knowledgeEnabled: true }),
       ...(channels && { channelsEnabled: true, channelSeeds: channels }) });
     const events = new TenantEvents();
-    scheduler = createScheduler({ store, office, events, vault, root, freeModelsOnly: values['free-model-test'] === true });
+    scheduler = createScheduler({ store, office, events, vault, root, freeModelsOnly: values['free-model-test'] === true,
+      readPositionBrief: agent => office.readPositionBrief(agent.tenantId,agent.agentId) });
     const api = createHumanService({ store, office, events, vault, scheduler });
     await scheduler.start();
     endpoint = await listenHumanApi({ api, events });
