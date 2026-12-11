@@ -347,6 +347,10 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     try { rows = await app.listOutbox(100,pages.outbox.get(app)); } catch { return; }
     await Promise.all(rows.map(async row => {
       if (stopped) return;
+      if (app.beforeAccept) {
+        try { if (!await app.beforeAccept(row)) return; } catch { return; }
+        if (stopped) return;
+      }
       const { requestId,agentId,installationId,incarnationId,grantId } = row;
       const inst = store.getInstallation(agentId,installationId);
       if (definition(inst) !== app || !inst?.enabled || inst.incarnationId !== incarnationId || inst.grantId !== grantId || inst.grantStatus !== 'active') return;

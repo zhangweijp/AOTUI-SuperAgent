@@ -1,4 +1,5 @@
-import type { EntityRef, EntityType } from '../contracts.js';
+import type { EntityRef, EntityType, OfficeRef, ReminderRef } from '../contracts.js';
+import { ownReminders, readReminder, type ReminderView } from './calendar.js';
 import { cancellationAction, cancellationDetail } from './cleanup.js';
 import { otherEmployee } from './chat.js';
 import { conversationView, emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
@@ -10,26 +11,35 @@ import { awaitsSubmission, observation, taskCommands, taskDetail } from './tasks
 
 export interface SearchInput {
   query?: string;
-  entityTypes?: readonly EntityType[];
+  entityTypes?: readonly OfficeRef['entity_type'][];
   scope?: 'all' | 'mine' | 'department' | 'actionable' | 'unread';
   within?: EntityRef;
   operationKey?: string;
 }
 
-export interface SearchNavigation { generation: string; visible: number; input: SearchInput }
+export interface SearchNavigation { generation: string; visible: number; input: SearchInput; targetReminderId?: string }
 export interface DetailNavigation { ref: EntityRef; window?: ConversationWindow }
 export interface Navigation {
   search?: SearchNavigation;
   details: readonly DetailNavigation[];
 }
 
-export interface ResultItem { ref: EntityRef; label: string; summary?: string }
+export interface ResultItem<Ref extends OfficeRef = EntityRef> { ref: Ref; label: string; summary?: string; reminder?: ReminderView }
 const types: readonly EntityType[] = ['employee', 'department', 'dm', 'message', 'task'];
 const teaser = (value: string) => {
   const characters = Array.from(value.trim().replace(/\s+/g, ' '));
   return characters.length > 140 ? characters.slice(0, 140).join('') + '…' : characters.join('');
 };
 const ref = (entity_type: EntityType, id: string): EntityRef => ({ entity_type, id });
+
+function reminderItem(reminder: ReminderView): ResultItem<ReminderRef> {
+  return {
+    ref: { entity_type: 'reminder', id: reminder.reminderId }, label: 'Reminder',
+    summary: reminder.status + ' · revision ' + reminder.revision +
+      (reminder.triggerAt ? ' · ' + reminder.triggerAt : ' · details unavailable'),
+    reminder,
+  };
+}
 
 function employeeItem(row: EmployeeRow): ResultItem {
   return { ref: ref('employee', row.employee_id), label: row.name, summary: teaser(row.profile) };
@@ -139,7 +149,9 @@ function home(db: OfficeDb, actor: EmployeeRow) {
   });
   const delegatedTotal = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM tasks WHERE tenant_id = ? AND reviewer_id = ?
     AND status NOT IN ('accepted', 'cancelled')`, actor.tenant_id, actor.employee_id)?.count ?? 0;
+  const reminders = db.calendarEnabled ? ownReminders(db, actor, true) : null;
   return {
+    ...(reminders ? { reminders: { items: reminders.slice(0, 5).map(reminderItem), total: reminders.length } } : {}),
     actorName: actor.name, role: actor.role,
     tasks: { items: taskRows.slice(0, 5).map(row => taskItem(db, actor, row, true)), total: taskRows.length },
     conversations: { items: conversations.slice(0, 5), total: conversations.length },
@@ -155,7 +167,12 @@ function authorizedReceipt(db: OfficeDb, actor: EmployeeRow, key: string) {
   const receipt = db.receipt(actor.tenant_id, principal, key);
   if (receipt === undefined) return { state: 'not_recorded' as const };
   if (!receipt || typeof receipt !== 'object') return { state: 'committed' as const };
-  const value = receipt as Partial<{ taskId: string; messageId: string; revision: number; reqVersion: number; seq: number; receiptId: string }>;
+  const value = receipt as Partial<{ reminderId: string; taskId: string; messageId: string; revision: number; reqVersion: number; seq: number; receiptId: string }>;
+  if (value.reminderId && db.calendarEnabled) {
+    const reminder = readReminder(db, actor, value.reminderId);
+    return reminder.note === undefined ? { state: 'unavailable' as const } :
+      { state: 'committed' as const, target: { entity_type: 'reminder' as const, id: value.reminderId }, revision: value.revision };
+  }
   const target = value.taskId ? ref('task', value.taskId) : value.messageId ? ref('message', value.messageId) : null;
   if (target) {
     try { assertReference(db, actor.tenant_id, principal, target); }
@@ -172,6 +189,15 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
   const principal = employeePrincipal(actor.employee_id);
   const tenantId = actor.tenant_id;
   requireOffice(Number.isSafeInteger(visible) && visible >= 1 && visible <= 2000, 'INVALID_INPUT', 'The search window is invalid.');
+  if (navigation.targetReminderId !== undefined) {
+    try {
+      const item = reminderItem(readReminder(db, actor, navigation.targetReminderId));
+      return { generation, items: [item], total: 1, receipt: null };
+    } catch (error) {
+      if (error instanceof OfficeError && error.code === 'NOT_FOUND') return { generation, items: [], total: 0, receipt: null };
+      throw error;
+    }
+  }
   if (input.operationKey !== undefined) {
     requireOffice(input.query === undefined && input.entityTypes === undefined && input.scope === undefined && input.within === undefined,
       'INVALID_INPUT', 'Use the operation key on its own when looking up a receipt.');
@@ -181,13 +207,14 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
   text(query, 'search query', 1024, true);
   const scope = input.scope ?? (input.query === undefined && input.entityTypes === undefined && input.within === undefined ? 'actionable' : 'all');
   requireOffice(['all', 'mine', 'department', 'actionable', 'unread'].includes(scope), 'INVALID_INPUT', 'Choose an available search scope.');
-  const selected = input.entityTypes ?? types;
-  requireOffice(selected.every(type => types.includes(type)), 'INVALID_INPUT', 'Choose only enabled Office entity types.');
+  const enabledTypes: readonly OfficeRef['entity_type'][] = db.calendarEnabled ? [...types, 'reminder' as const] : types;
+  const selected = input.entityTypes ?? enabledTypes;
+  requireOffice(selected.every(type => enabledTypes.includes(type)), 'INVALID_INPUT', 'Choose only enabled Office entity types.');
   if (input.within) {
     requireOffice(input.within.entity_type === 'dm', 'NOT_FOUND', 'The requested conversation is unavailable.');
     getConversation(db, tenantId, input.within.id, principal);
   }
-  const items: ResultItem[] = [];
+  const items: ResultItem<OfficeRef>[] = [];
   const matches = (...values: (string | null | undefined)[]) => values.some(value => value?.toLowerCase().includes(query));
   if (!input.within && scope !== 'actionable' && scope !== 'unread') {
     if (selected.includes('employee')) {
@@ -214,6 +241,10 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
       if (matches(row.title, brief?.brief)) items.push(taskItem(db, actor, row, scope === 'actionable' && items.length < visible));
     }
   }
+  if (!input.within && selected.includes('reminder') && scope !== 'department' && scope !== 'unread') {
+    const reminders = ownReminders(db, actor, scope === 'actionable');
+    items.push(...reminders.filter(row => !query || matches(row.note, row.triggerAt)).map(reminderItem));
+  }
   if (selected.includes('dm') || selected.includes('message')) {
     const priority = scope === 'actionable' ? priorities(db, actor) : null;
     for (const dm of actorConversations(db, actor, input.within?.id)) {
@@ -239,7 +270,11 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
   return { generation, items: items.slice(0, visible), total: items.length, receipt: null };
 }
 
-export function openDetail(db: OfficeDb, actor: EmployeeRow, target: EntityRef, existing: readonly DetailNavigation[]): DetailNavigation {
+export function openDetail(db: OfficeDb, actor: EmployeeRow, target: OfficeRef, existing: readonly DetailNavigation[]): DetailNavigation | { reminder: ReminderRef } {
+  if (target.entity_type === 'reminder') {
+    readReminder(db, actor, target.id);
+    return { reminder: target };
+  }
   assertReference(db, actor.tenant_id, employeePrincipal(actor.employee_id), target);
   if (target.entity_type === 'message') {
     const message = getMessage(db, actor.tenant_id, target.id, employeePrincipal(actor.employee_id));

@@ -1,4 +1,5 @@
 import type { EntityRef } from '../contracts.js';
+import { createReminder, resolveReminder, type CreateReminder, type ResolveReminder } from './calendar.js';
 import { cancelTask, type CancellationInput } from './cleanup.js';
 import { markRead, openEmployeeDm, sendAgentMessage, type AgentMessageInput } from './chat.js';
 import { employeePrincipal, type EmployeeRow, type OfficeDb, requireOffice } from './database.js';
@@ -8,6 +9,8 @@ import { createTask, updateTask, type NewTask, type TaskCommand, type TaskObserv
 
 export type EmployeeOperation =
   | { kind: 'create_task'; input: NewTask }
+  | { kind: 'create_reminder'; input: CreateReminder }
+  | { kind: 'resolve_reminder'; input: ResolveReminder }
   | { kind: 'update_task'; observed: TaskObservation; command: TaskCommand }
   | { kind: 'cancel_task'; observed: TaskObservation; input: CancellationInput }
   | { kind: 'open_dm'; employeeId: string }
@@ -22,6 +25,10 @@ export function employeeOperation(db: OfficeDb, actor: EmployeeRow, operation: E
       return { conversationId: openEmployeeDm(db, actor, operation.employeeId) };
     case 'create_task':
       return createTask(db, actor, operation.input);
+    case 'create_reminder':
+      return createReminder(db, actor, operation.input);
+    case 'resolve_reminder':
+      return resolveReminder(db, actor, operation.input);
     case 'update_task':
       return updateTask(db, actor, operation.observed, operation.command);
     case 'cancel_task':

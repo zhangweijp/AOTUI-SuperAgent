@@ -4,6 +4,8 @@ export type CleanupStatus = 'cleanup_pending' | 'settled';
 export type ExternalEffects = 'none' | 'settled' | 'unknown';
 export type EntityType = 'employee' | 'department' | 'dm' | 'message' | 'task';
 export type EntityRef = Readonly<{ entity_type: EntityType; id: string }>;
+export type ReminderRef = Readonly<{ entity_type: 'reminder'; id: string }>;
+export type OfficeRef = EntityRef | ReminderRef;
 
 export interface OfficeWorkerBinding {
   tenantId: string;
@@ -16,7 +18,7 @@ export interface OfficeWorkerBinding {
 
 export interface OfficeWorkerLaunch {
   bindingId: string;
-  config: { office: { endpoint: string; credential: string } };
+  config: { office: { endpoint: string; credential: string; calendarEnabled?: true } };
 }
 
 export interface OfficeAttention extends OfficeWorkerBinding {
@@ -32,6 +34,7 @@ export interface OfficeServiceOptions {
   spaceId: string;
   launchId: string;
   hostEpoch: number;
+  calendarEnabled?: true;
 }
 
 export interface OfficeEmployeeSeed {

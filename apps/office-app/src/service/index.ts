@@ -39,6 +39,7 @@ export async function openOfficeService(options: OfficeServiceOptions) {
   let closing: Promise<void> | undefined;
   let fatal: OfficeError | undefined;
   let closeRequested = false;
+  let reminderTimer: ReturnType<typeof setTimeout> | undefined;
   function fail(error: OfficeError): void {
     fatal ??= error;
     for (const entry of pending.values()) entry.reject(fatal);
@@ -113,10 +114,19 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     await thread.terminate();
     throw error;
   }
+  if (options.calendarEnabled === true) {
+    const tick = async () => {
+      try { await call('expireReminders'); }
+      catch { /* No expiry is claimed without a committed transaction; retry on the next healthy tick. */ }
+      if (!closeRequested && !fatal) reminderTimer = setTimeout(tick, 1000);
+    };
+    reminderTimer = setTimeout(tick, 0);
+  }
   return {
     close(): Promise<void> {
       closing ??= (async () => {
         closeRequested = true;
+        clearTimeout(reminderTimer);
         const stopped = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
         server.closeAllConnections();
         try {
@@ -156,12 +166,13 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     submitAuthorizedCleanupAction: (tenantId: string, taskId: string, input: HumanCancellationInput) =>
       call('submitAuthorizedCleanupAction', tenantId, taskId, input),
     listPendingAttentions: (limit?: number, after?: OfficeAttentionCursor) => call('listPendingAttentions', limit, after),
+    ...(options.calendarEnabled === true ? { canForwardAttention: (requestId: string) => call('canForwardAttention', requestId) } : {}),
     acknowledgeAttention: (requestId: string) => call('acknowledgeAttention', requestId),
     acknowledgeHandoff: (requestId: string) => call('acknowledgeHandoff', requestId),
     readPublishedAttention: (filter: PublishedAttentionFilter) => call('readPublishedAttention', filter),
     async prepareWorker(input: OfficeWorkerBinding): Promise<OfficeWorkerLaunch> {
       const { bindingId, credential } = await call('prepareWorker', input);
-      return { bindingId, config: { office: { endpoint, credential } } };
+      return { bindingId, config: { office: { endpoint, credential, ...(options.calendarEnabled === true ? { calendarEnabled: true as const } : {}) } } };
     },
     bindWorkerInstance: (bindingId: string, runtimeInstanceId: string) => call('bindWorkerInstance', bindingId, runtimeInstanceId),
     discardUnstartedWorker: (bindingId: string) => call('discardUnstartedWorker', bindingId),

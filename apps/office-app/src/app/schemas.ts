@@ -28,6 +28,29 @@ export const detailSchema = { type: 'object', properties: {
 },
   required: ['target'], additionalProperties: false } as const;
 
+const calendarType = { ...entityType, enum: [...entityType.enum, 'reminder'] } as const;
+const calendarRef = { ...entityRef, properties: { ...entityRef.properties, entity_type: calendarType } } as const;
+export const calendarRefs = { ...entityRefs, items: calendarRef } as const;
+export const calendarSearchSchema = { ...searchSchema, properties: { ...searchSchema.properties,
+  entity_types: { type: 'array', items: calendarType, maxItems: 6 } } } as const;
+export const calendarDetailSchema = { ...detailSchema, properties: { target: calendarRef } } as const;
+
+const reminderKey = { ...operationKey, maxLength: 128, description: 'Choose a visible ASCII operation key.' } as const;
+const taskSource = { ...entityRef, properties: { ...entityRef.properties, entity_type: { type: 'string', enum: ['task'] } } } as const;
+const reminderRef = { ...entityRef,
+  properties: { ...entityRef.properties, entity_type: { type: 'string', enum: ['reminder'] } } } as const;
+export const createReminderSchema = { type: 'object', properties: {
+  trigger_at: { type: 'string', maxLength: 30, description: 'A future ISO 8601 timestamp in UTC, ending in Z.' },
+  note: { ...markdown, maxLength: 1024 },
+  linked_entity: taskSource,
+  operation_key: reminderKey,
+}, required: ['trigger_at', 'note', 'operation_key'], additionalProperties: false } as const;
+export const resolveReminderSchema = { type: 'object', properties: {
+  target: reminderRef,
+  decision: { type: 'string', enum: ['cancel', 'acknowledge'] },
+  operation_key: reminderKey,
+}, required: ['target', 'decision', 'operation_key'], additionalProperties: false } as const;
+
 export const createTaskSchema = { type: 'object', properties: {
   title: { type: 'string', minLength: 1, maxLength: 300 }, assignee: entityRef, brief: taskBrief,
   parent_task: { ...entityRef, description: 'For a supervisor’s child task, select the assigned root. The root keeps any original delivery source. ' +

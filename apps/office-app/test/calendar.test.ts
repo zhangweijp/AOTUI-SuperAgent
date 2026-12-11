@@ -2,6 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { officeViews } from '../dist/app/views.js';
+import { openOfficeService } from '../dist/service/index.js';
 import type { OfficeWorkerBinding, ProvisionTenantInput } from '../src/contracts.js';
 import { createReminder, expireReminders, ownReminders, readReminder, resolveReminder } from '../src/service/calendar.js';
 import { cancelTask } from '../src/service/cleanup.js';
@@ -157,4 +159,43 @@ it('does not fire for a cancelled Task or under a replacement grant, even when l
       expect(getTask(db, 'company', task.taskId).status).toBe('cancelled');
     } finally { db.close(); }
   });
+});
+
+it('keeps Calendar out of the C0 View definitions and all model-facing expiry/admission methods', async () => {
+  const path = await mkdtemp(join(tmpdir(), 'office-calendar-gate-'));
+  const options = { dbPath: join(path, 'db.sqlite'), spaceId: 'space', launchId: 'launch', hostEpoch: 1 };
+  const office = await openOfficeService(options);
+  try {
+    const methods = (enabled: boolean) => officeViews('office', enabled, {
+      search: async () => ({ success: true }), loadSearch: async () => ({ success: true }), closeSearch: async () => ({ success: true }),
+      open: async () => ({ success: true }), openDm: async () => ({ success: true }), close: async () => ({ success: true }),
+      loadMessages: async () => ({ success: true }), execute: async () => ({ success: true }),
+    }).types.find(type => type.name === 'Home');
+    const c0 = methods(false), e1 = methods(true);
+    expect(c0 && 'tools' in c0 && Object.keys(c0.tools)).toEqual(['search', 'open_detail', 'create_task']);
+    expect(e1 && 'tools' in e1 && Object.keys(e1.tools)).toEqual(['search', 'open_detail', 'create_reminder', 'resolve_reminder', 'create_task']);
+    expect(JSON.stringify(c0)).not.toContain('reminder');
+
+    // Use the actual registered HTTP boundary, not a mock authorization check.
+    const db = new OfficeDb(options.dbPath);
+    try { seed(db, 'company'); } finally { db.close(); }
+    const launch = await office.prepareWorker(makeBinding('company', 'executor'));
+    expect(launch.config.office).not.toHaveProperty('calendarEnabled');
+    await office.bindWorkerInstance(launch.bindingId, 'synthetic-runtime-instance');
+    const call = async (method: string, ...args: unknown[]) => (await fetch(launch.config.office.endpoint, {
+      method: 'POST', headers: { authorization: 'Bearer ' + launch.config.office.credential, 'content-type': 'application/json' },
+      body: JSON.stringify({ method, args }),
+    })).json();
+    const { result } = await call('register');
+    expect(result.registrationId).toEqual(expect.any(String));
+    expect(await call('execute', result.registrationId, { kind: 'create_reminder',
+      input: { operationKey: 'not-enabled', triggerAt: iso(Date.now() + 30_000), note: 'Should not be saved' } }))
+      .toMatchObject({ ok: false, code: 'INVALID_OPERATION' });
+    for (const method of ['expireReminders', 'canForwardAttention'])
+      expect(await call(method, result.registrationId)).toMatchObject({ ok: false, code: 'INVALID_OPERATION' });
+    expect(await office.listPendingAttentions()).toEqual([]);
+  } finally {
+    await office.close();
+    await rm(path, { recursive: true, force: true });
+  }
 });

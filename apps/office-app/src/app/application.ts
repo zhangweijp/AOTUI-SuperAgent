@@ -1,5 +1,5 @@
 import { createApp, type AppAuthorContext, type PublishResult, type ToolResult, type ViewFrame } from '@aotui/sdk';
-import type { EntityRef } from '../contracts.js';
+import type { EntityRef, OfficeRef } from '../contracts.js';
 import type { EmployeeOperation } from '../service/employee-operations.js';
 import type { DetailNavigation, Navigation, OfficeSnapshot } from '../service/projections.js';
 import { OfficeClientError, connectOffice } from './client.js';
@@ -48,6 +48,9 @@ export function createOfficeApp() {
       throw new OfficeClientError('OFFICE_P01_REQUIRED', 'Office requires the negotiated versioned static view capability.');
     }
     const call = connectOffice(app.launchConfig, app.signal);
+    const launch = app.launchConfig?.office;
+    const calendarEnabled = launch && typeof launch === 'object' && !Array.isArray(launch) &&
+      'calendarEnabled' in launch && launch.calendarEnabled === true;
     let registrationId: string | undefined;
     let leaseDeadline = 0;
     let attemptNo = 0;
@@ -148,7 +151,7 @@ export function createOfficeApp() {
       }
     }
 
-    async function openDetail(target: EntityRef): Promise<ToolResult> {
+    async function openDetail(target: OfficeRef): Promise<ToolResult> {
       const selected = await call('open_detail', activeRegistration(), target, navigation.details).catch((error: unknown) => {
         if (error instanceof OfficeClientError && error.code === 'NOT_FOUND') {
           throw new OfficeClientError(error.code,
@@ -156,6 +159,12 @@ export function createOfficeApp() {
         }
         throw error;
       });
+      if ('reminder' in selected) {
+        const result = await publish({ ...navigation, search: {
+          generation: String(++searchGeneration), visible: PAGE_SIZE, input: {}, targetReminderId: selected.reminder.id,
+        } });
+        return result.ok ? { success: true, data: { opened: 'reminder' } } : toolError(result);
+      }
       const result = await publish(withDetail(selected));
       if (!result.ok) return toolError(result);
       const { Organization, Task, Conversation } = views;
@@ -177,7 +186,7 @@ export function createOfficeApp() {
       });
     }
 
-    const views = officeViews(app.appId, {
+    const views = officeViews(app.appId, Boolean(calendarEnabled), {
       search: input => run(async () => {
         if (input.operationKey !== undefined && (input.query !== undefined || input.entityTypes !== undefined ||
           input.scope !== undefined || input.within !== undefined)) {

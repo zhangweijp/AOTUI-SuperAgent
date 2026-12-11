@@ -1,5 +1,6 @@
-import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
+import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
   ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
+import { dueReminderIsCurrent, expireReminders } from './calendar.js';
 import { listChiefMessages, sendChiefMessage } from './chat.js';
 import { OfficeDb, requireOffice, text } from './database.js';
 import { getEmployeeWork, grantCleanupRole, listAuditConversations, listTasks, overviewTasks, readAuditMessages, readTask,
@@ -20,7 +21,7 @@ export function officeOperations(options: OfficeServiceOptions) {
   text(options.launchId, 'Host launch');
   requireOffice(Number.isSafeInteger(options.hostEpoch) && options.hostEpoch > 0,
     'INVALID_INPUT', 'Office requires a trusted positive Host epoch.');
-  const db = new OfficeDb(options.dbPath);
+  const db = new OfficeDb(options.dbPath, Date.now, options.calendarEnabled === true);
   return {
     ready: () => true,
     close: () => db.close(),
@@ -66,7 +67,23 @@ export function officeOperations(options: OfficeServiceOptions) {
       db.write(() => recordHumanVerification(db, tenantId, taskId, input)),
     submitAuthorizedCleanupAction: (tenantId: string, taskId: string, input: HumanCancellationInput) =>
       db.write(() => submitAuthorizedCleanupAction(db, tenantId, taskId, input)),
+    expireReminders: () => expireReminders(db),
     listPendingAttentions: (limit?: number, after?: OfficeAttentionCursor) => db.read(() => pendingAttentions(db, limit, after)),
+    canForwardAttention: (requestId: string) => db.read(() => {
+      const original = db.get<{ subject_type: string; subject_id: string }>(
+        'SELECT subject_type, subject_id FROM outbox WHERE request_id = ?', requestId);
+      if (!original || original.subject_type !== 'reminder') return Boolean(original);
+      if (!db.calendarEnabled) return false;
+      const [candidate] = pendingAttentions(db, 1, undefined, requestId);
+      if (!candidate || !dueReminderIsCurrent(db, candidate, original.subject_id)) return false;
+      const { tenantId, employeeId, homeProjectionSeq } = candidate;
+      const launched = db.get('SELECT 1 FROM worker_launches WHERE tenant_id = ? AND employee_id = ? AND released_at IS NULL',
+        tenantId, employeeId);
+      // A live candidate has already proved the current registration and its Home watermark.
+      if (launched) return true;
+      // A verified-cold candidate must also have a sound, complete business snapshot before a Host wake.
+      return officeSnapshot(db, db.employee(tenantId, employeeId), { details: [] }).asOfSeq >= homeProjectionSeq;
+    }),
     acknowledgeAttention: (requestId: string) => db.write(() => acknowledgeAttention(db, requestId)),
     acknowledgeHandoff: (requestId: string) => db.write(() => acknowledgeAttention(db, requestId, true)),
     readPublishedAttention: (filter: PublishedAttentionFilter) => db.read(() => readPublishedAttention(db, options, filter)),
@@ -80,7 +97,7 @@ export function officeOperations(options: OfficeServiceOptions) {
       db.write(() => acknowledgeProjection(db, options, credential, registrationId, input)),
     snapshot: (credential: string, registrationId: string, navigation: Navigation) =>
       db.read(() => officeSnapshot(db, workerActor(db, options, credential, registrationId), navigation)),
-    open_detail: (credential: string, registrationId: string, target: EntityRef, details: readonly DetailNavigation[]) =>
+    open_detail: (credential: string, registrationId: string, target: OfficeRef, details: readonly DetailNavigation[]) =>
       db.read(() => openDetail(db, workerActor(db, options, credential, registrationId), target, details)),
     conversation_window: (credential: string, registrationId: string, conversationId: string, window: ConversationWindow | undefined,
       anchor: EntityRef, direction: 'before' | 'after', count?: number) =>

@@ -99,6 +99,12 @@ function view(db: OfficeDb, row: ReminderRow): ReminderView {
   };
 }
 
+export function dueReminderIsCurrent(db: OfficeDb, attention: { tenantId: string; employeeId: string }, reminderId: string): boolean {
+  const row = db.get<ReminderRow>("SELECT * FROM reminders WHERE tenant_id = ? AND employee_id = ? AND reminder_id = ? AND status = 'due'",
+    attention.tenantId, attention.employeeId, reminderId);
+  return Boolean(row && currentReminder(db, row));
+}
+
 export function readReminder(db: OfficeDb, actor: EmployeeRow, reminderId: string): ReminderView {
   return view(db, readOwned(db, actor, reminderId));
 }

@@ -1,10 +1,10 @@
 import { defineViewType, type ToolResult, type ViewFrame } from '@aotui/sdk';
-import type { EntityRef } from '../contracts.js';
+import type { EntityRef, OfficeRef, ReminderRef } from '../contracts.js';
 import type { EmployeeOperation } from '../service/employee-operations.js';
 import type { OfficeSnapshot, ResultItem, SearchInput } from '../service/projections.js';
 import type { TaskCommand, TaskObservation } from '../service/tasks.js';
-import { cancelSchema, createTaskSchema, detailSchema, editSchema, entityRef, entityRefs, messagesSchema, reassignSchema, requirementsSchema,
-  reviewSchema, searchSchema, sendSchema, submitSchema } from './schemas.js';
+import { calendarDetailSchema, calendarRefs, calendarSearchSchema, cancelSchema, createReminderSchema, createTaskSchema, detailSchema, editSchema, entityRef, entityRefs, messagesSchema, reassignSchema, requirementsSchema,
+  resolveReminderSchema, reviewSchema, searchSchema, sendSchema, submitSchema } from './schemas.js';
 
 type DetailContext = { target: EntityRef; revision: number; canEdit: boolean; canOpenDm: boolean };
 type TaskContext = TaskObservation & { commands: readonly TaskCommand['kind'][]; canCancel: boolean };
@@ -14,7 +14,7 @@ interface Actions {
   search(input: SearchInput): Promise<ToolResult>;
   loadSearch(generation: string): Promise<ToolResult>;
   closeSearch(generation: string): Promise<ToolResult>;
-  open(target: EntityRef): Promise<ToolResult>;
+  open(target: OfficeRef): Promise<ToolResult>;
   openDm(employeeId: string): Promise<ToolResult>;
   close(target: EntityRef): Promise<ToolResult>;
   loadMessages(conversationId: string, anchor: EntityRef, direction: 'before' | 'after', count?: number): Promise<ToolResult>;
@@ -25,15 +25,22 @@ function label(value: string): string {
   return value.replace(/[\n\r]+/g, ' ').replace(/[\\\[\]]/g, '\\$&');
 }
 
-function renderItems(items: readonly ResultItem[], link: (label: string, position: number) => string): string[] {
-  return items.map((item, index) => '- ' + link(label(item.label), index) + (item.summary ? ' · ' + item.summary : ''));
+function renderItems(items: readonly ResultItem<OfficeRef>[], link: (label: string, position: number) => string,
+  sourceLink?: (label: string, position: number) => string): string[] {
+  let source = 0;
+  return items.flatMap((item, index) => [
+    '- ' + link(label(item.label), index) + (item.summary ? ' · ' + item.summary : ''),
+    ...(item.reminder?.note === undefined ? [] : [item.reminder.note.split('\n').map(line => '  > ' + line).join('\n')]),
+    ...(item.reminder?.linkedEntity && sourceLink ? ['  ' + sourceLink('Source task', source++)] : []),
+  ]);
 }
 
-function renderSection(title: string, group: { items: ResultItem[]; total: number },
-  link: (label: string, position: number) => string, next: string): string[] {
+function renderSection(title: string, group: { items: ResultItem<OfficeRef>[]; total: number },
+  link: (label: string, position: number) => string, next: string,
+  sourceLink?: (label: string, position: number) => string): string[] {
   const hidden = group.total - group.items.length;
   return ['## ' + title + ' (' + group.items.length + '/' + group.total + ')',
-    ...(group.items.length ? renderItems(group.items, link) : ['None.']),
+    ...(group.items.length ? renderItems(group.items, link, sourceLink) : ['None.']),
     ...(hidden > 0 ? [hidden + ' more. ' + next] : []), ''];
 }
 
@@ -41,7 +48,7 @@ function observeTask(context: TaskContext): TaskObservation {
   return { taskId: context.taskId, revision: context.revision, reqVersion: context.reqVersion, submissionId: context.submissionId };
 }
 
-export function officeViews(appId: string, actions: Actions) {
+export function officeViews(appId: string, calendarEnabled: boolean, actions: Actions) {
   const homeId = 'home';
   const openTaskExample = JSON.stringify({ args: { target: appId + '.' + homeId + '.tasks[0]' }, refSlots: ['target'] });
   const Root = defineViewType({
@@ -58,12 +65,20 @@ export function officeViews(appId: string, actions: Actions) {
       'Use search with an operation key to check a previous write. If the service reports a conflict, inspect the current task or conversation.',
     ].join('\n\n'),
   });
-  const Home = defineViewType<{ canCreateTask: boolean }>()({
+  const Home = defineViewType<{ canCreateTask: boolean; reminders?: Record<string, number> }>()<'single', {
+    search: typeof searchSchema | typeof calendarSearchSchema;
+    open_detail: typeof detailSchema | typeof calendarDetailSchema;
+    create_task: typeof createTaskSchema;
+    create_reminder?: typeof createReminderSchema;
+    resolve_reminder?: typeof resolveReminderSchema;
+  }>({
     name: 'Home', id: homeId, multiplicity: 'single',
     tools: {
       search: {
-        description: 'Find authorized employees, departments, tasks, conversations, or messages. Use the actionable or unread scopes for more items, or an operation key by itself to check your earlier write.',
-        inputSchema: searchSchema,
+        description: 'Find authorized employees, departments, tasks, conversations, or messages.' +
+          (calendarEnabled ? ' Search reminder to find your own calendar entries.' : '') +
+          ' Use the actionable or unread scopes for more items, or an operation key by itself to check your earlier write.',
+        inputSchema: calendarEnabled ? calendarSearchSchema : searchSchema,
         execute: ({ input }) => actions.search({
           ...(input.query === undefined ? {} : { query: input.query }),
           ...(input.entity_types === undefined ? {} : { entityTypes: input.entity_types }),
@@ -74,8 +89,30 @@ export function officeViews(appId: string, actions: Actions) {
       },
       open_detail: {
         description: 'Open an Office task, conversation, employee, or department using its complete EntityRef. A message opens its original conversation around that message.',
-        inputSchema: detailSchema, execute: ({ input }) => actions.open(input.target),
+        inputSchema: calendarEnabled ? calendarDetailSchema : detailSchema, execute: ({ input }) => actions.open(input.target),
       },
+      ...(calendarEnabled ? {
+        create_reminder: {
+          description: 'Arrange one future reminder for yourself. A task link does not grant access or change the task. Use a new operation key.',
+          inputSchema: createReminderSchema,
+          execute: ({ input }) => actions.execute({ kind: 'create_reminder', input: {
+            triggerAt: input.trigger_at, note: input.note, operationKey: input.operation_key,
+            ...(input.linked_entity === undefined ? {} : { linkedEntity: input.linked_entity }),
+          } }),
+        },
+        resolve_reminder: {
+          description: 'Cancel your scheduled reminder or acknowledge a due one. Use a reminder from the current Home or SearchResults. This does not complete the related task.',
+          inputSchema: resolveReminderSchema,
+          execute: ({ input, context }) => {
+            const target = input.target as ReminderRef;
+            const observedRevision = context.reminders && Object.hasOwn(context.reminders, target.id) && context.reminders[target.id];
+            if (!observedRevision) return { success: false as const, error: { code: 'NOT_FOUND', message: 'Choose a reminder from the current Home or SearchResults.' } };
+            return actions.execute({ kind: 'resolve_reminder', input: {
+              reminderId: target.id, decision: input.decision, operationKey: input.operation_key, observedRevision,
+            } });
+          },
+        },
+      } : {}),
       create_task: {
         description: 'Delegate with a self-contained brief for the assignee. For a Chief root, use origin_message for Owner-requested work or internal_only for company-initiated work. ' +
           'For a supervisor’s child, select parent_task and carry forward the approved records needed for that child’s work in brief.',
@@ -197,11 +234,19 @@ export function officeViews(appId: string, actions: Actions) {
       const tasks = ref('tasks', home.tasks.items.map(item => item.ref), { schema: entityRefs });
       const delegated = ref('delegated', home.delegated.items.map(item => item.ref), { schema: entityRefs });
       const directory = ref('people', home.directory.items.map(item => item.ref), { schema: entityRefs });
-      return { context: { canCreateTask: home.canCreateTask }, body: [
+      const reminders = home.reminders && ref('reminders', home.reminders.items.map(item => item.ref), { schema: calendarRefs });
+      const reminderSources = home.reminders && ref('reminder_sources',
+        home.reminders.items.flatMap(item => item.reminder?.linkedEntity ? [item.reminder.linkedEntity] : []), { schema: entityRefs });
+      const reminderRevisions = home.reminders && Object.fromEntries(
+        [...home.reminders.items, ...(snapshot.search?.items ?? [])].flatMap(item =>
+          item.reminder?.note !== undefined ? [[item.ref.id, item.reminder.revision]] : []));
+      return { context: { canCreateTask: home.canCreateTask, ...(reminderRevisions ? { reminders: reminderRevisions } : {}) }, body: [
         '# Office · ' + label(home.actorName), '',
         ...renderSection('Conversations requiring attention', home.conversations, conversations.link,
           'Use search with scope=actionable and entity_types=[dm].'),
         ...renderSection('Tasks requiring action', home.tasks, tasks.link, 'Use search with scope=actionable and entity_types=[task].'),
+        ...(home.reminders && reminders ? renderSection('My due reminders', home.reminders, reminders.link,
+          'Use search with scope=actionable and entity_types=[reminder].', reminderSources?.link) : []),
         ...renderSection('My delegated work', home.delegated, delegated.link, 'Use search with scope=mine and entity_types=[task].'),
         ...renderSection('People', home.directory, directory.link, 'Use search with entity_types=[employee, department].'),
       ].join('\n') };
@@ -209,14 +254,17 @@ export function officeViews(appId: string, actions: Actions) {
     if (snapshot.search) {
       const result = snapshot.search;
       frames.push(Search.frame(({ ref }) => {
-        const results = ref('results', result.items.map(item => item.ref), { schema: entityRefs });
+        const refSchema = calendarEnabled ? calendarRefs : entityRefs;
+        const results = ref('results', result.items.map(item => item.ref), { schema: refSchema });
+        const reminderSources = calendarEnabled ? ref('reminder_sources',
+          result.items.flatMap(item => item.reminder?.linkedEntity ? [item.reminder.linkedEntity] : []), { schema: entityRefs }) : undefined;
         const hasMore = result.items.length < result.total;
         const body = result.receipt ? ['# Operation receipt', result.receipt.state,
           ...(result.receipt.state === 'not_recorded' ? ['The service has no committed receipt for this key. Check the current state before retrying.'] : []),
           ...(result.receipt.state === 'committed' && 'target' in result.receipt && result.receipt.target ?
-            [ref('target', [result.receipt.target], { schema: entityRefs }).link('Open verified target', 0)] : []),
+            [ref('target', [result.receipt.target], { schema: refSchema }).link('Open verified target', 0)] : []),
         ] : ['# Search results (' + result.items.length + '/' + result.total + ')',
-          ...(result.items.length ? renderItems(result.items, results.link) : ['No matches.']),
+          ...(result.items.length ? renderItems(result.items, results.link, reminderSources?.link) : ['No matches.']),
           ...(hasMore ? ['More results are available through load_more.'] : [])];
         return { key: result.generation, context: { generation: result.generation, hasMore }, body: body.join('\n') };
       }));

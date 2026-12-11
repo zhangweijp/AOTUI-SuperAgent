@@ -202,7 +202,7 @@ export function readPublishedAttention(db: OfficeDb, options: OfficeServiceOptio
   return { requestIds, registrationId: publication.registration_id, homeProjectionSeq: publication.last_published_seq,
     sourceEpoch: publication.source_epoch };
 }
-export function pendingAttentions(db: OfficeDb, limit = 32, after?: OfficeAttentionCursor): OfficeAttention[] {
+export function pendingAttentions(db: OfficeDb, limit = 32, after?: OfficeAttentionCursor, requestId?: string): OfficeAttention[] {
   requireOffice(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100, 'INVALID_INPUT', 'Use an attention page size from 1 to 100.');
   if (after) {
     requireOffice(Number.isSafeInteger(after.createdAt) && after.createdAt >= 0, 'INVALID_CURSOR', 'The attention timestamp is invalid.');
@@ -217,13 +217,13 @@ export function pendingAttentions(db: OfficeDb, limit = 32, after?: OfficeAttent
     LEFT JOIN worker_launches l ON l.tenant_id = o.tenant_id AND l.employee_id = o.employee_id AND l.released_at IS NULL
     LEFT JOIN worker_registrations r ON r.binding_id = l.binding_id AND r.state = 'ready' AND r.healthy = 1
       AND r.lease_expires_at > ? AND r.last_published_seq >= o.home_projection_seq
-    WHERE o.accepted_at IS NULL AND (l.binding_id IS NULL OR (l.installation_id = i.installation_id
+    WHERE o.accepted_at IS NULL AND (? IS NULL OR o.request_id = ?) AND (l.binding_id IS NULL OR (l.installation_id = i.installation_id
       AND l.incarnation_id = i.incarnation_id AND l.grant_id = i.grant_id AND r.registration_id IS NOT NULL))
     AND (o.subject_type <> 'task' OR EXISTS (SELECT 1 FROM tasks t WHERE t.tenant_id = o.tenant_id AND t.task_id = o.subject_id
       AND (t.assignee_id = o.employee_id OR t.reviewer_id = o.employee_id OR EXISTS (SELECT 1 FROM cleanup_grants g
         WHERE g.tenant_id = t.tenant_id AND g.task_id = t.task_id AND g.revoked_at IS NULL AND g.substitute = 'employee:' || o.employee_id))))
     AND (? IS NULL OR o.created_at > ? OR o.created_at = ? AND o.request_id > ?)
-    ORDER BY o.created_at, o.request_id LIMIT ?`, db.now(), after?.createdAt ?? null, after?.createdAt ?? null,
+    ORDER BY o.created_at, o.request_id LIMIT ?`, db.now(), requestId ?? null, requestId ?? null, after?.createdAt ?? null, after?.createdAt ?? null,
   after?.createdAt ?? null, after?.requestId ?? null, limit);
 }
 

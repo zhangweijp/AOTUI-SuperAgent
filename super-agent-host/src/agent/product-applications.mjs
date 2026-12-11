@@ -37,6 +37,7 @@ export function productApplications({office, root, store}) {
       if (row?.registrationId && Number.isSafeInteger(row.homeProjectionSeq) && row.homeProjectionSeq >= 0) return row;
     },
     listOutbox:(limit,cursor) => office.listPendingAttentions(limit,cursor),
+    ...(office.canForwardAttention && {beforeAccept:row => office.canForwardAttention(row.requestId)}),
     onAccept:row => office.acknowledgeAttention(row.requestId),
     onHandoff:row => office.acknowledgeHandoff(row.requestId),
     onRelease:row => {
