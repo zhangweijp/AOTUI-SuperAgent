@@ -19,6 +19,7 @@ import type {
   CreateCompanyInput,
   CursorPage,
   EditCompanyInput,
+  EditOrganizationTextInput,
   EmployeeInspectorResponse,
   EmployeeProfileSummary,
   GovernanceHostSnapshot,
@@ -67,6 +68,12 @@ interface TenantFixtureData {
 function nowIso(): string {
   return new Date().toISOString();
 }
+
+const defaultEmployeeBio = (role: EmployeeProfileSummary['role']) => role === 'chief'
+  ? '负责接收老板目标、创建根任务、审核部门最终提交并向原私聊做唯一正式交付。'
+  : role === 'department_router'
+    ? '负责拆解部门子任务、严格审核执行结果并在验收后形成部门结论。'
+    : '负责在获准应用桌面内执行具体核验、整理证据并按版本提交成果。';
 
 function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
   const tenantId = 'tenant_northstar';
@@ -1156,7 +1163,7 @@ function makeTenantOrion(profile: ModelProfileSummary): TenantFixtureData {
 
 /**
  * 显式标注的 Fixture Mode 客户端：
- * 严格实现与 LocalHumanApiClient 相同的 21 条契约接口，仅用于 AOTUI_FIXTURE_MODE=1 界面自检与单测；
+ * 实现与 LocalHumanApiClient 相同的契约接口，仅用于 AOTUI_FIXTURE_MODE=1 界面自检与单测；
  * 支持真实幂等操作键校验、A03 §4 报告/确认主体分离校验与多公司隔离。
  */
 export class FixtureHumanApiClient implements HumanApiClient {
@@ -1170,6 +1177,8 @@ export class FixtureHumanApiClient implements HumanApiClient {
     { inputHash: string; result: CompanyProvisioningResult }
   >();
   private companyEdits = new Map<string, { intent: string; result: CompanySummary }>();
+  private organizationText = new Map<string, { revision: number; text: string }>();
+  private organizationEdits = new Map<string, { intent: string; revision: number }>();
   private subscribers = new Map<string, Set<TenantEventHandlers>>();
   private seqByTenant = new Map<string, number>();
   private streamEpoch = 'fixture-epoch-1';
@@ -1953,6 +1962,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     }
     const key = JSON.stringify([tenantId, input.operationKey]);
     const intent = JSON.stringify([input.expectedRevision, name, overview]);
+    if (this.organizationEdits.has(key)) throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
     const prior = this.companyEdits.get(key);
     if (prior) {
       if (prior.intent !== intent) throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
@@ -1969,8 +1979,38 @@ export class FixtureHumanApiClient implements HumanApiClient {
     return { ...data.company };
   }
 
+  async editOrganizationText(tenantId: string, input: EditOrganizationTextInput): Promise<{ revision: number }> {
+    const company = this.getTenantOrThrow(tenantId);
+    const { target, text } = input;
+    if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > 8192 || text.includes('\0') ||
+      !target || !['department', 'employee'].includes(target.entity_type) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '资料内容或类型无效。' });
+    }
+    const op = JSON.stringify([tenantId, input.operationKey]);
+    const intent = JSON.stringify([target.entity_type, target.id, input.expectedRevision, text]);
+    const prior = this.organizationEdits.get(op);
+    if (this.companyEdits.has(op) || (prior && prior.intent !== intent)) {
+      throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
+    }
+    if (prior) return { revision: prior.revision };
+    const employee = target.entity_type === 'employee'
+      ? [company.chief, company.router, company.executor].find(e => e.employeeId === target.id && e.employmentStatus === 'active') : undefined;
+    if (!(target.entity_type === 'department' && target.id === company.departmentId || employee)) {
+      throw new ApiClientError(404, { code: 'NOT_FOUND', message: '找不到当前组织资料。' });
+    }
+    const key = JSON.stringify([tenantId, target.entity_type, target.id]);
+    const current = this.organizationText.get(key) ?? { revision: 1, text: employee ? defaultEmployeeBio(employee.role) : '' };
+    if (current.revision !== input.expectedRevision) throw new ApiClientError(409, { code: 'REVISION_CONFLICT', message: '资料已更新，请重新读取。' });
+    const revision = current.revision + Number(current.text !== text);
+    this.organizationEdits.set(op, { intent, revision });
+    this.organizationText.set(key, { revision, text });
+    if (revision !== current.revision) this.emitInvalidation(tenantId, ['organization', 'overview']);
+    return { revision };
+  }
+
   async getOrganization(tenantId: string): Promise<OrganizationSnapshot> {
     const t = this.getTenantOrThrow(tenantId);
+    const saved = this.organizationText.get(JSON.stringify([tenantId, 'department', t.departmentId]));
     return {
       tenant: t.company,
       chief: t.chief,
@@ -1978,6 +2018,8 @@ export class FixtureHumanApiClient implements HumanApiClient {
         {
           departmentId: t.departmentId,
           name: t.departmentName,
+          overview: saved?.text ?? '',
+          revision: saved?.revision ?? 1,
           router: t.router,
           executors: [t.executor],
           inactiveMembers: [],
@@ -1998,15 +2040,12 @@ export class FixtureHumanApiClient implements HumanApiClient {
       throw new ApiClientError(404, { code: 'NOT_FOUND', message: `未找到员工: ${employeeId}` });
     }
     const allTasks = Array.from(t.tasks.values()).map((d) => d.task);
+    const saved = this.organizationText.get(JSON.stringify([tenantId, 'employee', employeeId]));
     return {
       profile: {
         ...emp,
-        bioOrInstructionsSummary:
-          emp.role === 'chief'
-            ? '负责接收老板目标、创建根任务、审核部门最终提交并向原私聊做唯一正式交付。'
-            : emp.role === 'department_router'
-              ? '负责拆解部门子任务、严格审核执行结果并在验收后形成部门结论。'
-              : '负责在获准应用桌面内执行具体核验、整理证据并按版本提交成果。',
+        ...(emp.employmentStatus === 'active' && { profileRevision: saved?.revision ?? 1 }),
+        bioOrInstructionsSummary: saved?.text ?? defaultEmployeeBio(emp.role),
         createdAt: t.company.createdAt,
       },
       tasks: {

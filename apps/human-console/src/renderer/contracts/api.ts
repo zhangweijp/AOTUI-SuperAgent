@@ -664,9 +664,18 @@ export interface EmployeeProfileSummary {
   activity: AgentActivitySummary;
 }
 
+export interface EditOrganizationTextInput {
+  operationKey: string;
+  expectedRevision: number;
+  target: { entity_type: 'department' | 'employee'; id: string };
+  text: string;
+}
+
 export interface DepartmentNode {
   departmentId: string;
   name: string;
+  overview?: string;
+  revision?: number;
   router: EmployeeProfileSummary | null;
   executors: EmployeeProfileSummary[];
   inactiveMembers: EmployeeProfileSummary[];
@@ -683,6 +692,7 @@ export interface OrganizationSnapshot {
 export interface EmployeeInspectorResponse {
   profile: EmployeeProfileSummary & {
     bioOrInstructionsSummary?: string | null;
+    profileRevision?: number;
     createdAt: IsoUtcString;
   };
   tasks: {
@@ -983,6 +993,11 @@ export interface HumanApiClient {
     input: EditCompanyInput,
     opts?: RequestOptions,
   ): Promise<CompanySummary>;
+  editOrganizationText(
+    tenantId: string,
+    input: EditOrganizationTextInput,
+    opts?: RequestOptions,
+  ): Promise<{ revision: number }>;
   getEmployeeInspector(
     tenantId: string,
     employeeId: string,

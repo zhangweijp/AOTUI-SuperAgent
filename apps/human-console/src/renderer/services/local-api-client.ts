@@ -14,6 +14,7 @@ import type {
   CreateCompanyInput,
   CursorPage,
   EditCompanyInput,
+  EditOrganizationTextInput,
   EmployeeInspectorResponse,
   GovernanceHostSnapshot,
   GrantCleanupRoleInput,
@@ -382,6 +383,14 @@ export class LocalHumanApiClient implements HumanApiClient {
     opts?: RequestOptions,
   ): Promise<CompanySummary> {
     return this.requestJson('POST', `/tenants/${encodeURIComponent(tenantId)}/organization/company`, input, opts);
+  }
+
+  editOrganizationText(
+    tenantId: string,
+    input: EditOrganizationTextInput,
+    opts?: RequestOptions,
+  ): Promise<{ revision: number }> {
+    return this.requestJson('POST', `/tenants/${encodeURIComponent(tenantId)}/organization/text`, input, opts);
   }
 
   getEmployeeInspector(
