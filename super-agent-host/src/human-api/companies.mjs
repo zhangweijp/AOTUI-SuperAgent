@@ -110,25 +110,35 @@ export function createCompanies({ store, office, vault, events }) {
     }
   }
 
-  async function finishExecutor(tenantId, plan) {
-    const { input: { name, departmentId, modelProfileId }, allocation: { employeeId, agentId, desktopId, instructions, profile, applications } } = plan;
-    if (![employeeId, agentId, desktopId, ...standardApps.flatMap(id => {
+  async function finishStaffing(kind, tenantId, plan) {
+    const creatingDepartment = kind === 'department';
+    const { input, allocation: { employeeId, agentId, desktopId, instructions, profile, applications, department } } = plan;
+    const { modelProfileId } = input;
+    const name = creatingDepartment ? input.routerName : input.name;
+    const departmentId = creatingDepartment ? department?.departmentId : input.departmentId;
+    if (![employeeId, agentId, desktopId, departmentId, ...standardApps.flatMap(id => {
       const binding = applications?.[id];
       return [binding?.incarnationId, binding?.grantId, binding?.principalId];
-    })].every(value => typeof value === 'string' && value) || !validSeedText(instructions) || !instructions.trim() || !validSeedText(profile)) {
-      throw apiError('PROVISIONING_CONFLICT', '建司后的增员记录无效，请核对原操作。');
+    })].every(value => typeof value === 'string' && value) || !validSeedText(instructions) || !instructions.trim() || !validSeedText(profile) ||
+      (creatingDepartment && (department?.name !== input.name || !validSeedText(department?.overview)))) {
+      throw apiError('PROVISIONING_CONFLICT', '增员记录无效，请核对原操作。');
     }
     const { incarnationId, grantId } = applications.office;
-    const officeInput = { operationKey: 'add-executor:' + agentId, employee: { employeeId, agentId, name, role: 'executor', profile, departmentId },
-      binding: { tenantId, employeeId, agentId, installationId: 'office', incarnationId, grantId } };
+    const result = { employeeId, agentId, ...(creatingDepartment && {departmentId}) };
+    const officeInput = {
+      operationKey: (creatingDepartment ? 'add-department:' : 'add-executor:') + agentId,
+      employee: { employeeId, agentId, name, role: creatingDepartment ? 'department_router' : 'executor', profile, departmentId },
+      binding: { tenantId, employeeId, agentId, installationId: 'office', incarnationId, grantId },
+      ...(creatingDepartment && {department}),
+    };
     try {
-      const prior = await office.readAddedExecutor(tenantId, officeInput);
+      const prior = creatingDepartment ? await office.readAddedDepartment(tenantId, officeInput) : await office.readAddedExecutor(tenantId, officeInput);
       if (prior) {
-        if (prior.employeeId !== employeeId || prior.agentId !== agentId)
-          throw apiError('PROVISIONING_CONFLICT', 'The original employee receipt conflicts.');
-        return { employeeId, agentId };
+        if (prior.employeeId !== employeeId || prior.agentId !== agentId || prior.departmentId !== departmentId)
+          throw apiError('PROVISIONING_CONFLICT', 'The original staffing receipt conflicts.');
+        return result;
       }
-      await checkDepartment(tenantId, departmentId);
+      if (!creatingDepartment) await checkDepartment(tenantId, departmentId);
       validateProfiles({ modelProfileId });
       const agent = { tenantId, agentId, desktopId, name, instructions, modelProfileId };
       for (const installationId of standardApps) {
@@ -137,14 +147,34 @@ export function createCompanies({ store, office, vault, events }) {
         if (!installed.enabled || installed.grantStatus !== 'active') throw apiError('PROVISIONING_CONFLICT', 'The original installation is not currently authorized.');
       }
       if (!store.getAgent(agentId)?.enabled) throw apiError('PROVISIONING_CONFLICT', 'The original employee is not currently authorized.');
-      await office.addExecutor(tenantId, officeInput);
+      if (creatingDepartment) await office.addDepartment(tenantId, officeInput);
+      else await office.addExecutor(tenantId, officeInput);
     } catch (error) {
       if (['VALIDATION_ERROR','INVALID_INPUT','HOST_INVALID_INPUT','INVALID_ORGANIZATION','NOT_FOUND','HOST_NOT_FOUND'].includes(error?.code))
-        throw apiError('PROVISIONING_CONFLICT', '已保留原增员操作。请核对原部门、模型和应用授权后续办。');
+        throw apiError('PROVISIONING_CONFLICT', '已保留原操作。请核对相关部门、模型和应用授权后续办。');
       throw error;
     }
     events.invalidate(tenantId, ['overview','organization','governance_host']);
-    return { employeeId, agentId };
+    return result;
+  }
+
+  async function staff(kind, tenantId, operationKey, input) {
+    company(tenantId);
+    if (!store.staffingReservation(kind, tenantId, operationKey)) {
+      if (kind === 'executor') await checkDepartment(tenantId, input.departmentId);
+      validateProfiles(input);
+    }
+    const applications = Object.fromEntries(standardApps.map(id =>
+      [id, {incarnationId: randomUUID(), grantId: randomUUID(), principalId: randomUUID()}]));
+    const role = kind === 'department' ? 'router' : 'executor';
+    const plan = store.reserveStaffing(kind, tenantId, operationKey, input, {
+      employeeId: randomUUID(), agentId: randomUUID(), desktopId: randomUUID(),
+      instructions: sharedInstructions + '\n\n' + roles.find(def => def.slot === role).work, profile: '', applications,
+      ...(kind === 'department' && {department: {departmentId: randomUUID(), name: input.name, overview: ''}}),
+    });
+    const key = JSON.stringify([kind, tenantId, operationKey]);
+    if (!additions.has(key)) additions.set(key, finishStaffing(kind, tenantId, plan).finally(() => additions.delete(key)));
+    return additions.get(key);
   }
 
   async function provision(record) {
@@ -228,21 +258,17 @@ export function createCompanies({ store, office, vault, events }) {
       }
       return inProgress.get(operationKey);
     },
-    async addExecutor({ tenantId }, _q, { operationKey, name, departmentId, modelProfileId }) {
-      company(tenantId);
-      const input = { name: textField(name, 'employee name', 200), departmentId: textField(departmentId, 'department ID', 256),
-        modelProfileId: textField(modelProfileId, 'model profile ID') };
-      if (!store.executorReservation(tenantId, operationKey)) {
-        await checkDepartment(tenantId, input.departmentId);
-        validateProfiles(input);
-      }
-      const applications = Object.fromEntries(standardApps.map(id =>
-        [id, { incarnationId: randomUUID(), grantId: randomUUID(), principalId: randomUUID() }]));
-      const plan = store.reserveExecutor(tenantId, operationKey, input, { employeeId: randomUUID(), agentId: randomUUID(), desktopId: randomUUID(),
-        instructions: sharedInstructions + '\n\n' + roles.find(role => role.slot === 'executor').work, profile: '', applications });
-      const key = JSON.stringify([tenantId, operationKey]);
-      if (!additions.has(key)) additions.set(key, finishExecutor(tenantId, plan).finally(() => additions.delete(key)));
-      return additions.get(key);
+    addExecutor({ tenantId }, _q, { operationKey, name, departmentId, modelProfileId }) {
+      return staff('executor', tenantId, operationKey, {
+        name: textField(name, 'employee name', 200), departmentId: textField(departmentId, 'department ID', 256),
+        modelProfileId: textField(modelProfileId, 'model profile ID'),
+      });
+    },
+    createDepartment({ tenantId }, _q, { operationKey, name, routerName, modelProfileId }) {
+      return staff('department', tenantId, operationKey, {
+        name: textField(name, 'department name', 200), routerName: textField(routerName, 'supervisor name', 200),
+        modelProfileId: textField(modelProfileId, 'model profile ID'),
+      });
     },
     provisioning({ operationKey }) {
       const record = store.getProvisioning(owner, operationKey);

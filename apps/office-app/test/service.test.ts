@@ -169,6 +169,49 @@ describe('Office service consumer', () => {
     expect(await office.listPendingAttentions()).toEqual([]);
   });
 
+  it('makes a new department and its Router visible together without widening task authority', async () => {
+    await office.provisionTenant(seed);
+    const asChief=await registeredWorker(office,chief);
+    const {asOf:_originalTime,...original}=await office.readOrganization('test');
+    const origHome=await asChief<OfficeSnapshot>('snapshot',{details:[]});
+    const binding={tenantId:'test',employeeId:'research-supervisor',agentId:'research-agent',
+      installationId:'office',incarnationId:'initial-research',grantId:'grant-research'};
+    const input={operationKey:'new-department',department:{departmentId:'research',name:'Research',overview:''},
+      employee:{employeeId:binding.employeeId,agentId:binding.agentId,role:'department_router' as const,
+        departmentId:'research',name:'New supervisor',profile:''},binding};
+    expect(await asChief('addDepartment','test',input)).toMatchObject({ok:false,code:'INVALID_OPERATION'});
+    const mismatch={...input,binding:{...binding,employeeId:'router'}};
+    await expect(office.addDepartment('test',mismatch)).rejects.toMatchObject({code:'INVALID_ORGANIZATION'});
+    expect(await office.readAddedDepartment('test',mismatch)).toBeNull();
+    const {asOf:_currentTime,...unchanged}=await office.readOrganization('test');
+    expect(unchanged).toEqual(original);
+    expect(await asChief<OfficeSnapshot>('snapshot',{details:[]})).toEqual(origHome);
+    expect(await office.listPendingAttentions()).toEqual([]);
+    const result=await office.addDepartment('test',input);
+    expect(result).toEqual({departmentId:'research',employeeId:binding.employeeId,agentId:binding.agentId});
+    expect(await office.readAddedDepartment('test',input)).toEqual(result);
+    expect(await office.addDepartment('test',input)).toEqual(result);
+    expect((await asChief<OfficeSnapshot>('snapshot',{details:[]})).result!.asOfSeq).toBe(origHome.result!.asOfSeq+1);
+    expect(await office.listPendingAttentions()).toEqual([]);
+    const task=await asChief<Observation>('execute',{kind:'create_task',input:{operationKey:'department-root',
+      title:'Research review',brief:'Review the approved records.',internalOnly:true,assignee:{entity_type:'employee',id:result.employeeId}}});
+    expect(task).toMatchObject({ok:true,result:{taskId:expect.any(String)}});
+    expect((await office.listPendingAttentions()).map(row=>row.agentId)).toEqual([binding.agentId]);
+    // Register the persisted binding as-is, without reconfiguring the installation.
+    const launch=await office.prepareWorker(binding);
+    await office.bindWorkerInstance(launch.bindingId,'actual-department-worker');
+    const registration=(await workerCall(launch.config,'register')).result!.registrationId;
+    const snapshot=()=>workerCall<OfficeSnapshot>(launch.config,'snapshot',[registration,{details:[]}]);
+    const beforeTask=await snapshot();
+    expect(beforeTask.result?.home.tasks.items.map(row=>row.ref.id)).toEqual([task.result!.taskId]);
+    const attempt=await workerCall(launch.config,'execute',[registration,{kind:'create_task',input:{operationKey:'wrong-department-child',
+      title:'Forbidden reassignment',brief:'Do not send.',parentTask:{entity_type:'task',id:task.result!.taskId},
+      assignee:{entity_type:'employee',id:'executor'}}}]);
+    expect(attempt).toMatchObject({ok:false,code:'NOT_FOUND'});
+    expect((await office.listTasks('test')).items.map(task=>task.taskId)).toEqual([task.result!.taskId]);
+    expect(await snapshot()).toEqual(beforeTask);
+  });
+
   it('deduplicates parallel employee sends across read frontiers while checking sender and conversation', async () => {
     await office.provisionTenant(seed);
     const router = { ...chief, employeeId: 'router', agentId: 'agent-r', installationId: 'office-r', grantId: 'grant-r' };

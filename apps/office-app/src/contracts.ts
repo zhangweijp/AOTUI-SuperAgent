@@ -73,6 +73,13 @@ export interface AddExecutorInput {
   binding?: OfficeWorkerBinding;
 }
 
+export interface CreateDepartmentInput {
+  operationKey: string;
+  department: ProvisionTenantInput['department'];
+  employee: OfficeEmployeeSeed & { role: 'department_router'; departmentId: string };
+  binding: OfficeWorkerBinding;
+}
+
 export interface OfficeEmployee extends OfficeEmployeeSeed {
   active: boolean;
   revision: number;

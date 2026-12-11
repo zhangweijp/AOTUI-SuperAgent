@@ -1,4 +1,4 @@
-import type { AddExecutorInput, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
+import type { AddExecutorInput, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 
 type Tenant = OfficeOrganization['tenant'];
@@ -111,33 +111,70 @@ export function readAddedExecutor(db: OfficeDb, tenantId: string, spaceId: strin
   return db.verifiedReceipt<OfficeEmployee>(tenantId, HUMAN, input.operationKey, addExecutorIntent(input)) ?? null;
 }
 
-export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, input: AddExecutorInput): OfficeEmployee {
-  const { employee, binding } = input;
-  requireOffice(employee.role === 'executor' && db.chief(tenantId).space_id === spaceId,
-    'INVALID_ORGANIZATION', 'Add an executor in a company owned by this Host space.');
+type NewStaff = CreateDepartmentInput['employee'] | AddExecutorInput['employee'];
+
+function staffFields(employee: NewStaff) {
   text(employee.employeeId, 'employee ID');
   text(employee.agentId, 'Agent ID');
   text(employee.name, 'employee name', 240);
   text(employee.profile, 'employee profile', 8192, true);
   text(employee.departmentId, 'department ID');
+}
+
+function insertStaff(db: OfficeDb, tenantId: string, spaceId: string, employee: NewStaff, binding: AddExecutorInput['binding']) {
+  if (binding) requireOffice(binding.tenantId === tenantId && binding.agentId === employee.agentId && binding.employeeId === employee.employeeId &&
+    binding.installationId === 'office', 'INVALID_ORGANIZATION', 'The Office binding does not match this new employee.');
+  requireOffice(!db.get('SELECT 1 FROM employees WHERE (tenant_id = ? AND employee_id = ?) OR (space_id = ? AND agent_id = ?)',
+    tenantId, employee.employeeId, spaceId, employee.agentId), 'AGENT_ALREADY_BOUND', 'The employee or Agent identity is already bound.');
+  db.run(`INSERT INTO employees (tenant_id, employee_id, space_id, agent_id, name, role, department_id, profile, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, tenantId, employee.employeeId, spaceId, employee.agentId, employee.name, employee.role,
+    employee.departmentId, employee.profile, db.now());
+  if (binding) db.configureInstallation(binding);
+}
+
+export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, input: AddExecutorInput): OfficeEmployee {
+  const { employee, binding } = input;
+  requireOffice(employee.role === 'executor' && db.chief(tenantId).space_id === spaceId,
+    'INVALID_ORGANIZATION', 'Add an executor in a company owned by this Host space.');
+  staffFields(employee);
   getDepartment(db, tenantId, employee.departmentId);
   return db.operation(tenantId, HUMAN, input.operationKey, addExecutorIntent(input), () => {
     if (binding) {
-      requireOffice(binding.tenantId === tenantId && binding.agentId === employee.agentId && binding.employeeId === employee.employeeId &&
-        binding.installationId === 'office', 'INVALID_ORGANIZATION', 'The Office binding does not match this new employee.');
       const supervisor = db.get<{employee_id:string}>(`SELECT employee_id FROM employees
         WHERE tenant_id = ? AND department_id = ? AND role = 'department_router' AND active = 1`, tenantId, employee.departmentId);
       requireOffice(supervisor && db.installation(tenantId, supervisor.employee_id), 'NOT_FOUND', 'The department is unavailable.');
     }
-    requireOffice(!db.get('SELECT 1 FROM employees WHERE (tenant_id = ? AND employee_id = ?) OR (space_id = ? AND agent_id = ?)',
-      tenantId, employee.employeeId, spaceId, employee.agentId), 'AGENT_ALREADY_BOUND', 'The employee or Agent identity is already bound.');
-    db.run(`INSERT INTO employees (tenant_id, employee_id, space_id, agent_id, name, role, department_id, profile, created_at)
-      VALUES (?, ?, ?, ?, ?, 'executor', ?, ?, ?)`, tenantId, employee.employeeId, spaceId, employee.agentId, employee.name,
-      employee.departmentId, employee.profile, db.now());
-    if (binding) db.configureInstallation(binding);
+    insertStaff(db, tenantId, spaceId, employee, binding);
     db.bumpHome(tenantId, db.all<{ employee_id: string }>(`SELECT employee_id FROM employees WHERE tenant_id = ?
       AND role = 'department_router' AND department_id = ? AND active = 1`, tenantId, employee.departmentId).map(row => row.employee_id));
     return employeeView(db.employee(tenantId, employee.employeeId));
+  });
+}
+
+const addDepartmentIntent = ({ department, employee, binding }: CreateDepartmentInput) => ({ kind: 'add_department', department, employee, binding });
+
+export function readAddedDepartment(db: OfficeDb, tenantId: string, spaceId: string, input: CreateDepartmentInput) {
+  requireOffice(db.chief(tenantId).space_id === spaceId, 'NOT_FOUND', 'The company is unavailable.');
+  return db.verifiedReceipt<{departmentId:string;employeeId:string;agentId:string}>(tenantId, HUMAN, input.operationKey, addDepartmentIntent(input)) ?? null;
+}
+
+export function addDepartment(db: OfficeDb, tenantId: string, spaceId: string, input: CreateDepartmentInput) {
+  const { department, employee, binding } = input;
+  const chief = db.chief(tenantId);
+  requireOffice(chief.space_id === spaceId && employee.role === 'department_router' &&
+    employee.departmentId === department.departmentId && binding,
+  'INVALID_ORGANIZATION', 'Create a department with its supervisor and Office binding.');
+  staffFields(employee);
+  text(department.name, 'department name', 240);
+  text(department.overview, 'department overview', 8192, true);
+  return db.operation(tenantId, HUMAN, input.operationKey, addDepartmentIntent(input), () => {
+    requireOffice(!db.get('SELECT 1 FROM departments WHERE tenant_id=? AND department_id=?', tenantId, department.departmentId),
+      'INVALID_ORGANIZATION', 'This department identity is already in use.');
+    db.run('INSERT INTO departments(tenant_id,department_id,name,overview) VALUES(?,?,?,?)',
+      tenantId, department.departmentId, department.name, department.overview);
+    insertStaff(db, tenantId, spaceId, employee, binding);
+    db.bumpHome(tenantId, [chief.employee_id]);
+    return { departmentId: department.departmentId, employeeId: employee.employeeId, agentId: employee.agentId };
   });
 }
 

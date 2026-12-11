@@ -230,15 +230,17 @@ export function registryMethods({ read, write }) {
     listModelProfiles() {
       return read((db) => db.prepare('SELECT * FROM modelProfiles ORDER BY profileId').all());
     },
-    executorReservation(tenantId, operationKey) {
+    staffingReservation(kind, tenantId, operationKey) {
+      if (!['executor','department'].includes(kind)) invalid('Invalid staffing operation.');
       return read(db => {
         const row = db.prepare('SELECT result FROM managementOps WHERE scope=? AND operationKey=?')
-          .get('executor:' + id(tenantId), id(operationKey));
+          .get(kind + ':' + id(tenantId), id(operationKey));
         return row ? JSON.parse(row.result) : null;
       });
     },
-    reserveExecutor(tenantId, operationKey, input, allocation) {
-      return write(db => managementResult(db, 'executor:' + id(tenantId), operationKey, input,
+    reserveStaffing(kind, tenantId, operationKey, input, allocation) {
+      if (!['executor','department'].includes(kind)) invalid('Invalid staffing operation.');
+      return write(db => managementResult(db, kind + ':' + id(tenantId), operationKey, input,
         () => ({ input, allocation })));
     },
     ensureAgentBinding(input) {

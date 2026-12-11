@@ -43,7 +43,7 @@ const routes = [
   ['POST','tenants/:tenantId/tasks/:taskId/cleanup-actions','actCleanup'],
   ['GET','tenants/:tenantId/organization','organization'], ['GET','tenants/:tenantId/organization/employees/:employeeId','employee'],
   ['POST','tenants/:tenantId/organization/company','editCompany'], ['POST','tenants/:tenantId/organization/text','editOrganizationText'],
-  ['POST','tenants/:tenantId/organization/employees','addExecutor'],
+  ['POST','tenants/:tenantId/organization/employees','addExecutor'], ['POST','tenants/:tenantId/organization/departments','createDepartment'],
   ['GET','tenants/:tenantId/governance/host','governance'], ['POST','tenants/:tenantId/governance/host/actions','control'],
   ['GET','tenants/:tenantId/governance/watchdog','watchdog'], ['GET','tenants/:tenantId/events','events'],
 ].map(([method, path, action]) => ({ method, parts:path.split('/'), action }));

@@ -1,4 +1,4 @@
-import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
+import type { AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
   ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { dueReminderIsCurrent, expireReminders } from './calendar.js';
 import { listChiefMessages, sendChiefMessage } from './chat.js';
@@ -9,7 +9,7 @@ import { getEmployeeWork, grantCleanupRole, listAuditConversations, listTasks, o
 import type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
 import { emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeeOperation, type EmployeeOperation } from './employee-operations.js';
-import { addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getTenant, provisionTenant, readAddedExecutor } from './organization.js';
+import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor } from './organization.js';
 import { officeSnapshot, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
   pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, workerActor,
@@ -28,6 +28,8 @@ export function officeOperations(options: OfficeServiceOptions) {
     provisionTenant: (input: ProvisionTenantInput) => db.write(() => provisionTenant(db, options.spaceId, input)),
     addExecutor: (tenantId: string, input: AddExecutorInput) => db.write(() => addExecutor(db, tenantId, options.spaceId, input)),
     readAddedExecutor: (tenantId: string, input: AddExecutorInput) => db.read(() => readAddedExecutor(db, tenantId, options.spaceId, input)),
+    addDepartment: (tenantId: string, input: CreateDepartmentInput) => db.write(() => addDepartment(db, tenantId, options.spaceId, input)),
+    readAddedDepartment: (tenantId: string, input: CreateDepartmentInput) => db.read(() => readAddedDepartment(db, tenantId, options.spaceId, input)),
     readCompany: (tenantId: string) => db.read(() => getTenant(db, tenantId)),
     editCompany: (tenantId: string, input: EditCompanyInput) => db.write(() => editCompany(db, tenantId, options.spaceId, input)),
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) =>
