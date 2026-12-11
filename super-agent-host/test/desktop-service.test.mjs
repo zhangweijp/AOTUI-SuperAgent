@@ -446,6 +446,15 @@ test('Owner company metadata stays current across both displays, conflicts and H
     assert.equal(newlyBound.bioOrInstructionsSummary,'');
     const full=(await server.call(base+'organization')).data.departments[0];
     assert.equal(full.executors.filter(e=>e.employeeId===newlyBound.employeeId).length,1);
+    const supervisor=(await server.call(base+'governance/host')).data.agents.find(row=>row.agentId===depart.router.agentId);
+    const routerGrant=supervisor.appGrants.find(row=>row.installationId==='office');
+    const revoked=await server.call(base+'governance/host/actions',{operationKey:'router-office-revoke',agentId:supervisor.agentId,
+      action:'revoke_app_grant',reason:'Synthetic supervisor eligibility test',expectedControlRevision:supervisor.operationalControl.controlRevision,
+      installationId:'office',grantId:routerGrant.grantId});
+    assert.equal(revoked.status,200,JSON.stringify(revoked.data));
+    assert.equal((await server.call(base+'organization')).data.departments[0].canAddExecutor,undefined);
+    assert.equal((await server.call(addRoute,{...joinTeam,operationKey:'no-current-supervisor'})).status,404);
+    assert.deepEqual((await server.call(addRoute,joinTeam)).data,pair[0].data);
     await server.close();server=undefined;
     server=await start(parent);
     const {data:{companies}}=await server.call('system/bootstrap-status');

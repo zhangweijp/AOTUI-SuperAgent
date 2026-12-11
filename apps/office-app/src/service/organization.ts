@@ -125,8 +125,9 @@ export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, inp
     if (binding) {
       requireOffice(binding.tenantId === tenantId && binding.agentId === employee.agentId && binding.employeeId === employee.employeeId &&
         binding.installationId === 'office', 'INVALID_ORGANIZATION', 'The Office binding does not match this new employee.');
-      requireOffice(db.get(`SELECT 1 FROM employees WHERE tenant_id = ? AND department_id = ? AND role = 'department_router' AND active = 1`,
-        tenantId, employee.departmentId), 'NOT_FOUND', 'The department is unavailable.');
+      const supervisor = db.get<{employee_id:string}>(`SELECT employee_id FROM employees
+        WHERE tenant_id = ? AND department_id = ? AND role = 'department_router' AND active = 1`, tenantId, employee.departmentId);
+      requireOffice(supervisor && db.installation(tenantId, supervisor.employee_id), 'NOT_FOUND', 'The department is unavailable.');
     }
     requireOffice(!db.get('SELECT 1 FROM employees WHERE (tenant_id = ? AND employee_id = ?) OR (space_id = ? AND agent_id = ?)',
       tenantId, employee.employeeId, spaceId, employee.agentId), 'AGENT_ALREADY_BOUND', 'The employee or Agent identity is already bound.');

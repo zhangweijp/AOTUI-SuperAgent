@@ -1,4 +1,4 @@
-import { companySummary, createCompanies, now } from './companies.mjs';
+import { companySummary, createCompanies, hasOfficeGrant, now } from './companies.mjs';
 import { apiError } from './http.mjs';
 import { publicProfile } from '../model/profiles.mjs';
 
@@ -114,7 +114,7 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       return { tenant: companySummary(system.company(tenantId), org.tenant), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
         departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
           const router = members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null;
-          return { departmentId: d.departmentId, name: d.name, overview: d.overview, revision: d.revision, router, ...(router && {canAddExecutor:true}),
+          return { departmentId: d.departmentId, name: d.name, overview: d.overview, revision: d.revision, router, ...(router && hasOfficeGrant(store, router.agentId) && {canAddExecutor:true}),
             executors: members.filter(e => e.role === 'executor' && e.employmentStatus === 'active'), inactiveMembers: members.filter(e => e.employmentStatus !== 'active') };
         }), unassignedOrInactiveEmployees: employees.filter(e => (e.role !== 'chief' && !e.departmentId) || e.employmentStatus !== 'active'), asOf: org.asOf };
     },

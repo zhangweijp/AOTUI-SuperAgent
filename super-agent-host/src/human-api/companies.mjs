@@ -81,6 +81,11 @@ function progress(record) {
     status: record.status, error: record.error, asOf: record.updatedAt };
 }
 
+export function hasOfficeGrant(store, agentId) {
+  const installation = store.getInstallation(agentId, 'office');
+  return Boolean(installation?.enabled && installation.grantStatus === 'active');
+}
+
 export function createCompanies({ store, office, vault, events }) {
   const inProgress = new Map();
   const additions = new Map();
@@ -99,8 +104,8 @@ export function createCompanies({ store, office, vault, events }) {
 
   async function checkDepartment(tenantId, departmentId) {
     const organization = await office.readOrganization(tenantId);
-    if (!organization.departments.some(row => row.departmentId === departmentId) || !organization.employees.some(row =>
-      row.active && row.role === 'department_router' && row.departmentId === departmentId)) {
+    const supervisor = organization.employees.find(row => row.active && row.role === 'department_router' && row.departmentId === departmentId);
+    if (!organization.departments.some(row => row.departmentId === departmentId) || !supervisor || !hasOfficeGrant(store, supervisor.agentId)) {
       throw apiError('NOT_FOUND', 'Choose a department with an active supervisor.');
     }
   }
@@ -123,6 +128,7 @@ export function createCompanies({ store, office, vault, events }) {
           throw apiError('PROVISIONING_CONFLICT', 'The original employee receipt conflicts.');
         return { employeeId, agentId };
       }
+      await checkDepartment(tenantId, departmentId);
       validateProfiles({ modelProfileId });
       const agent = { tenantId, agentId, desktopId, name, instructions, modelProfileId };
       for (const installationId of standardApps) {
