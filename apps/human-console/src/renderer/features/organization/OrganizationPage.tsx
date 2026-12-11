@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, MessageCircle } from 'lucide-react';
-import type { EditOrganizationTextInput, EmployeeProfileSummary } from '../../contracts/api';
+import type { EditOrganizationTextInput, EmployeeProfileSummary, ModelProfileSummary } from '../../contracts/api';
 import {
   describeBlockingReason,
   describeHostStatus,
@@ -9,7 +9,7 @@ import {
   formatUtcTime,
 } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
-import { useUiStore } from '../../stores/ui-preferences';
+import { useUiStore, type PendingExecutorDraft } from '../../stores/ui-preferences';
 import { GlassButton, GlassSurface, GlassToolbar, SegmentedControl } from '../../components/glass';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import {
@@ -32,7 +32,9 @@ type OrganizationDraft = {
 const validRevision = (value?: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
-export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
+type ExecutorTarget = { tenantId: string; departmentId: string; departmentName: string };
+
+export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: ModelProfileSummary[] }> = ({ tenantId, modelProfiles }) => {
   const { client, getTenantSignal } = useAppRuntime();
   const selectedEmployeeId = useUiStore((s) => s.selectedEmployeeId);
   const selectEmployee = useUiStore((s) => s.selectEmployee);
@@ -42,6 +44,10 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
 
   const [inspectorTab, setInspectorTab] = useState<'profile' | 'tasks' | 'chat'>('profile');
   const [editor, setEditor] = useState<OrganizationDraft | null>(null);
+  const [executorTarget, setExecutorTarget] = useState<ExecutorTarget | null>(null);
+  const pendingExecutor = useUiStore((s) => s.pendingExecutorDraft);
+  const pendingHere = pendingExecutor?.tenantId === tenantId ? pendingExecutor : null;
+  const addingHere = executorTarget?.tenantId === tenantId ? executorTarget : null;
   const openEditor = (draft: OrganizationDraft) => setEditor((previous) => previous ?? draft);
 
   const orgQuery = useQuery({
@@ -53,6 +59,8 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
 
   const currentCompany = orgQuery.isSuccess ? orgQuery.data.tenant : null;
   const revision = currentCompany?.revision;
+  const ready = Boolean(client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active');
+  const departments = orgQuery.data?.departments ?? [];
   const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
     validRevision(revision) ? { ...currentCompany, revision } : null;
   const otherCompanyDraft = Boolean(editor && editor.tenantId !== tenantId);
@@ -111,6 +119,12 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
         </div>
 
         <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
+          {ready && pendingHere && !addingHere && (
+            <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)} onClick={() => setExecutorTarget({
+              tenantId, departmentId: pendingHere.departmentId,
+              departmentName: departments.find(dept => dept.departmentId === pendingHere.departmentId)?.name ?? pendingHere.departmentId,
+            })}>确认上次新增</GlassButton>
+          )}
           {orgQuery.isError && (
             <FailClosedBanner
               title="组织架构不可用"
@@ -138,7 +152,7 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
             </div>
           )}
 
-          {(orgQuery.data?.departments ?? []).map((dept) => (
+          {departments.map((dept) => (
             <div key={dept.departmentId} className="space-y-1">
               <div className="flex items-center justify-between gap-1 px-2.5 pb-0.5 text-[11px] font-medium"
                 style={{ color: 'var(--text-tertiary)' }}>
@@ -167,6 +181,12 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
                     onClick={() => selectEmployee(ex.employeeId)}
                   />
                 ))}
+                {ready && dept.canAddExecutor === true && !pendingExecutor && (
+                  <GlassButton className="ml-2.5" variant="ghost" size="sm" disabled={Boolean(editor)}
+                    onClick={() => setExecutorTarget({ tenantId, departmentId: dept.departmentId, departmentName: dept.name })}>
+                    新增执行员工
+                  </GlassButton>
+                )}
                 {dept.inactiveMembers.map((inact) => (
                   <EmployeeListButton
                     key={inact.employeeId}
@@ -446,6 +466,12 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
           )}
         </div>
       </section>
+      {addingHere && (
+        <AddExecutorDialog key={addingHere.tenantId + ':' + addingHere.departmentId} target={addingHere} modelProfiles={modelProfiles}
+          pending={pendingHere?.departmentId === addingHere.departmentId ? pendingHere : null}
+          canStart={ready && departments.some(dept => dept.departmentId === addingHere.departmentId && dept.canAddExecutor === true)}
+          onClose={() => setExecutorTarget(null)} />
+      )}
       {editor && (
         <OrganizationTextEditor
           draft={editor}
@@ -457,6 +483,108 @@ export const OrganizationPage: React.FC<{ tenantId: string }> = ({ tenantId }) =
     </div>
   );
 };
+
+function AddExecutorDialog({ target, modelProfiles, pending, canStart, onClose }: {
+  target: ExecutorTarget;
+  modelProfiles: ModelProfileSummary[];
+  pending: PendingExecutorDraft | null;
+  canStart: boolean;
+  onClose: () => void;
+}) {
+  const { client, getTenantSignal } = useAppRuntime();
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(pending?.name ?? '');
+  const [model, setModel] = useState(pending?.modelProfileId ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const availableProfiles = modelProfiles.filter(profile => profile.status === 'valid');
+  const selectedModel = pending?.modelProfileId ?? model;
+  const trimName = name.trim();
+  const usableModel = availableProfiles.some(profile => profile.profileId === selectedModel);
+  const validName = Boolean(trimName) && !trimName.includes('\0') && new TextEncoder().encode(trimName).byteLength <= 200;
+  const add = useMutation({
+    mutationFn: ({ tenantId, ...input }: PendingExecutorDraft) => {
+      if (!client || useUiStore.getState().activeTenantId !== tenantId) throw new Error('请切回新增员工的公司。');
+      return client.addExecutor(tenantId, input, { signal: getTenantSignal() });
+    },
+    onSuccess: (_result, draft) => {
+      const ui = useUiStore.getState();
+      if (ui.pendingExecutorDraft?.operationKey === draft.operationKey && !ui.setPendingExecutorDraft(null)) {
+        setError('员工已新增，但未能清除本机重试记录。再次提交不会重复新增。');
+      } else {
+        onClose();
+      }
+      for (const resource of ['organization', 'governance_host', 'overview'] as const) {
+        void queryClient.invalidateQueries({ queryKey: tenantQueryKey(draft.tenantId, resource) });
+      }
+    },
+    onError: (cause, draft) => {
+      const ui = useUiStore.getState();
+      if (cause instanceof ApiClientError && cause.code === 'VALIDATION_ERROR' &&
+          ui.pendingExecutorDraft?.operationKey === draft.operationKey && ui.setPendingExecutorDraft(null)) {
+        setError(cause.message);
+      } else {
+        setError(cause instanceof ApiClientError && cause.code === 'PROVISIONING_CONFLICT'
+          ? cause.message : '新增结果未确认。请按原参数重试。');
+      }
+    },
+  });
+  const canSave = !!client && !add.isPending && (Boolean(pending) || canStart && validName && usableModel);
+
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="executor-editor-title"
+      className="modal-scrim fixed inset-0 z-50 flex items-center justify-center p-6">
+      <GlassSurface variant="sheet" className="w-full max-w-[420px] p-6">
+        <h2 id="executor-editor-title" className="font-display text-[17px] font-semibold">新增执行员工</h2>
+        <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>{target.departmentName}</p>
+        <form className="mt-4 space-y-3.5" onSubmit={(event) => {
+          event.preventDefault();
+          const ui = useUiStore.getState();
+          if (!canSave || ui.activeTenantId !== target.tenantId) return;
+          const saved = ui.pendingExecutorDraft;
+          if (saved && (saved.tenantId !== target.tenantId || saved.departmentId !== target.departmentId)) return;
+          const draft = saved ?? { tenantId: target.tenantId, departmentId: target.departmentId, name: trimName,
+            modelProfileId: selectedModel, operationKey: createOperationKey() };
+          if (!saved && !ui.setPendingExecutorDraft(draft)) {
+            setError('本机无法保留重试记录，尚未提交。');
+            return;
+          }
+          setError(null);
+          add.mutate(draft);
+        }}>
+          <div>
+            <label htmlFor="executor-editor-name" className="mb-1 block text-[12px] font-medium">员工姓名</label>
+            <input id="executor-editor-name" required autoComplete="off" value={pending?.name ?? name}
+              disabled={Boolean(pending) || !canStart} onChange={event => setName(event.currentTarget.value)}
+              className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60" />
+          </div>
+          <div>
+            <label htmlFor="executor-editor-model" className="mb-1 block text-[12px] font-medium">模型配置</label>
+            <select id="executor-editor-model" required value={selectedModel}
+              disabled={Boolean(pending) || !canStart} onChange={event => setModel(event.currentTarget.value)}
+              className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60">
+              <option value="" disabled>选择现有模型</option>
+              {selectedModel && !usableModel && <option value={selectedModel} disabled>{selectedModel}（当前不可用）</option>}
+              {availableProfiles.map(profile =>
+                <option key={profile.profileId} value={profile.profileId}>{profile.label}（{profile.modelId}）</option>)}
+            </select>
+          </div>
+          {(error || pending || !canStart || availableProfiles.length === 0) && (
+            <p role={error ? 'alert' : 'status'} className="text-[12px]"
+              style={{ color: error ? 'var(--state-danger)' : 'var(--text-secondary)' }}>
+              {error ?? (pending ? '已保留原参数，可安全重试。' : !canStart ? '该部门当前不可新增执行员工。' : '请先配置可用模型。')}
+            </p>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <GlassButton variant="ghost" onClick={onClose} disabled={add.isPending}>关闭</GlassButton>
+            <GlassButton type="submit" variant="prominent" disabled={!canSave}>
+              {add.isPending ? '提交中…' : pending ? '按原参数重试' : '新增员工'}
+            </GlassButton>
+          </div>
+        </form>
+      </GlassSurface>
+    </div>
+  );
+}
 
 function OrganizationTextEditor({
   draft,

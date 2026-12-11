@@ -45,6 +45,7 @@ export const App: React.FC = () => {
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
   const createCompanyModalOpen = useUiStore((s) => s.createCompanyModalOpen);
   const hasPendingProvisioning = useUiStore((s) => Boolean(s.pendingProvisioningDraft));
+  const pendingExecutorTenant = useUiStore((s) => s.pendingExecutorDraft?.tenantId);
   const setCreateCompanyModalOpen = useUiStore((s) => s.setCreateCompanyModalOpen);
   const modelConfigModalOpen = useUiStore((s) => s.modelConfigModalOpen);
   const setModelConfigModalOpen = useUiStore((s) => s.setModelConfigModalOpen);
@@ -207,6 +208,7 @@ export const App: React.FC = () => {
     bootstrapQuery.isSuccess &&
     bootstrapQuery.data.hostOnline &&
     !hasValidModelProfile &&
+    !(activeCompany && pendingExecutorTenant === activeCompany.tenantId) &&
     !(hasPendingProvisioning && createCompanyModalOpen);
 
   const needsFirstRunCompany =
@@ -320,7 +322,8 @@ export const App: React.FC = () => {
             {activeTab === 'overview' && <OverviewPage tenantId={activeTenantId} />}
             {activeTab === 'conversations' && <ConversationsPage tenantId={activeTenantId} />}
             {activeTab === 'tasks' && <TasksPage tenantId={activeTenantId} />}
-            {activeTab === 'organization' && <OrganizationPage tenantId={activeTenantId} />}
+            {activeTab === 'organization' && <OrganizationPage tenantId={activeTenantId}
+              modelProfiles={bootstrapQuery.isSuccess && bootstrapQuery.data.hostOnline ? modelProfiles : []} />}
             {activeTab === 'governance' && <GovernancePage tenantId={activeTenantId} />}
           </>
         )}

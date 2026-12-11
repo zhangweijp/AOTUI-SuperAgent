@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import type { ChiefQuotedContextInput, CreateCompanyInput } from '../contracts/api';
+import type { AddExecutorInput, ChiefQuotedContextInput, CreateCompanyInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
@@ -18,6 +18,7 @@ export interface FloatingPosition {
 }
 
 export type PendingProvisioningDraft = CreateCompanyInput;
+export type PendingExecutorDraft = AddExecutorInput & { tenantId: string };
 
 export interface ScopedQuoteDraft {
   tenantId: string;
@@ -25,6 +26,7 @@ export interface ScopedQuoteDraft {
 }
 
 const STORAGE_PREFIX = 'human-console:v1';
+const executorDraftKey = STORAGE_PREFIX + ':pending-executor';
 
 export function pinnedConversationsStorageKey(tenantId: string): string {
   return `${STORAGE_PREFIX}:tenant:${tenantId}:pinned-conversations`;
@@ -72,16 +74,30 @@ function readStoredString(key: string): string | null {
   }
 }
 
-function writeStoredString(key: string, value: string | null): void {
-  if (typeof localStorage === 'undefined') return;
+function writeStoredString(key: string, value: string | null): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
     if (value === null) {
       localStorage.removeItem(key);
     } else {
       localStorage.setItem(key, value);
     }
+    return true;
   } catch {
-    // ignore
+    return false;
+  }
+}
+
+function readExecutorDraft(): PendingExecutorDraft | null {
+  const raw = readStoredString(executorDraftKey);
+  if (!raw) return null;
+  try {
+    const { tenantId, operationKey, departmentId, name, modelProfileId } = JSON.parse(raw);
+    if (![tenantId, operationKey, departmentId, name, modelProfileId].every(
+      value => typeof value === 'string' && value.trim() === value && value.length > 0 && !value.includes('\0'))) return null;
+    return { tenantId, operationKey, departmentId, name, modelProfileId };
+  } catch {
+    return null;
   }
 }
 
@@ -121,6 +137,7 @@ export interface UiState {
   createCompanyModalOpen: boolean;
   modelConfigModalOpen: boolean;
   pendingProvisioningDraft: PendingProvisioningDraft | null;
+  pendingExecutorDraft: PendingExecutorDraft | null;
 
   // Actions
   setThemePreference: (theme: ThemePreference) => void;
@@ -142,6 +159,7 @@ export interface UiState {
   setCreateCompanyModalOpen: (open: boolean) => void;
   setModelConfigModalOpen: (open: boolean) => void;
   setPendingProvisioningDraft: (draft: PendingProvisioningDraft | null) => void;
+  setPendingExecutorDraft: (draft: PendingExecutorDraft | null) => boolean;
 }
 
 /**
@@ -172,6 +190,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   createCompanyModalOpen: Boolean(storedProvisioningDraft),
   modelConfigModalOpen: false,
   pendingProvisioningDraft: storedProvisioningDraft,
+  pendingExecutorDraft: readExecutorDraft(),
 
   setThemePreference: (theme) => {
     writeStoredString(`${STORAGE_PREFIX}:theme`, theme);
@@ -274,6 +293,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   setCreateCompanyModalOpen: (open) => set({ createCompanyModalOpen: open }),
   setModelConfigModalOpen: (open) => set({ modelConfigModalOpen: open }),
+
+  setPendingExecutorDraft: (draft) => {
+    const saved = draft && { tenantId: draft.tenantId, operationKey: draft.operationKey, departmentId: draft.departmentId,
+      name: draft.name, modelProfileId: draft.modelProfileId };
+    if (!writeStoredString(executorDraftKey, saved ? JSON.stringify(saved) : null)) return false;
+    set({ pendingExecutorDraft: saved });
+    return true;
+  },
 
   setPendingProvisioningDraft: (draft) => {
     writeStoredString(

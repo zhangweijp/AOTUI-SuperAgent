@@ -671,11 +671,24 @@ export interface EditOrganizationTextInput {
   text: string;
 }
 
+export interface AddExecutorInput {
+  operationKey: string;
+  departmentId: string;
+  name: string;
+  modelProfileId: string;
+}
+
+export interface AddExecutorResult {
+  employeeId: string;
+  agentId: string;
+}
+
 export interface DepartmentNode {
   departmentId: string;
   name: string;
   overview?: string;
   revision?: number;
+  canAddExecutor?: true;
   router: EmployeeProfileSummary | null;
   executors: EmployeeProfileSummary[];
   inactiveMembers: EmployeeProfileSummary[];
@@ -998,6 +1011,11 @@ export interface HumanApiClient {
     input: EditOrganizationTextInput,
     opts?: RequestOptions,
   ): Promise<{ revision: number }>;
+  addExecutor(
+    tenantId: string,
+    input: AddExecutorInput,
+    opts?: RequestOptions,
+  ): Promise<AddExecutorResult>;
   getEmployeeInspector(
     tenantId: string,
     employeeId: string,

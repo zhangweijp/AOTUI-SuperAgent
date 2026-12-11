@@ -3,6 +3,8 @@ import {
   isRecoverableModelFailureBlocking,
 } from '../contracts/status-mapping';
 import type {
+  AddExecutorInput,
+  AddExecutorResult,
   AgentActivitySummary,
   AuditConversationsQuery,
   AuditConversationSummary,
@@ -54,7 +56,7 @@ interface TenantFixtureData {
   company: CompanySummary;
   chief: EmployeeProfileSummary;
   router: EmployeeProfileSummary;
-  executor: EmployeeProfileSummary;
+  executors: EmployeeProfileSummary[];
   departmentId: string;
   departmentName: string;
   chiefMessages: ChiefMessageItem[];
@@ -951,7 +953,7 @@ function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
     company,
     chief,
     router,
-    executor,
+    executors: [executor],
     departmentId: 'dept_ns_fin',
     departmentName: '财务复核部',
     chiefMessages,
@@ -1122,7 +1124,7 @@ function makeTenantOrion(profile: ModelProfileSummary): TenantFixtureData {
     company,
     chief,
     router,
-    executor,
+    executors: [executor],
     departmentId: 'dept_or_ops',
     departmentName: '质量工程部',
     chiefMessages,
@@ -1179,6 +1181,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
   private companyEdits = new Map<string, { intent: string; result: CompanySummary }>();
   private organizationText = new Map<string, { revision: number; text: string }>();
   private organizationEdits = new Map<string, { intent: string; revision: number }>();
+  private executorAdds = new Map<string, { intent: string; result: AddExecutorResult }>();
   private subscribers = new Map<string, Set<TenantEventHandlers>>();
   private seqByTenant = new Map<string, number>();
   private streamEpoch = 'fixture-epoch-1';
@@ -1384,7 +1387,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       company,
       chief,
       router,
-      executor,
+      executors: [executor],
       departmentId: `dept_${tenantId}_1`,
       departmentName: deptName,
       chiefMessages: [welcomeMsg],
@@ -1994,7 +1997,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     }
     if (prior) return { revision: prior.revision };
     const employee = target.entity_type === 'employee'
-      ? [company.chief, company.router, company.executor].find(e => e.employeeId === target.id && e.employmentStatus === 'active') : undefined;
+      ? [company.chief, company.router, ...company.executors].find(e => e.employeeId === target.id && e.employmentStatus === 'active') : undefined;
     if (!(target.entity_type === 'department' && target.id === company.departmentId || employee)) {
       throw new ApiClientError(404, { code: 'NOT_FOUND', message: '找不到当前组织资料。' });
     }
@@ -2006,6 +2009,49 @@ export class FixtureHumanApiClient implements HumanApiClient {
     this.organizationText.set(key, { revision, text });
     if (revision !== current.revision) this.emitInvalidation(tenantId, ['organization', 'overview']);
     return { revision };
+  }
+
+  private canAddExecutor(tenant: TenantFixtureData): boolean {
+    return tenant.router.employmentStatus === 'active' &&
+      tenant.governance.agents.some(agent => agent.agentId === tenant.router.agentId &&
+        agent.appGrants.some(grant => grant.appDefinitionId === 'aotui.office' && grant.status === 'active'));
+  }
+
+  async addExecutor(tenantId: string, input: AddExecutorInput): Promise<AddExecutorResult> {
+    const t = this.getTenantOrThrow(tenantId);
+    const name = input.name.trim();
+    const key = JSON.stringify([tenantId, input.operationKey]);
+    const intent = JSON.stringify([input.departmentId, name, input.modelProfileId]);
+    const prior = this.executorAdds.get(key);
+    if (prior) {
+      if (prior.intent !== intent) throw new ApiClientError(409, { code: 'IDEMPOTENCY_CONFLICT', message: '同一操作不能变更参数。' });
+      return { ...prior.result };
+    }
+    if (input.departmentId !== t.departmentId || !this.canAddExecutor(t)) {
+      throw new ApiClientError(404, { code: 'NOT_FOUND', message: '该部门当前不可新增执行员工。' });
+    }
+    const modelProfile = this.modelProfiles.find(profile => profile.profileId === input.modelProfileId && profile.status === 'valid');
+    if (!modelProfile || !name || name.includes('\0') || new TextEncoder().encode(name).byteLength > 200) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '员工姓名或模型配置无效。' });
+    }
+    const employeeId = 'emp_'+tenantId+'_'+t.executors.length, agentId = 'agt_'+employeeId, asOf = nowIso();
+    const result = { employeeId, agentId };
+    const activity: AgentActivitySummary = {
+      ...result, displayName: name, role: 'executor', employmentStatus: 'active', hostStatus: { primary: 'Dormant' },
+      blockingReason: 'none', pendingAttentionCount: 0, associatedTasks: [], asOf,
+    };
+    t.executors.push({ ...result, displayName: name, role: 'executor', departmentId: t.departmentId,
+      departmentName: t.departmentName, employmentStatus: 'active', modelProfile, activity });
+    t.governance.agents.push({ ...result, displayName: name, role: 'executor', activity, pendingAttentionCount: 0,
+      operationalControl: { paused: false, controlRevision: 1, recoveryBlocked: false, revocationConverging: false },
+      appGrants: ['office', 'memory'].map(app => ({ installationId: app, appDefinitionId: app,
+        appName: app, grantId: 'grant_'+app+'_'+employeeId, status: 'active', updatedAt: asOf })),
+      lastCloseReport: null,
+    });
+    this.organizationText.set(JSON.stringify([tenantId, 'employee', employeeId]), { revision: 1, text: '' });
+    this.executorAdds.set(key, { intent, result });
+    this.emitInvalidation(tenantId, ['organization', 'overview', 'governance_host']);
+    return { ...result };
   }
 
   async getOrganization(tenantId: string): Promise<OrganizationSnapshot> {
@@ -2021,7 +2067,8 @@ export class FixtureHumanApiClient implements HumanApiClient {
           overview: saved?.text ?? '',
           revision: saved?.revision ?? 1,
           router: t.router,
-          executors: [t.executor],
+          ...(this.canAddExecutor(t) && { canAddExecutor: true as const }),
+          executors: [...t.executors],
           inactiveMembers: [],
         },
       ],
@@ -2035,7 +2082,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     employeeId: string,
   ): Promise<EmployeeInspectorResponse> {
     const t = this.getTenantOrThrow(tenantId);
-    const emp = [t.chief, t.router, t.executor].find((e) => e.employeeId === employeeId);
+    const emp = [t.chief, t.router, ...t.executors].find((e) => e.employeeId === employeeId);
     if (!emp) {
       throw new ApiClientError(404, { code: 'NOT_FOUND', message: `未找到员工: ${employeeId}` });
     }

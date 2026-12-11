@@ -1,4 +1,6 @@
 import type {
+  AddExecutorInput,
+  AddExecutorResult,
   ApiErrorDetail,
   ApiErrorResponse,
   AuditConversationsQuery,
@@ -391,6 +393,21 @@ export class LocalHumanApiClient implements HumanApiClient {
     opts?: RequestOptions,
   ): Promise<{ revision: number }> {
     return this.requestJson('POST', `/tenants/${encodeURIComponent(tenantId)}/organization/text`, input, opts);
+  }
+
+  async addExecutor(
+    tenantId: string,
+    { operationKey, departmentId, name, modelProfileId }: AddExecutorInput,
+    opts?: RequestOptions,
+  ): Promise<AddExecutorResult> {
+    const receipt = await this.requestJson<AddExecutorResult>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees`,
+      { operationKey, departmentId, name, modelProfileId }, opts);
+    if (typeof receipt?.employeeId !== 'string' || !receipt.employeeId.trim() ||
+        typeof receipt.agentId !== 'string' || !receipt.agentId.trim()) {
+      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '新增结果未确认，请按原参数重试。', retryable: true });
+    }
+    return { employeeId: receipt.employeeId, agentId: receipt.agentId };
   }
 
   getEmployeeInspector(
