@@ -7,6 +7,7 @@ import { fixture } from './fixture.js';
 import { inputMemory,inputPatch,searchOptions } from '../src/model.js';
 import { indexProfile } from '../src/storage/search.js';
 import { MemoryRepository } from '../src/storage/repository.js';
+import { residentStatic } from '../src/ui/presentation.js';
 let f:ReturnType<typeof fixture>;
 beforeEach(()=>{f=fixture();});
 afterEach(()=>f.cleanup());
@@ -43,7 +44,7 @@ describe('SQLite persistence',()=>{
   it('S01 initializes metadata and rejects mismatched space',()=>{
     f.closeRepo();
     const db=new Database(f.config.dbPath);
-    expect(db.pragma('user_version',{simple:true})).toBe(2);
+    expect(db.pragma('user_version',{simple:true})).toBe(3);
     expect(db.prepare('SELECT space_id,index_profile FROM memory_meta').get()).toEqual({space_id:'test',index_profile:indexProfile});
     db.close();
     expect(()=>new (f.repo.constructor as typeof import('../src/storage/repository.js').MemoryRepository)({...f.config,spaceId:'other'})).toThrow(/space does not match/);
@@ -65,6 +66,7 @@ describe('SQLite persistence',()=>{
       expect(repo.get(legacyId)).toEqual(originalRecord);
       expect(repo.get(otherId)).not.toHaveProperty('reason');
       expect(repo.listResidentIds()).toEqual([otherId,legacyId]);
+      expect(repo.residentRevision()).toBe(1);
       expect(repo.searchCandidates(searchOptions({query:'journal'})).ids).toEqual([legacyId]);
       expect(repo.searchCandidates(searchOptions({query:'legacy'})).ids).toEqual([legacyId]);
       const upgraded=repo.transaction(()=>repo.update(legacyId,4,{reason:'retention rationale'}));
@@ -75,7 +77,7 @@ describe('SQLite persistence',()=>{
     } finally {repo.close();}
     const upgraded=new Database(dbPath,{readonly:true,fileMustExist:true});
     try {
-      expect(upgraded.pragma('user_version',{simple:true})).toBe(2);
+      expect(upgraded.pragma('user_version',{simple:true})).toBe(3);
       expect(upgraded.prepare('SELECT index_profile FROM memory_meta').get()).toEqual({index_profile:indexProfile});
       expect(upgraded.pragma('foreign_key_check')).toEqual([]);
     } finally {upgraded.close();}
@@ -90,6 +92,38 @@ describe('SQLite persistence',()=>{
       expect(restored.get(legacyId)).toEqual(originalRecord);
       expect(restored.listResidentIds()).toEqual([otherId,legacyId]);
     } finally {restored.close();}
+  });
+  it.each([false,true])('preflights independent v2 Resident content before v3 migration (oversized=%s)',tooLarge=>{
+    const dbPath=join(f.folder,'v2.sqlite'), config={spaceId:'test',dbPath};
+    const db=legacyStore(dbPath);
+    db.exec("ALTER TABLE memories ADD COLUMN reason TEXT CHECK(reason IS NULL OR (typeof(reason)='text' AND length(reason) BETWEEN 1 AND 512));");
+    db.pragma('user_version = 2');
+    db.prepare('UPDATE memories SET reason=? WHERE id=?').run('existing explanation',legacyId);
+    if(tooLarge)db.prepare('UPDATE memories SET content=? WHERE id=?').run('x'.repeat(35000),legacyId);
+    db.close();
+    const before=readFileSync(dbPath);
+    if(tooLarge){
+      expect(()=>new MemoryRepository(config)).toThrow(/previous compatible build to unpin/);
+      expect(readFileSync(dbPath)).toEqual(before);
+      const retained=new Database(dbPath,{readonly:true,fileMustExist:true});
+      try {
+        expect(retained.pragma('user_version',{simple:true})).toBe(2);
+        expect(retained.prepare('SELECT content,reason FROM memories WHERE id=?').get(legacyId))
+          .toEqual({content:'x'.repeat(35000),reason:'existing explanation'});
+      } finally {retained.close();}
+      return;
+    }
+    const repo=new MemoryRepository(config);
+    try {
+      const snapshot=residentStatic(repo.residentRevision(),repo.residentFacts());
+      expect(snapshot).toMatchObject({snapshotRevision:1,entries:[{key:'resident',version:1}]});
+      expect(snapshot.entries[0]?.content).toContain('other material');
+      expect(snapshot.entries[0]?.content).toContain('original journal');
+      expect(snapshot.entries[0]?.content.indexOf('other material')).toBeLessThan(snapshot.entries[0]?.content.indexOf('original journal')!);
+      expect(snapshot.entries[0]?.content).not.toContain('existing explanation');
+      expect(repo.get(legacyId)?.reason).toBe('existing explanation');
+      expect(repo.listResidentIds()).toEqual([otherId,legacyId]);
+    } finally {repo.close();}
   });
   it('rolls back both ALTER and version if initialization fails, and refuses unknown versions',()=>{
     const dbPath=join(f.folder,'failed.sqlite'), config={spaceId:'test',dbPath};

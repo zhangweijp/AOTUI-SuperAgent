@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { MemoryError, fail, invalid, limits, object, inputMemory, inputPatch, searchOptions, disclosure, memoryId, memoryIds, type Disclosure, type MemoryRecord, type EffectiveSearchOptions, type TimeField } from '../model.js';
 import { MemoryRepository } from '../storage/repository.js';
 
+import { residentStatic } from '../ui/presentation.js';
+import type { VersionedStaticSnapshot } from '@aotui/sdk';
+
 export type SearchEvidence={generation:string;pageVersion:number;hasMore:boolean;loadedCount:number};
 export type ItemEvidence={id:string;membership:number;revision:number;detail:Disclosure};
 export type CollectionEvidence={area:'resident'|'recall';items:readonly ItemEvidence[]};
@@ -9,9 +12,10 @@ export type Evidence=SearchEvidence|CollectionEvidence;
 type ActiveItem={id:string;detail:Disclosure;membership:number};
 type SearchState={generation:string;pageVersion:number;options:EffectiveSearchOptions;candidates:readonly string[];cursor:number;loadedIds:string[];truncated:boolean};
 type SessionState={search:SearchState|null;recalled:ActiveItem[];resident:ActiveItem[];nextMembership:number};
-export type ActiveView={id:string;content:string;occurredAt?:number;metadata?:{keywords:readonly string[];createdAt:number;updatedAt:number;sources?:readonly string[];reason?:string}};
+export type ActiveView={id:string;content:string;occurredAt?:number;summaryKeywords?:readonly string[];metadata?:{keywords:readonly string[];createdAt:number;updatedAt:number;sources?:readonly string[];reason?:string}};
 export type CandidateView={id:string;preview:string;clipped:boolean;matchedKeywords:readonly string[];relevantTime?:{field:TimeField;value?:number};resident:boolean;recalled:boolean;noLongerMatches:boolean};
 export type RenderSnapshot={
+  vstatic:VersionedStaticSnapshot;
   resident:{entries:readonly ActiveView[];evidence:CollectionEvidence};
   recall:{entries:readonly ActiveView[];evidence:CollectionEvidence};
   search:null|{options:EffectiveSearchOptions;entries:readonly CandidateView[];hasMore:boolean;truncated:boolean;evidence:SearchEvidence};
@@ -54,25 +58,26 @@ export class MemoryService {
     const entries:ActiveView[]=[],items:ItemEvidence[]=[];
     for(const item of active){
       const m=this.get(item.id);
-      entries.push({id:m.id,content:m.content,...(m.occurredAt===undefined?{}:{occurredAt:m.occurredAt}),...(item.detail==='full'?{metadata:{keywords:m.keywords,createdAt:m.createdAt,updatedAt:m.updatedAt,...(m.sources===undefined?{}:{sources:m.sources}),...(m.reason===undefined?{}:{reason:m.reason})}}:{})});
+      entries.push({id:m.id,content:m.content,...(m.occurredAt===undefined?{}:{occurredAt:m.occurredAt}),...(area==='resident'&&item.detail!=='full'?{summaryKeywords:m.keywords.slice(0,3)}:{}),...(item.detail==='full'?{metadata:{keywords:m.keywords,createdAt:m.createdAt,updatedAt:m.updatedAt,...(m.sources===undefined?{}:{sources:m.sources}),...(m.reason===undefined?{}:{reason:m.reason})}}:{})});
       items.push({id:m.id,membership:item.membership,revision:m.revision,detail:item.detail});
     }
     return {entries,evidence:{area,items}};
   }
   snapshot(s:SessionState=this.state):RenderSnapshot{
     const resident=this.collection(s,'resident'),recall=this.collection(s,'recall');
-    if(!s.search)return {resident,recall,search:null};
+    const vstatic=residentStatic(this.repo.residentRevision(),this.repo.residentFacts());
+    if(!s.search)return {resident,recall,vstatic,search:null};
     const q=s.search,entries:CandidateView[]=[];
     for(const id of q.loadedIds){
       const m=this.get(id),chars=Array.from(m.content),field=q.options.time?.field??(q.options.sort!=='relevance'?'createdAt':undefined);
       entries.push({id,preview:chars.slice(0,limits.preview).join(''),clipped:chars.length>limits.preview,matchedKeywords:this.repo.matchedKeywords(m,q.options),...(field===undefined?{}:{relevantTime:{field,...(m[field]===undefined?{}:{value:m[field]})}}),resident:s.resident.some(x=>x.id===id),recalled:s.recalled.some(x=>x.id===id),noLongerMatches:!this.repo.matches(id,q.options)});
     }
     const hasMore=this.nextAvailable(q);
-    return {resident,recall,search:{entries,options:q.options,hasMore,truncated:q.truncated,evidence:{generation:q.generation,pageVersion:q.pageVersion,hasMore,loadedCount:q.loadedIds.length}}};
+    return {resident,recall,vstatic,search:{entries,options:q.options,hasMore,truncated:q.truncated,evidence:{generation:q.generation,pageVersion:q.pageVersion,hasMore,loadedCount:q.loadedIds.length}}};
   }
   private checkBudget(s:RenderSnapshot){
-    const base=s.resident.entries.map(({metadata,...m})=>m);
-    if(base.length>limits.resident||bytes(base)>limits.residentBytes||bytes(s.resident.entries)>limits.residentFullBytes)fail('MEMORY_CAPACITY','Resident capacity exceeded; unpin or reduce disclosure first.');
+    const resident=s.resident.entries.map(({summaryKeywords,...m})=>m);
+    if(bytes(resident)>limits.residentFullBytes)fail('MEMORY_CAPACITY','Resident capacity exceeded; unpin or reduce disclosure first.');
     if(s.recall.entries.length>limits.recall||bytes(s.recall.entries)>limits.recallBytes)fail('MEMORY_CAPACITY','Recall capacity exceeded; close RecalledMemories or reduce disclosure first.');
     if(this.measure(s)>limits.frameBytes)fail('MEMORY_CAPACITY','Memory projection capacity exceeded; clear results or release memories first.');
   }
@@ -181,7 +186,9 @@ export class MemoryService {
   }
   private prepare(cmd:Command,input:unknown,evidence:Evidence|undefined){
     const next=structuredClone(this.state);
+    const before=durable.has(cmd)&&cmd!=='write'?JSON.stringify(this.repo.residentFacts()):undefined;
     const receipt=this.apply(next,cmd,input,evidence);
+    if(before!==undefined&&before!==JSON.stringify(this.repo.residentFacts()))this.repo.advanceResidentRevision();
     const ids=this.repo.listResidentIds();
     if(ids.length!==next.resident.length||ids.some((id,i)=>next.resident[i]?.id!==id))throw new Error('Resident membership mismatch.');
     const snapshot=this.snapshot(next);this.checkBudget(snapshot);

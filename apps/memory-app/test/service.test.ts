@@ -1,6 +1,8 @@
 import {afterEach,beforeEach,expect,it} from 'vitest';
 import {serviceFixture} from './fixture.js';
 import type {Command,Evidence,Receipt} from '../src/service/memory-service.js';
+import { publishedMemories, renderCollection } from '../src/ui/presentation.js';
+import memory from '../src/app.js';
 let t:ReturnType<typeof serviceFixture>;
 beforeEach(()=>{t=serviceFixture();});afterEach(()=>t.cleanup());
 function run(cmd:Command,input:unknown={},evidence?:Evidence){const r=t.run(cmd,input,evidence);expect(r.success).toBe(true);if(!r.success)throw Error(r.error.message);return r.data;}
@@ -32,6 +34,72 @@ it('requires a reason on new writes and replaces it only against the current aut
  t.reopen();
  expect(t.f.repo.get(id)).toMatchObject({reason:'Updated rationale',revision:2});
  expect(t.view.recall.entries).toEqual([]);
+});
+it('publishes only the latest authorized Resident aggregate, with durable versions and temporary full disclosure',()=>{
+ expect(t.view.vstatic).toEqual({snapshotRevision:1,entries:[]});
+ const id=run('write',{content:'Canonical Resident Fact',keywords:['one','two','three','four'],reason:'Private purpose'}).id as string;
+ run('search',{ids:[id]});run('read',{ids:[id]},t.view.search!.evidence);
+ run('pin',{ids:[id]},t.view.recall.evidence);
+ const pinned=t.view.vstatic;
+ expect(pinned).toMatchObject({snapshotRevision:2,entries:[{key:'resident',version:2}]});
+ expect(pinned.entries[0]?.content).toContain('Canonical Resident Fact');
+ expect(pinned.entries[0]?.content).not.toMatch(/Private purpose|residentMemo|four/);
+ expect(publishedMemories(t.view.resident.entries)).toEqual([{id,keywords:['one','two','three']}]);
+ expect(renderCollection('resident',t.view.resident.entries,s=>s)).not.toContain('Canonical Resident Fact');
+ run('read',{ids:[id],detail:'full'},t.view.resident.evidence);
+ expect(publishedMemories(t.view.resident.entries)[0]).toMatchObject({id,content:'Canonical Resident Fact',reason:'Private purpose'});
+ expect(t.view.vstatic).toEqual(pinned);
+ run('update',{id,patch:{keywords:['new cue'],reason:'Changed private purpose'}},t.view.resident.evidence);
+ expect(t.view.vstatic).toEqual(pinned);
+ expect(run('update',{id,patch:{content:'Canonical Resident Fact'}},t.view.resident.evidence).changed).toBe(false);
+ expect(t.view.vstatic).toEqual(pinned);
+ const stale=t.view.resident.evidence;
+ run('update',{id,patch:{occurredAt:10}},stale);
+ expect(t.view.vstatic).toMatchObject({snapshotRevision:3,entries:[{key:'resident',version:3}]});
+ failCode(t.run('forget',{id},stale),'MEMORY_TARGET_STALE');
+ expect(t.f.repo.residentRevision()).toBe(3);
+ run('unpin',{ids:[id],keepRecalled:false},t.view.resident.evidence);
+ expect(t.view.vstatic).toEqual({snapshotRevision:4,entries:[]});
+ t.reopen();
+ expect(t.view.vstatic).toEqual({snapshotRevision:4,entries:[]});
+ run('search',{ids:[id]});run('read',{ids:[id]},t.view.search!.evidence);
+ run('pin',{ids:[id]},t.view.recall.evidence);
+ expect(t.view.vstatic).toMatchObject({snapshotRevision:5,entries:[{key:'resident',version:5}]});
+ t.reopen();
+ expect(publishedMemories(t.view.resident.entries)).toEqual([{id,keywords:['new cue']}]);
+ expect(t.view.vstatic.snapshotRevision).toBe(5);
+ run('forget',{id},t.view.resident.evidence);
+ expect(t.view.vstatic).toEqual({snapshotRevision:6,entries:[]});
+});
+it('rolls back Resident R on oversize but preserves the exact durable snapshot when publication fails',()=>{
+ const large=write('😀'.repeat(1500),['large']), id=write('Short body',['short']);
+ run('search',{ids:[large,id]});run('read',{ids:[large,id]},t.view.search!.evidence);
+ const base=t.view.vstatic;
+ failCode(t.run('pin',{ids:[large]},t.view.recall.evidence),'MEMORY_CAPACITY');
+ expect(t.view.vstatic).toEqual(base);
+ expect(t.f.repo.residentRevision()).toBe(1);
+ expect(t.f.repo.listResidentIds()).toEqual([]);
+ expect(t.f.repo.get(large)).toBeDefined();
+ const publications:unknown[]=[];
+ const w=t.run('pin',{ids:[id]},t.view.recall.evidence,s=>{
+   publications.push(s.vstatic);return {ok:false,issue:'INJECTED'};
+ });
+ expect(w).toMatchObject({success:true,data:{pinnedIds:[id],projection:'failed'}});
+ const latest=t.service.snapshot().vstatic;
+ expect(latest).toMatchObject({snapshotRevision:2,entries:[{key:'resident',version:2}]});
+ expect(publications).toEqual([latest,latest]);
+ t.reopen();
+ expect(t.view.vstatic).toEqual(latest);
+});
+it('rejects an SDK hello without versioned-static-view before opening Memory',()=>{
+ const packets:unknown[]=[];
+ const receive=memory.connect(packet=>packets.push(packet));
+ receive({type:'hello',protocol:'aotui-app',major:9});
+ receive({type:'initialize',id:'init',appId:'memory',instanceId:'instance',desktopId:'desktop',name:'memory',
+   toolsEnabled:true,capabilities:[],config:{memory:t.f.config}});
+ expect(packets).toContainEqual(expect.objectContaining({type:'hello',requires:['versioned-static-view']}));
+ expect(packets).toContainEqual(expect.objectContaining({type:'reply',status:'failed',issue:expect.objectContaining({code:'CAPABILITY_REQUIRED'})}));
+ expect(t.f.repo.residentRevision()).toBe(1);
 });
 it('B02/B06 cross-search retention, failed search, clear and removal',()=>{
  const a=write('A body',['first']),b=write('B body',['first']),c=write('C body',['second']);

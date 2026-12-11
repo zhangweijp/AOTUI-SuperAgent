@@ -6,6 +6,7 @@ import { HOME_BODY, renderCollection, renderSearch, measureProjection, published
 import { SearchSchema, ReadSchema, WriteSchema, UpdateSchema, MemorySelectionSchema, MemoriesSelectionSchema, UnpinSchema, PublishedMemoryListSchema } from './ui/schemas.js';
 export default createApp({
     app_name: 'memory',
+    capabilities: ['versioned-static-view'], requires: ['versioned-static-view'],
     initialize(app) {
         let repo;
         app.registerLifecycle({ close() { repo?.close(); repo = undefined; } });
@@ -74,7 +75,7 @@ export default createApp({
                         const recalledMemo = ref('recalledMemo', publishedMemories(s.recall.entries), { schema: PublishedMemoryListSchema });
                         return { body: renderCollection('recall', s.recall.entries, recalledMemo.link), context: s.recall.evidence };
                     }));
-                return frames;
+                return { views: frames, vstatic: s.vstatic };
             });
             return result.ok ? { ok: true } : { ok: false, issue: result.issue.code };
         }

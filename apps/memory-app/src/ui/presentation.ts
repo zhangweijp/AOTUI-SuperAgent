@@ -1,5 +1,6 @@
 import type { ActiveView, CandidateView, RenderSnapshot } from '../service/memory-service.js';
-import type { Timestamp } from '../model.js';
+import type { VersionedStaticSnapshot } from '@aotui/sdk';
+import { fail, limits, type Memory, type Timestamp } from '../model.js';
 
 export const HOME_BODY=`# Memory - Application Instruction
 
@@ -28,7 +29,7 @@ Inspect the resulting visible View after a change. A successful receipt plus suf
 | MemoryHome | Search stored knowledge; write new memories. |
 | SearchResults | Current candidates. read recalls selected memories; load_more discovers more; clear dismisses results. |
 | RecalledMemories | Knowledge selected for current work. update, pin, forget; read adjusts disclosure depth; close this View via the host's page close action to release all recalled memories without deleting them. |
-| ResidentMemories | Knowledge retained for ongoing work. update, unpin (defaults to moving back to Recall; keepRecalled=false drops from active context), forget; read adjusts disclosure depth. |
+| ResidentMemories | Manage resident knowledge using up to three keywords and current selections. The full bodies are in read-only Resident static context. Use read(full) for explicit temporary disclosure of the selected record and its metadata; update, unpin and forget use this View's current selections. |
 
 ## Memory Strategy
 
@@ -61,6 +62,7 @@ export function publishedMemories(entries:readonly (ActiveView|CandidateView)[])
     if('preview' in m){
       return {id:m.id,preview:m.preview,...(m.relevantTime?.value===undefined?{}:{[m.relevantTime.field]:m.relevantTime.value})};
     }
+    if(m.summaryKeywords)return {id:m.id,keywords:m.summaryKeywords};
     return {id:m.id,content:m.content,...(m.occurredAt===undefined?{}:{occurredAt:m.occurredAt}),...(m.metadata??{})};
   });
 }
@@ -88,7 +90,21 @@ export function searchTitle(vm:NonNullable<RenderSnapshot['search']>):string{
   return vm.options.query?'Search results of '+vm.options.query:'Search results';
 }
 
+export type ResidentFact=Pick<Memory,'id'|'content'|'occurredAt'>;
+export function residentStatic(snapshotRevision:number,entries:readonly ResidentFact[]):VersionedStaticSnapshot {
+  if(entries.length>limits.resident||Buffer.byteLength(JSON.stringify(entries))>limits.residentBytes)
+    fail('MEMORY_CAPACITY','Resident capacity exceeded; unpin a memory or shorten its content.');
+  const content=entries.length?['# Resident memories',...entries.map((m,i)=>[
+    '## '+itemLabel(i),block(m.content),...(m.occurredAt===undefined?[]:['- **Occurred:** '+iso(m.occurredAt)])
+  ].join('\n\n'))].join('\n\n'):'';
+  const snapshot={snapshotRevision,entries:entries.length?[{key:'resident',version:snapshotRevision,content}]:[]};
+  if(Buffer.byteLength(JSON.stringify(snapshot))>32*1024)
+    fail('MEMORY_CAPACITY','Resident static context exceeds 32 KiB; unpin a memory or shorten its content.');
+  return snapshot;
+}
+
 function active(m:ActiveView,link:string):string {
+  if(m.summaryKeywords)return '## '+link+'\n\n- **Keywords:** '+m.summaryKeywords.map(literal).join(', ');
   const fields=['## '+link,block(m.content)];
   if(m.occurredAt!==undefined)fields.push('- **Occurred:** '+iso(m.occurredAt));
   if(m.metadata){
@@ -136,5 +152,5 @@ export function measureProjection(s:RenderSnapshot):number {
   }
   if(s.search)views.push({id:'search',key:s.search.evidence.generation,body:renderSearch(s.search,link('results')),refs:{results:publishedMemories(s.search.entries)},context:s.search.evidence});
   // Local payload estimate, not Core/Host admission.
-  return Buffer.byteLength(JSON.stringify(views))+2048;
+  return Buffer.byteLength(JSON.stringify({views,vstatic:s.vstatic}))+2048;
 }

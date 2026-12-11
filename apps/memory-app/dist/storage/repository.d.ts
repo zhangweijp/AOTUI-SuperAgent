@@ -1,4 +1,5 @@
 import { type MemoryRecord, type MemoryInput, type MemoryPatch, type MemoryLaunchConfig, type EffectiveSearchOptions, type CandidateSet } from '../model.js';
+import { type ResidentFact } from '../ui/presentation.js';
 export declare class MemoryRepository {
     private readonly clock;
     private readonly db;
@@ -14,6 +15,9 @@ export declare class MemoryRepository {
     private checkedRow;
     update(id: string, expectedRevision: number, patch: MemoryPatch): MemoryRecord;
     delete(id: string, expectedRevision: number): void;
+    residentFacts(): ResidentFact[];
+    residentRevision(): number;
+    advanceResidentRevision(): void;
     listResidentIds(): string[];
     addResident(ids: readonly string[]): void;
     removeResident(ids: readonly string[]): void;

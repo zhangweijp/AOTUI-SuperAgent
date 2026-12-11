@@ -1,5 +1,6 @@
 import { type Disclosure, type EffectiveSearchOptions, type TimeField } from '../model.js';
 import { MemoryRepository } from '../storage/repository.js';
+import type { VersionedStaticSnapshot } from '@aotui/sdk';
 export type SearchEvidence = {
     generation: string;
     pageVersion: number;
@@ -41,6 +42,7 @@ export type ActiveView = {
     id: string;
     content: string;
     occurredAt?: number;
+    summaryKeywords?: readonly string[];
     metadata?: {
         keywords: readonly string[];
         createdAt: number;
@@ -63,6 +65,7 @@ export type CandidateView = {
     noLongerMatches: boolean;
 };
 export type RenderSnapshot = {
+    vstatic: VersionedStaticSnapshot;
     resident: {
         entries: readonly ActiveView[];
         evidence: CollectionEvidence;

@@ -1,6 +1,7 @@
 export const reasonColumn = "reason TEXT CHECK(reason IS NULL OR (typeof(reason)='text' AND length(reason) BETWEEN 1 AND 512))";
+export const residentRevisionColumn = 'resident_revision INTEGER NOT NULL DEFAULT 1 CHECK(resident_revision BETWEEN 1 AND 9007199254740991)';
 export const ddl = `
-CREATE TABLE memory_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1),space_id TEXT NOT NULL,index_profile TEXT NOT NULL);
+CREATE TABLE memory_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1),space_id TEXT NOT NULL,index_profile TEXT NOT NULL,${residentRevisionColumn});
 CREATE TABLE memories(
  rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, content TEXT NOT NULL CHECK(length(content)>0),
  keywords_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL CHECK(updated_at>=created_at),

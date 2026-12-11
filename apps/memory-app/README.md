@@ -121,6 +121,11 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
   disclosure depth, even after SearchResults closes. New recalls default to
   content; omitting detail preserves existing disclosure. Search changes and
   clear do not remove recalls. Full metadata is temporary.
+- Resident bodies are supplied only by the negotiated, read-only P01
+  static key with a persisted revision. The default management View lists
+  keywords and actionable Refs, not a second body. Explicit full disclosure
+  is temporary and remains in the authorized View; reason is never in static.
+  A Host without the required P01 capability cannot open this build.
 - Closing `RecalledMemories` via `system-close_view` releases recall without deleting durable storage. Pin moves a recall to
   resident memory; unpin moves it back to recall by default (`keepRecalled=true`), or drops it from active context immediately with
   `keepRecalled=false`. Reopening the same space restores resident content, not
@@ -133,14 +138,18 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
   revision. Batch mutations are atomic. Publication failures after a durable
   mutation retain truthful receipts.
 
-### SQLite version 2
+### SQLite version 3
 
-The first open of a recognized version 1 store adds the nullable reason
-column in the existing transaction and verifies the trusted space first.
-Old rows keep their IDs, order, indexes, and lack of a supplied reason.
-Back up an inactive store before upgrading. Older versions cannot open v2;
-to roll back, stop the app and use the preserved v1 backup. That backup
-does not contain later v2 writes. Do not downgrade by changing user_version.
+The first open of a recognized version 1 or 2 store verifies the trusted
+space and checks the Resident set before completing the upgrade. v1 adds
+the nullable reason first; v3 adds one Resident revision to the existing
+metadata. Old rows keep IDs, order, indexes, and a missing reason if it was
+never supplied. An oversized preexisting set is not truncated or migrated:
+use the previous compatible build to unpin and reopen this build.
+
+Back up an inactive store before upgrading. Older builds cannot open v3;
+to roll back, stop the app and use the preserved compatible backup. That
+backup does not contain later writes. Do not downgrade by changing user_version.
 
 See `docs/memory-interaction-design.md` and the repository
 Memory PRD and implementation/test/acceptance plans under `docs/` for product

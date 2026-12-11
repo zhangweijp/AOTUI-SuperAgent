@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MemoryError, fail, invalid, limits, object, inputMemory, inputPatch, searchOptions, disclosure, memoryId, memoryIds } from '../model.js';
+import { residentStatic } from '../ui/presentation.js';
 const durable = new Set(['write', 'update', 'forget', 'pin', 'unpin']);
 const bytes = (x) => Buffer.byteLength(JSON.stringify(x));
 export class MemoryService {
@@ -43,26 +44,27 @@ export class MemoryService {
         const entries = [], items = [];
         for (const item of active) {
             const m = this.get(item.id);
-            entries.push({ id: m.id, content: m.content, ...(m.occurredAt === undefined ? {} : { occurredAt: m.occurredAt }), ...(item.detail === 'full' ? { metadata: { keywords: m.keywords, createdAt: m.createdAt, updatedAt: m.updatedAt, ...(m.sources === undefined ? {} : { sources: m.sources }), ...(m.reason === undefined ? {} : { reason: m.reason }) } } : {}) });
+            entries.push({ id: m.id, content: m.content, ...(m.occurredAt === undefined ? {} : { occurredAt: m.occurredAt }), ...(area === 'resident' && item.detail !== 'full' ? { summaryKeywords: m.keywords.slice(0, 3) } : {}), ...(item.detail === 'full' ? { metadata: { keywords: m.keywords, createdAt: m.createdAt, updatedAt: m.updatedAt, ...(m.sources === undefined ? {} : { sources: m.sources }), ...(m.reason === undefined ? {} : { reason: m.reason }) } } : {}) });
             items.push({ id: m.id, membership: item.membership, revision: m.revision, detail: item.detail });
         }
         return { entries, evidence: { area, items } };
     }
     snapshot(s = this.state) {
         const resident = this.collection(s, 'resident'), recall = this.collection(s, 'recall');
+        const vstatic = residentStatic(this.repo.residentRevision(), this.repo.residentFacts());
         if (!s.search)
-            return { resident, recall, search: null };
+            return { resident, recall, vstatic, search: null };
         const q = s.search, entries = [];
         for (const id of q.loadedIds) {
             const m = this.get(id), chars = Array.from(m.content), field = q.options.time?.field ?? (q.options.sort !== 'relevance' ? 'createdAt' : undefined);
             entries.push({ id, preview: chars.slice(0, limits.preview).join(''), clipped: chars.length > limits.preview, matchedKeywords: this.repo.matchedKeywords(m, q.options), ...(field === undefined ? {} : { relevantTime: { field, ...(m[field] === undefined ? {} : { value: m[field] }) } }), resident: s.resident.some(x => x.id === id), recalled: s.recalled.some(x => x.id === id), noLongerMatches: !this.repo.matches(id, q.options) });
         }
         const hasMore = this.nextAvailable(q);
-        return { resident, recall, search: { entries, options: q.options, hasMore, truncated: q.truncated, evidence: { generation: q.generation, pageVersion: q.pageVersion, hasMore, loadedCount: q.loadedIds.length } } };
+        return { resident, recall, vstatic, search: { entries, options: q.options, hasMore, truncated: q.truncated, evidence: { generation: q.generation, pageVersion: q.pageVersion, hasMore, loadedCount: q.loadedIds.length } } };
     }
     checkBudget(s) {
-        const base = s.resident.entries.map(({ metadata, ...m }) => m);
-        if (base.length > limits.resident || bytes(base) > limits.residentBytes || bytes(s.resident.entries) > limits.residentFullBytes)
+        const resident = s.resident.entries.map(({ summaryKeywords, ...m }) => m);
+        if (bytes(resident) > limits.residentFullBytes)
             fail('MEMORY_CAPACITY', 'Resident capacity exceeded; unpin or reduce disclosure first.');
         if (s.recall.entries.length > limits.recall || bytes(s.recall.entries) > limits.recallBytes)
             fail('MEMORY_CAPACITY', 'Recall capacity exceeded; close RecalledMemories or reduce disclosure first.');
@@ -217,7 +219,10 @@ export class MemoryService {
     }
     prepare(cmd, input, evidence) {
         const next = structuredClone(this.state);
+        const before = durable.has(cmd) && cmd !== 'write' ? JSON.stringify(this.repo.residentFacts()) : undefined;
         const receipt = this.apply(next, cmd, input, evidence);
+        if (before !== undefined && before !== JSON.stringify(this.repo.residentFacts()))
+            this.repo.advanceResidentRevision();
         const ids = this.repo.listResidentIds();
         if (ids.length !== next.resident.length || ids.some((id, i) => next.resident[i]?.id !== id))
             throw new Error('Resident membership mismatch.');
