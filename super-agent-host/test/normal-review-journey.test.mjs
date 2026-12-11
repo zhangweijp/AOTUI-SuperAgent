@@ -35,6 +35,21 @@ function visibleMaterials(packet,type,name) {
   }).join('\n');
 }
 
+function assertRoleContext(packet,instructions,allInstructions) {
+  const wireText=role=>packet.wire.messages.filter(message=>message.role===role&&typeof message.content==='string')
+    .map(message=>message.content).join('\n');
+  const system=wireText('system');
+  for(const needle of allInstructions) {
+    assert.equal(system.split(needle).length-1,needle===instructions?1:0,packet.role+' trusted System source');
+  }
+  const myRole=[...wireText('user').matchAll(/<aotui_static\b([^>]*)>([\s\S]*?)<\/aotui_static>/g)]
+    .filter(([,attrs])=>attrs.includes('installation_id="office"')&&attrs.includes('key="my_role"')&&attrs.includes('namespace="vstatic"'));
+  assert.equal(myRole.length,1,packet.role+' current authorized MyRole');
+  const body=myRole[0][2].replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&');
+  assert.ok(body.includes(packet.role+' · '),packet.role+' current MyRole identity');
+  assert.ok(allInstructions.every(needle=>!body.includes(needle)),packet.role+' MyRole is not a copy of trusted behavior');
+}
+
 async function launch(root, descriptor) {
   const owner = startHostProcess({ root, entry:fileURLToPath(new URL('../src/daemon.mjs',import.meta.url)),
     args:['--data-dir',root,'--descriptor',descriptor],stdio:['ignore','ignore','inherit','ipc'] });
@@ -76,6 +91,15 @@ function journal(space) {
   const office = new DatabaseSync(join(space,'office.sqlite'),{readOnly:true});
   return {
     close() { office.close(); host.close(); },
+    role(tenant,employeeId,agentId) {
+      const employee=office.prepare('SELECT role,profile,agent_id agentId FROM employees WHERE tenant_id=? AND employee_id=?').get(tenant,employeeId);
+      const agent=host.prepare('SELECT instructions,controlRevision FROM agents WHERE tenantId=? AND agentId=?').get(tenant,agentId);
+      return {employee,agent};
+    },
+    acceptedInput(requestId) {
+      return host.prepare('SELECT c.inputDigest,c.inputBytes FROM modelRequests q JOIN modelAttempts c '+
+        "ON c.requestId=q.requestId AND c.attemptOrdinal=q.acceptedAttempt WHERE q.requestId=? AND q.status='accepted'").get(requestId);
+    },
     notifications(tenant,employeeId,taskId) {
       return office.prepare('SELECT request_id requestId,installation_id installationId,incarnation_id incarnationId,grant_id grantId,'+
         'created_at createdAt,accepted_at acceptedAt,handed_off_at handedOffAt FROM outbox '+
@@ -125,13 +149,16 @@ test('a cold Chief opens the original submitted root from its covered Office not
       const {message:goal}=await request('chief/messages',{operationKey:'goal',content:businessGoal()});
 
       stage='original human request and delegated tasks';
-      await chief.demand('Owner'); await chief.open('Home','Owner');
+      await chief.demand('Owner');
+      const chiefWire=await chief.take();
+      const [openedOwner]=await chief.open('Home','Owner');
       const [created]=await chief.step('Home','create_task',p=>({operation_key:'normal-root',title:rootTitle,
         brief:'Provide an independent payment recommendation.\n'+visibleMaterials(p,'Conversation','Owner'),
         assignee:p.ref('Home','Router'),origin_message:p.ref('Conversation','Owner message '+goal.seq,'Owner')}),{refs:['assignee','origin_message']});
       await chief.finish();
       await router.demand(rootTitle);
-      await router.open('Home',rootTitle);
+      const routerWire=await router.take();
+      const [openedDepartmentWork]=await router.open('Home',rootTitle);
       await router.step('Home','create_task',p=>({operation_key:'normal-child',title:childTitle,
         brief:'Check the following authorized purchase and receiving records.\n'+visibleMaterials(p,'TaskDetail',rootTitle),
         assignee:p.ref('Home','Executor'),parent_task:p.ref('Home',rootTitle)}),{refs:['assignee','parent_task']});
@@ -142,7 +169,9 @@ test('a cold Chief opens the original submitted root from its covered Office not
       assert.equal((await detail(childId)).task.parentId,rootId);
 
       stage='employee submission, reviewer feedback and revised submission';
-      await executor.demand(childTitle); await executor.open('Home',childTitle);
+      await executor.demand(childTitle);
+      const executorWire=await executor.take();
+      const [openedEmployeeWork]=await executor.open('Home',childTitle);
       visibleMaterials(await executor.take(),'TaskDetail',childTitle);
       await executor.step('TaskDetail','submit_work',()=>({operation_key:'employee-first',result:'Initial review found two discrepancies. The source documents still need to be recorded.'}),{name:childTitle});
       await executor.finish();
@@ -168,6 +197,7 @@ test('a cold Chief opens the original submitted root from its covered Office not
       const cold=await until(chiefState,s=>s.activity.hostStatus.primary==='Dormant' && s.lastCloseReport?.resourcesReleased,
         'Chief did not naturally release the previous desktop',43000);
       assert.equal(cold.pendingAttentionCount,0);
+      assert.equal(cold.operationalControl.controlRevision,chiefId.operationalControl.controlRevision);
       const seenBeforeSubmission=chief.seenNotes();
 
       stage='root submission and actual covered response of the newly woken Chief';
@@ -179,6 +209,7 @@ test('a cold Chief opens the original submitted root from its covered Office not
       assert.equal(pending.submissions[0].submitter.employeeId,routerId.employeeId);
       assert.notEqual(pending.submissions[0].resultMarkdown,child.submissions[1].resultMarkdown);
       const wire=await chief.take();
+      assert.equal((await chiefState()).operationalControl.controlRevision,chiefId.operationalControl.controlRevision);
       const fresh=[...new Set(wire.noteIds.filter(id=>!seenBeforeSubmission.has(id)))];
       assert.equal(fresh.length,1,'expected one new Office request in the waking Chief input');
       assert.ok(wire.view('Home').body.includes(rootTitle));
@@ -224,6 +255,23 @@ test('a cold Chief opens the original submitted root from its covered Office not
       // operation, covered D member and actual wire only after both real launches have exited.
       stage='join the two original ledgers and captured model send after the real Host exits';
       ledger=journal(space);
+      const firstRolePackets=[[chiefId,chiefWire,openedOwner],[routerId,routerWire,openedDepartmentWork],
+        [executorId,executorWire,openedEmployeeWork]].map(([identity,packet,tool])=>{
+        const {employee,agent}=ledger.role(company.tenantId,identity.employeeId,identity.agentId);
+        assert.equal(employee.role,identity.role);
+        assert.equal(employee.agentId,identity.agentId);
+        assert.equal(employee.profile,'');
+        const input=ledger.acceptedInput(ledger.dispatch(identity.agentId,tool.tool_call_id).requestId);
+        assert.equal(input?.inputDigest,packet.inputDigest);
+        assert.equal(input?.inputBytes,packet.inputBytes);
+        assert.equal(agent.controlRevision,identity.operationalControl.controlRevision);
+        return {packet,instructions:agent.instructions.trim()};
+      });
+      const allInstructions=firstRolePackets.map(row=>row.instructions);
+      assert.ok(allInstructions.every(Boolean));
+      assert.equal(new Set(allInstructions).size,3);
+      for(const {packet,instructions} of firstRolePackets) assertRoleContext(packet,instructions,allInstructions);
+      assertRoleContext(wire,firstRolePackets[0].instructions,allInstructions);
       const previous=ledger.dispatch(chiefId.agentId,created.tool_call_id);
       const released=ledger.release(previous.resourceRunId);
       assert.equal(released?.status,'released'); assert.equal(released?.reason,'close_released');
