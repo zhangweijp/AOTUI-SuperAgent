@@ -26,7 +26,7 @@ function publishDescriptor(path, connection) {
 }
 
 async function run() {
-  const { values } = parseArgs({ options: { 'data-dir': { type: 'string' }, descriptor: { type: 'string' }, 'free-model-test': { type: 'boolean' }, 'office-calendar': { type: 'boolean' } } });
+  const { values } = parseArgs({ options: { 'data-dir': { type: 'string' }, descriptor: { type: 'string' }, 'free-model-test': { type: 'boolean' }, 'office-calendar': { type: 'boolean' }, 'office-knowledge': { type: 'boolean' } } });
   const root = values['data-dir'];
   let store, office, scheduler, endpoint, removeDescriptor;
   let stop;
@@ -39,7 +39,7 @@ async function run() {
     store = await openHostFromParent(root);
     const vault = modelKeyFiles(root);
     office = await openOfficeService({ dbPath: join(root, 'office.sqlite'), spaceId: store.spaceId, hostEpoch: store.hostEpoch, launchId: store.launchId,
-      ...(values['office-calendar'] && { calendarEnabled: true }) });
+      ...(values['office-calendar'] && { calendarEnabled: true }), ...(values['office-knowledge'] && { knowledgeEnabled: true }) });
     const events = new TenantEvents();
     scheduler = createScheduler({ store, office, events, vault, root, freeModelsOnly: values['free-model-test'] === true });
     const api = createHumanService({ store, office, events, vault, scheduler });

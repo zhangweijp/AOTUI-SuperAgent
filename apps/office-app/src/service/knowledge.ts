@@ -26,6 +26,7 @@ export interface KnowledgeReceipt extends KnowledgeObservation {
 
 export interface KnowledgeView extends KnowledgeReceipt {
   title: string;
+  authored: boolean;
   body?: string;
   sourceTasks?: TaskRef[];
   feedback?: string;
@@ -114,13 +115,13 @@ function view(db: OfficeDb, actor: EmployeeRow, row: KnowledgeRow): KnowledgeVie
     requireOffice(rawSources !== null && body !== null, 'KNOWLEDGE_UNAVAILABLE', 'This Knowledge body is unavailable.');
     const sourceTasks = sourceRefs(db, actor, JSON.parse(rawSources));
     const revising = row.status === 'revision_requested' && canAuthor(actor, row);
-    return { ...receipt(row), title: row.title, body, sourceTasks,
+    return { ...receipt(row), title: row.title, authored: canAuthor(actor, row), body, sourceTasks,
       ...(row.feedback === null ? {} : { feedback: row.feedback }),
       ...(version ? { publishedAt: iso(version.published_at) } : {}),
       canEdit: revising, canSubmit: revising, canReview: row.status === 'pending_review' && isReviewer(actor, row) };
   } catch (error) {
     if (!(error instanceof OfficeError) || error.code !== 'NOT_FOUND') throw error;
-    return { ...receipt(row), title: 'Knowledge details unavailable', canEdit: false, canSubmit: false, canReview: false };
+    return { ...receipt(row), title: 'Knowledge details unavailable', authored: canAuthor(actor, row), canEdit: false, canSubmit: false, canReview: false };
   }
 }
 

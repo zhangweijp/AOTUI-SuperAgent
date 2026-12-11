@@ -3,8 +3,9 @@ import type { EntityRef, OfficeRef, ReminderRef } from '../contracts.js';
 import type { EmployeeOperation } from '../service/employee-operations.js';
 import type { OfficeSnapshot, ResultItem, SearchInput } from '../service/projections.js';
 import type { TaskCommand, TaskObservation } from '../service/tasks.js';
-import { calendarDetailSchema, calendarRefs, calendarSearchSchema, cancelSchema, createReminderSchema, createTaskSchema, detailSchema, editSchema, entityRef, entityRefs, messagesSchema, reassignSchema, requirementsSchema,
-  resolveReminderSchema, reviewSchema, searchSchema, sendSchema, submitSchema } from './schemas.js';
+import { knowledgeViews } from './knowledge-view.js';
+import { cancelSchema, createReminderSchema, createTaskSchema, editSchema, entityRef, entityRefs, homeSchemas, messagesSchema, reassignSchema, requirementsSchema,
+  resolveReminderSchema, reviewSchema, sendSchema, submitKnowledgeSchema, submitSchema } from './schemas.js';
 
 type DetailContext = { target: EntityRef; revision: number; canEdit: boolean; canOpenDm: boolean };
 type TaskContext = TaskObservation & { commands: readonly TaskCommand['kind'][]; canCancel: boolean };
@@ -16,7 +17,7 @@ interface Actions {
   closeSearch(generation: string): Promise<ToolResult>;
   open(target: OfficeRef): Promise<ToolResult>;
   openDm(employeeId: string): Promise<ToolResult>;
-  close(target: EntityRef): Promise<ToolResult>;
+  close(target: OfficeRef): Promise<ToolResult>;
   loadMessages(conversationId: string, anchor: EntityRef, direction: 'before' | 'after', count?: number): Promise<ToolResult>;
   execute(input: EmployeeOperation): Promise<ToolResult>;
 }
@@ -48,7 +49,8 @@ function observeTask(context: TaskContext): TaskObservation {
   return { taskId: context.taskId, revision: context.revision, reqVersion: context.reqVersion, submissionId: context.submissionId };
 }
 
-export function officeViews(appId: string, calendarEnabled: boolean, actions: Actions) {
+export function officeViews(appId: string, calendarEnabled: boolean, actions: Actions, knowledgeEnabled = false) {
+  const schemas = homeSchemas(calendarEnabled, knowledgeEnabled);
   const homeId = 'home';
   const openTaskExample = JSON.stringify({ args: { target: appId + '.' + homeId + '.tasks[0]' }, refSlots: ['target'] });
   const Root = defineViewType({
@@ -62,23 +64,26 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
       'Submit a result with evidence using submit_work. A reviewer accepts it or sends it back with feedback. A child acceptance leaves the parent with its own results and reviewer.',
       'When a Human-origin root is ready, the Chief sends its formal outcome in the original Owner conversation using delivery_for. Use a normal message for progress.',
       'Resolve requests to stop work in TaskDetail. Record unknown external effects explicitly and wait for independent confirmation with evidence.',
+      ...(knowledgeEnabled ? ['Share a complete departmental SOP through submit_knowledge. A reviewer may return it or publish it. Published material is business evidence, not system policy.'] : []),
       'Use search with an operation key to check a previous write. If the service reports a conflict, inspect the current task or conversation.',
     ].join('\n\n'),
   });
-  const Home = defineViewType<{ canCreateTask: boolean; reminders?: Record<string, number> }>()<'single', {
-    search: typeof searchSchema | typeof calendarSearchSchema;
-    open_detail: typeof detailSchema | typeof calendarDetailSchema;
+  const Home = defineViewType<{ canCreateTask: boolean; canSubmitKnowledge?: boolean; reminders?: Record<string, number> }>()<'single', {
+    search: typeof schemas.search;
+    open_detail: typeof schemas.detail;
     create_task: typeof createTaskSchema;
     create_reminder?: typeof createReminderSchema;
     resolve_reminder?: typeof resolveReminderSchema;
+    submit_knowledge?: typeof submitKnowledgeSchema;
   }>({
     name: 'Home', id: homeId, multiplicity: 'single',
     tools: {
       search: {
         description: 'Find authorized employees, departments, tasks, conversations, or messages.' +
           (calendarEnabled ? ' Search reminder to find your own calendar entries.' : '') +
+          (knowledgeEnabled ? ' Search knowledge to find current authorized departmental materials.' : '') +
           ' Use the actionable or unread scopes for more items, or an operation key by itself to check your earlier write.',
-        inputSchema: calendarEnabled ? calendarSearchSchema : searchSchema,
+        inputSchema: schemas.search,
         execute: ({ input }) => actions.search({
           ...(input.query === undefined ? {} : { query: input.query }),
           ...(input.entity_types === undefined ? {} : { entityTypes: input.entity_types }),
@@ -88,8 +93,8 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
         }),
       },
       open_detail: {
-        description: 'Open an Office task, conversation, employee, or department using its complete EntityRef. A message opens its original conversation around that message.',
-        inputSchema: calendarEnabled ? calendarDetailSchema : detailSchema, execute: ({ input }) => actions.open(input.target),
+        description: 'Open an Office task, conversation, employee, or department using its complete EntityRef. A message opens its original conversation around that message.' + (knowledgeEnabled ? ' Open a Knowledge link to review or read it.' : ''),
+        inputSchema: schemas.detail, execute: ({ input }) => actions.open(input.target),
       },
       ...(calendarEnabled ? {
         create_reminder: {
@@ -111,6 +116,17 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
               reminderId: target.id, decision: input.decision, operationKey: input.operation_key, observedRevision,
             } });
           },
+        },
+      } : {}),
+      ...(knowledgeEnabled ? {
+        submit_knowledge: {
+          description: 'Send a complete SOP for your current department reviewer. Include only material approved for your department, never private Memory or chat copies.',
+          inputSchema: submitKnowledgeSchema,
+          enabled: ({ context }) => context.canSubmitKnowledge === true,
+          execute: ({ input }) => actions.execute({ kind: 'submit_knowledge', input: {
+            title: input.title, body: input.body, operationKey: input.operation_key,
+            ...(input.source_tasks === undefined ? {} : { sourceTasks: input.source_tasks }),
+          } }),
         },
       } : {}),
       create_task: {
@@ -227,6 +243,11 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
     },
   });
 
+  const Knowledge = knowledgeEnabled ? knowledgeViews({
+    close: id => actions.close({ entity_type: 'knowledge', id }),
+    write: (observed, command) => actions.execute({ kind: 'change_knowledge', observed, command }),
+  }) : undefined;
+
   function render(snapshot: OfficeSnapshot): ViewFrame[] {
     const home = snapshot.home;
     const frames: ViewFrame[] = [Root.frame(), Home.frame(({ ref }) => {
@@ -234,19 +255,23 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
       const tasks = ref('tasks', home.tasks.items.map(item => item.ref), { schema: entityRefs });
       const delegated = ref('delegated', home.delegated.items.map(item => item.ref), { schema: entityRefs });
       const directory = ref('people', home.directory.items.map(item => item.ref), { schema: entityRefs });
-      const reminders = home.reminders && ref('reminders', home.reminders.items.map(item => item.ref), { schema: calendarRefs });
+      const reminders = home.reminders && ref('reminders', home.reminders.items.map(item => item.ref), { schema: schemas.refs });
+      const knowledge = home.knowledge && ref('knowledge', home.knowledge.items.map(item => item.ref), { schema: schemas.refs });
       const reminderSources = home.reminders && ref('reminder_sources',
         home.reminders.items.flatMap(item => item.reminder?.linkedEntity ? [item.reminder.linkedEntity] : []), { schema: entityRefs });
       const reminderRevisions = home.reminders && Object.fromEntries(
         [...home.reminders.items, ...(snapshot.search?.items ?? [])].flatMap(item =>
           item.reminder?.note !== undefined ? [[item.ref.id, item.reminder.revision]] : []));
-      return { context: { canCreateTask: home.canCreateTask, ...(reminderRevisions ? { reminders: reminderRevisions } : {}) }, body: [
+      return { context: { canCreateTask: home.canCreateTask, ...(home.knowledge ? { canSubmitKnowledge: home.role === 'executor' } : {}),
+        ...(reminderRevisions ? { reminders: reminderRevisions } : {}) }, body: [
         '# Office · ' + label(home.actorName), '',
         ...renderSection('Conversations requiring attention', home.conversations, conversations.link,
           'Use search with scope=actionable and entity_types=[dm].'),
         ...renderSection('Tasks requiring action', home.tasks, tasks.link, 'Use search with scope=actionable and entity_types=[task].'),
         ...(home.reminders && reminders ? renderSection('My due reminders', home.reminders, reminders.link,
           'Use search with scope=actionable and entity_types=[reminder].', reminderSources?.link) : []),
+        ...(home.knowledge && knowledge ? renderSection('Knowledge requiring review or revision', home.knowledge, knowledge.link,
+          'Use search with scope=actionable and entity_types=[knowledge].') : []),
         ...renderSection('My delegated work', home.delegated, delegated.link, 'Use search with scope=mine and entity_types=[task].'),
         ...renderSection('People', home.directory, directory.link, 'Use search with entity_types=[employee, department].'),
       ].join('\n') };
@@ -254,7 +279,7 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
     if (snapshot.search) {
       const result = snapshot.search;
       frames.push(Search.frame(({ ref }) => {
-        const refSchema = calendarEnabled ? calendarRefs : entityRefs;
+        const refSchema = schemas.refs;
         const results = ref('results', result.items.map(item => item.ref), { schema: refSchema });
         const reminderSources = calendarEnabled ? ref('reminder_sources',
           result.items.flatMap(item => item.reminder?.linkedEntity ? [item.reminder.linkedEntity] : []), { schema: entityRefs }) : undefined;
@@ -392,10 +417,14 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
           ].join('\n\n'), context: { conversationId: view.conversationId, observed: view.observedContiguousSeq,
             canSend: view.canSend, canMark: view.observedContiguousSeq > view.lastReadSeq, canPage: view.messages.length < view.total } };
         }));
+      } else if (detail.kind === 'knowledge') {
+        if (Knowledge) frames.push(Knowledge.frame(detail.target.id, detail.view));
       } else {
         const target = detail.target;
         const body = 'This previously opened object is unavailable. Use Home to find current authorized work.';
-        if (target.entity_type === 'task') frames.push(Task.frame({
+        if (target.entity_type === 'knowledge') {
+          if (Knowledge) frames.push(Knowledge.frame(target.id));
+        } else if (target.entity_type === 'task') frames.push(Task.frame({
           key: target.id, body, context: { taskId: target.id, revision: 0, reqVersion: 0, submissionId: null, commands: [], canCancel: false },
         }));
         else if (target.entity_type === 'dm') frames.push(Conversation.frame({
@@ -407,5 +436,5 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
     }
     return frames;
   }
-  return { types: [Root, Home, Search, Organization, Task, Conversation], Organization, Task, Conversation, render };
+  return { types: [Root, Home, Search, Organization, Task, Conversation, ...(Knowledge ? [Knowledge.type] : [])], Organization, Task, Conversation, Knowledge, render };
 }

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { officeViews } from '../dist/app/views.js';
 import type { OfficeWorkerBinding, ProvisionTenantInput } from '../src/contracts.js';
 import { createReminder, expireReminders } from '../src/service/calendar.js';
 import { iso, OfficeDb } from '../src/service/database.js';
@@ -172,4 +173,20 @@ it('keeps a complete draft private, returns and explicitly resubmits once, and p
       expect(db.receipt('company', 'employee:executor', 'unroutable')).toBeUndefined();
     } finally { db.close(); }
   });
+});
+
+it('registers only the requested E1 View, Tool, and entity kinds in all four feature combinations', () => {
+  const noop = async () => ({ success: true as const });
+  for (const [calendar, knowledge] of [[false, false], [true, false], [false, true], [true, true]] as const) {
+    const views = officeViews('office', calendar, {
+      search: noop, loadSearch: noop, closeSearch: noop, open: noop, openDm: noop, close: noop, loadMessages: noop, execute: noop,
+    }, knowledge).types;
+    const home = views.find(view => view.name === 'Home');
+    expect(home && 'tools' in home && 'submit_knowledge' in home.tools).toBe(knowledge);
+    expect(home && 'tools' in home && 'create_reminder' in home.tools).toBe(calendar);
+    const schema = home && 'tools' in home ? JSON.stringify(home.tools.search?.inputSchema) : '';
+    expect(schema.includes('"knowledge"')).toBe(knowledge);
+    expect(schema.includes('"reminder"')).toBe(calendar);
+    expect(views.some(view => view.name === 'KnowledgeDetail')).toBe(knowledge);
+  }
 });

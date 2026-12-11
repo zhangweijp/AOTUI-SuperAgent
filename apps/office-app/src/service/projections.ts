@@ -1,9 +1,10 @@
-import type { EntityRef, EntityType, OfficeRef, ReminderRef } from '../contracts.js';
+import type { EntityRef, EntityType, KnowledgeRef, OfficeRef, ReminderRef } from '../contracts.js';
 import { ownReminders, readReminder, type ReminderView } from './calendar.js';
 import { cancellationAction, cancellationDetail } from './cleanup.js';
 import { otherEmployee } from './chat.js';
 import { conversationView, emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeePrincipal, HUMAN, OfficeError, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
+import { readKnowledge, visibleKnowledge, type KnowledgeView } from './knowledge.js';
 import { getDepartment, myRole, organizationDetail } from './organization.js';
 import { assertReference, deliveryReceipt, getConversation, getMessage, getTask, isTerminal,
   type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
@@ -18,7 +19,7 @@ export interface SearchInput {
 }
 
 export interface SearchNavigation { generation: string; visible: number; input: SearchInput; targetReminderId?: string }
-export interface DetailNavigation { ref: EntityRef; window?: ConversationWindow }
+export interface DetailNavigation { ref: EntityRef | KnowledgeRef; window?: ConversationWindow }
 export interface Navigation {
   search?: SearchNavigation;
   details: readonly DetailNavigation[];
@@ -39,6 +40,11 @@ function reminderItem(reminder: ReminderView): ResultItem<ReminderRef> {
       (reminder.triggerAt ? ' · ' + reminder.triggerAt : ' · details unavailable'),
     reminder,
   };
+}
+
+function knowledgeItem(item: KnowledgeView): ResultItem<KnowledgeRef> {
+  return { ref: { entity_type: 'knowledge', id: item.knowledgeId }, label: item.title,
+    summary: item.status.replaceAll('_', ' ') + (item.publishedVersion ? ' · v' + item.publishedVersion + ' · department' : '') };
 }
 
 function employeeItem(row: EmployeeRow): ResultItem {
@@ -150,8 +156,10 @@ function home(db: OfficeDb, actor: EmployeeRow) {
   const delegatedTotal = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM tasks WHERE tenant_id = ? AND reviewer_id = ?
     AND status NOT IN ('accepted', 'cancelled')`, actor.tenant_id, actor.employee_id)?.count ?? 0;
   const reminders = db.calendarEnabled ? ownReminders(db, actor, true) : null;
+  const knowledge = db.knowledgeEnabled ? visibleKnowledge(db, actor, true) : null;
   return {
     ...(reminders ? { reminders: { items: reminders.slice(0, 5).map(reminderItem), total: reminders.length } } : {}),
+    ...(knowledge ? { knowledge: { items: knowledge.slice(0, 5).map(knowledgeItem), total: knowledge.length } } : {}),
     actorName: actor.name, role: actor.role,
     tasks: { items: taskRows.slice(0, 5).map(row => taskItem(db, actor, row, true)), total: taskRows.length },
     conversations: { items: conversations.slice(0, 5), total: conversations.length },
@@ -167,11 +175,21 @@ function authorizedReceipt(db: OfficeDb, actor: EmployeeRow, key: string) {
   const receipt = db.receipt(actor.tenant_id, principal, key);
   if (receipt === undefined) return { state: 'not_recorded' as const };
   if (!receipt || typeof receipt !== 'object') return { state: 'committed' as const };
-  const value = receipt as Partial<{ reminderId: string; taskId: string; messageId: string; revision: number; reqVersion: number; seq: number; receiptId: string }>;
+  const value = receipt as Partial<{ reminderId: string; knowledgeId: string; taskId: string; messageId: string; revision: number; reqVersion: number; seq: number; receiptId: string }>;
   if (value.reminderId && db.calendarEnabled) {
     const reminder = readReminder(db, actor, value.reminderId);
     return reminder.note === undefined ? { state: 'unavailable' as const } :
       { state: 'committed' as const, target: { entity_type: 'reminder' as const, id: value.reminderId }, revision: value.revision };
+  }
+  if (value.knowledgeId && db.knowledgeEnabled) {
+    try {
+      const known = readKnowledge(db, actor, value.knowledgeId);
+      if (known.body !== undefined) return { state: 'committed' as const,
+        target: { entity_type: 'knowledge' as const, id: known.knowledgeId }, revision: value.revision };
+    } catch (error) {
+      if (!(error instanceof OfficeError) || error.code !== 'NOT_FOUND') throw error;
+    }
+    return { state: 'unavailable' as const };
   }
   const target = value.taskId ? ref('task', value.taskId) : value.messageId ? ref('message', value.messageId) : null;
   if (target) {
@@ -207,7 +225,8 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
   text(query, 'search query', 1024, true);
   const scope = input.scope ?? (input.query === undefined && input.entityTypes === undefined && input.within === undefined ? 'actionable' : 'all');
   requireOffice(['all', 'mine', 'department', 'actionable', 'unread'].includes(scope), 'INVALID_INPUT', 'Choose an available search scope.');
-  const enabledTypes: readonly OfficeRef['entity_type'][] = db.calendarEnabled ? [...types, 'reminder' as const] : types;
+  const enabledTypes: readonly OfficeRef['entity_type'][] = [...types, ...(db.calendarEnabled ? ['reminder' as const] : []),
+    ...(db.knowledgeEnabled ? ['knowledge' as const] : [])];
   const selected = input.entityTypes ?? enabledTypes;
   requireOffice(selected.every(type => enabledTypes.includes(type)), 'INVALID_INPUT', 'Choose only enabled Office entity types.');
   if (input.within) {
@@ -245,6 +264,11 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
     const reminders = ownReminders(db, actor, scope === 'actionable');
     items.push(...reminders.filter(row => !query || matches(row.note, row.triggerAt)).map(reminderItem));
   }
+  if (!input.within && selected.includes('knowledge') && scope !== 'unread') {
+    const all = visibleKnowledge(db, actor, scope === 'actionable');
+    items.push(...all.filter(row => (scope !== 'mine' || row.authored || row.canReview) &&
+      (!query || matches(row.title, row.body))).map(knowledgeItem));
+  }
   if (selected.includes('dm') || selected.includes('message')) {
     const priority = scope === 'actionable' ? priorities(db, actor) : null;
     for (const dm of actorConversations(db, actor, input.within?.id)) {
@@ -275,6 +299,10 @@ export function openDetail(db: OfficeDb, actor: EmployeeRow, target: OfficeRef, 
     readReminder(db, actor, target.id);
     return { reminder: target };
   }
+  if (target.entity_type === 'knowledge') {
+    readKnowledge(db, actor, target.id);
+    return { ref: target };
+  }
   assertReference(db, actor.tenant_id, employeePrincipal(actor.employee_id), target);
   if (target.entity_type === 'message') {
     const message = getMessage(db, actor.tenant_id, target.id, employeePrincipal(actor.employee_id));
@@ -289,6 +317,7 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
   const target = navigation.ref;
   const principal = employeePrincipal(actor.employee_id);
   try {
+    if (target.entity_type === 'knowledge') return { kind: 'knowledge' as const, target, view: readKnowledge(db, actor, target.id) };
     if (target.entity_type === 'dm') return { kind: 'dm' as const, target,
       view: conversationView(db, actor, target.id, navigation.window ?? emptyWindow) };
     if (target.entity_type === 'task') {

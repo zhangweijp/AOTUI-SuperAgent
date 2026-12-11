@@ -28,12 +28,17 @@ export const detailSchema = { type: 'object', properties: {
 },
   required: ['target'], additionalProperties: false } as const;
 
-const calendarType = { ...entityType, enum: [...entityType.enum, 'reminder'] } as const;
-const calendarRef = { ...entityRef, properties: { ...entityRef.properties, entity_type: calendarType } } as const;
-export const calendarRefs = { ...entityRefs, items: calendarRef } as const;
-export const calendarSearchSchema = { ...searchSchema, properties: { ...searchSchema.properties,
-  entity_types: { type: 'array', items: calendarType, maxItems: 6 } } } as const;
-export const calendarDetailSchema = { ...detailSchema, properties: { target: calendarRef } } as const;
+export function homeSchemas(calendar: boolean, knowledge: boolean) {
+  if (!calendar && !knowledge) return { refs: entityRefs, search: searchSchema, detail: detailSchema } as const;
+  const kinds = [...entityType.enum, ...(calendar ? ['reminder' as const] : []), ...(knowledge ? ['knowledge' as const] : [])];
+  const extendedType = { ...entityType, enum: kinds } as const;
+  const target = { ...entityRef, properties: { ...entityRef.properties, entity_type: extendedType } } as const;
+  return { refs: { ...entityRefs, items: target },
+    search: { ...searchSchema, properties: { ...searchSchema.properties,
+      entity_types: { type: 'array', items: extendedType, maxItems: kinds.length } } },
+    detail: { ...detailSchema, properties: { target } },
+  } as const;
+}
 
 const reminderKey = { ...operationKey, maxLength: 128, description: 'Choose a visible ASCII operation key.' } as const;
 const taskSource = { ...entityRef, properties: { ...entityRef.properties, entity_type: { type: 'string', enum: ['task'] } } } as const;
@@ -50,6 +55,13 @@ export const resolveReminderSchema = { type: 'object', properties: {
   decision: { type: 'string', enum: ['cancel', 'acknowledge'] },
   operation_key: reminderKey,
 }, required: ['target', 'decision', 'operation_key'], additionalProperties: false } as const;
+
+export const submitKnowledgeSchema = { type: 'object', properties: {
+  title: { type: 'string', minLength: 1, maxLength: 300 },
+  body: { ...markdown, description: 'Write a complete SOP using only material approved for your department.' },
+  source_tasks: { type: 'array', items: taskSource, maxItems: 32 },
+  operation_key: reminderKey,
+}, required: ['title', 'body', 'operation_key'], additionalProperties: false } as const;
 
 export const createTaskSchema = { type: 'object', properties: {
   title: { type: 'string', minLength: 1, maxLength: 300 }, assignee: entityRef, brief: taskBrief,

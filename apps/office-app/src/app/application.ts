@@ -1,5 +1,5 @@
 import { createApp, type AppAuthorContext, type PublishResult, type ToolResult, type ViewFrame } from '@aotui/sdk';
-import type { EntityRef, OfficeRef } from '../contracts.js';
+import type { OfficeRef } from '../contracts.js';
 import type { EmployeeOperation } from '../service/employee-operations.js';
 import type { DetailNavigation, Navigation, OfficeSnapshot } from '../service/projections.js';
 import { OfficeClientError, connectOffice } from './client.js';
@@ -40,7 +40,7 @@ function toolError(issue: Extract<PublishOutcome, { ok: false }>): ToolResult {
   return { success: false, error: { code: issue.code, message: issue.message } };
 }
 
-const sameTarget = (left: EntityRef, right: EntityRef): boolean => left.entity_type === right.entity_type && left.id === right.id;
+const sameTarget = (left: OfficeRef, right: OfficeRef): boolean => left.entity_type === right.entity_type && left.id === right.id;
 
 export function createOfficeApp() {
   async function initialize(app: AppAuthorContext): Promise<void> {
@@ -49,8 +49,9 @@ export function createOfficeApp() {
     }
     const call = connectOffice(app.launchConfig, app.signal);
     const launch = app.launchConfig?.office;
-    const calendarEnabled = launch && typeof launch === 'object' && !Array.isArray(launch) &&
-      'calendarEnabled' in launch && launch.calendarEnabled === true;
+    const options = launch && typeof launch === 'object' && !Array.isArray(launch) ? launch : {};
+    const calendarEnabled = 'calendarEnabled' in options && options.calendarEnabled === true;
+    const knowledgeEnabled = 'knowledgeEnabled' in options && options.knowledgeEnabled === true;
     let registrationId: string | undefined;
     let leaseDeadline = 0;
     let attemptNo = 0;
@@ -167,9 +168,10 @@ export function createOfficeApp() {
       }
       const result = await publish(withDetail(selected));
       if (!result.ok) return toolError(result);
-      const { Organization, Task, Conversation } = views;
+      const { Organization, Task, Conversation, Knowledge } = views;
       const viewId = selected.ref.entity_type === 'dm' ? app.readViewId(Conversation, selected.ref.id) :
         selected.ref.entity_type === 'task' ? app.readViewId(Task, selected.ref.id) :
+          selected.ref.entity_type === 'knowledge' && Knowledge ? app.readViewId(Knowledge.type, selected.ref.id) :
           app.readViewId(Organization, selected.ref.entity_type + '_' + selected.ref.id);
       return { success: true, data: { opened: selected.ref.entity_type, ...(viewId ? { view_id: viewId } : {}) } };
     }
@@ -186,7 +188,7 @@ export function createOfficeApp() {
       });
     }
 
-    const views = officeViews(app.appId, Boolean(calendarEnabled), {
+    const views = officeViews(app.appId, calendarEnabled, {
       search: input => run(async () => {
         if (input.operationKey !== undefined && (input.query !== undefined || input.entityTypes !== undefined ||
           input.scope !== undefined || input.within !== undefined)) {
@@ -240,7 +242,7 @@ export function createOfficeApp() {
         return { success: true, data: { ...receipt,
           ...(result.ok ? {} : { projection: 'failed', issue: result.code }) } };
       }),
-    });
+    }, knowledgeEnabled);
     app.defineViewTypes(views.types);
 
     async function tick(): Promise<void> {

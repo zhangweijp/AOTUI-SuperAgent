@@ -168,13 +168,14 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     submitAuthorizedCleanupAction: (tenantId: string, taskId: string, input: HumanCancellationInput) =>
       call('submitAuthorizedCleanupAction', tenantId, taskId, input),
     listPendingAttentions: (limit?: number, after?: OfficeAttentionCursor) => call('listPendingAttentions', limit, after),
-    ...(options.calendarEnabled === true ? { canForwardAttention: (requestId: string) => call('canForwardAttention', requestId) } : {}),
+    ...(options.calendarEnabled === true || options.knowledgeEnabled === true ? { canForwardAttention: (requestId: string) => call('canForwardAttention', requestId) } : {}),
     acknowledgeAttention: (requestId: string) => call('acknowledgeAttention', requestId),
     acknowledgeHandoff: (requestId: string) => call('acknowledgeHandoff', requestId),
     readPublishedAttention: (filter: PublishedAttentionFilter) => call('readPublishedAttention', filter),
     async prepareWorker(input: OfficeWorkerBinding): Promise<OfficeWorkerLaunch> {
       const { bindingId, credential } = await call('prepareWorker', input);
-      return { bindingId, config: { office: { endpoint, credential, ...(options.calendarEnabled === true ? { calendarEnabled: true as const } : {}) } } };
+      return { bindingId, config: { office: { endpoint, credential, ...(options.calendarEnabled === true ? { calendarEnabled: true as const } : {}),
+        ...(options.knowledgeEnabled === true ? { knowledgeEnabled: true as const } : {}) } } };
     },
     bindWorkerInstance: (bindingId: string, runtimeInstanceId: string) => call('bindWorkerInstance', bindingId, runtimeInstanceId),
     discardUnstartedWorker: (bindingId: string) => call('discardUnstartedWorker', bindingId),

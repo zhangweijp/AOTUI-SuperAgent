@@ -3,6 +3,7 @@ import { createReminder, resolveReminder, type CreateReminder, type ResolveRemin
 import { cancelTask, type CancellationInput } from './cleanup.js';
 import { markRead, openEmployeeDm, sendAgentMessage, type AgentMessageInput } from './chat.js';
 import { employeePrincipal, type EmployeeRow, type OfficeDb, requireOffice } from './database.js';
+import { changeKnowledge, submitKnowledge, type KnowledgeCommand, type KnowledgeObservation, type SubmitKnowledge } from './knowledge.js';
 import { editOrganization } from './organization.js';
 import { getConversation, getTask } from './read-model.js';
 import { createTask, updateTask, type NewTask, type TaskCommand, type TaskObservation } from './tasks.js';
@@ -11,6 +12,8 @@ export type EmployeeOperation =
   | { kind: 'create_task'; input: NewTask }
   | { kind: 'create_reminder'; input: CreateReminder }
   | { kind: 'resolve_reminder'; input: ResolveReminder }
+  | { kind: 'submit_knowledge'; input: SubmitKnowledge }
+  | { kind: 'change_knowledge'; observed: KnowledgeObservation; command: KnowledgeCommand }
   | { kind: 'update_task'; observed: TaskObservation; command: TaskCommand }
   | { kind: 'cancel_task'; observed: TaskObservation; input: CancellationInput }
   | { kind: 'open_dm'; employeeId: string }
@@ -29,6 +32,10 @@ export function employeeOperation(db: OfficeDb, actor: EmployeeRow, operation: E
       return createReminder(db, actor, operation.input);
     case 'resolve_reminder':
       return resolveReminder(db, actor, operation.input);
+    case 'submit_knowledge':
+      return submitKnowledge(db, actor, operation.input);
+    case 'change_knowledge':
+      return changeKnowledge(db, actor, operation.observed, operation.command);
     case 'update_task':
       return updateTask(db, actor, operation.observed, operation.command);
     case 'cancel_task':
