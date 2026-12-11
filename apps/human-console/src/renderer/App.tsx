@@ -44,6 +44,7 @@ export const App: React.FC = () => {
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
   const createCompanyModalOpen = useUiStore((s) => s.createCompanyModalOpen);
+  const hasPendingProvisioning = useUiStore((s) => Boolean(s.pendingProvisioningDraft));
   const setCreateCompanyModalOpen = useUiStore((s) => s.setCreateCompanyModalOpen);
   const modelConfigModalOpen = useUiStore((s) => s.modelConfigModalOpen);
   const setModelConfigModalOpen = useUiStore((s) => s.setModelConfigModalOpen);
@@ -205,7 +206,8 @@ export const App: React.FC = () => {
     Boolean(client) &&
     bootstrapQuery.isSuccess &&
     bootstrapQuery.data.hostOnline &&
-    !hasValidModelProfile;
+    !hasValidModelProfile &&
+    !(hasPendingProvisioning && createCompanyModalOpen);
 
   const needsFirstRunCompany =
     Boolean(client) &&
@@ -349,6 +351,7 @@ export const App: React.FC = () => {
         open={createCompanyModalOpen || needsFirstRunCompany}
         mandatory={needsFirstRunCompany}
         modelProfiles={modelProfiles}
+        supportsRoleModelProfileIds={bootstrapQuery.isSuccess && bootstrapQuery.data.supportsRoleModelProfileIds === true}
         onClose={() => setCreateCompanyModalOpen(false)}
         onCompanyReady={(newTenantId) => {
           performSwitchTenant(newTenantId);

@@ -7,7 +7,7 @@ import type {
   ProvisioningStage,
 } from '../../contracts/api';
 import { useAppRuntime } from '../../context/AppRuntimeContext';
-import { createOperationKey } from '../../services/local-api-client';
+import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import { useUiStore, type PendingProvisioningDraft } from '../../stores/ui-preferences';
 import { GlassButton, GlassSurface, SegmentedControl } from '../../components/glass';
 
@@ -347,13 +347,20 @@ function stageRank(stage: ProvisioningStage | null): number {
   return PROVISIONING_STAGES.findIndex((s) => s.id === stage);
 }
 
+const ROLE_MODEL_CHOICES = [
+  ['chief', 'Chief'],
+  ['router', '部门主管'],
+  ['executor', '执行专员'],
+] as const;
+
 export const CreateCompanyModal: React.FC<{
   open: boolean;
   mandatory?: boolean;
   modelProfiles: ModelProfileSummary[];
+  supportsRoleModelProfileIds: boolean;
   onClose: () => void;
   onCompanyReady: (tenantId: string) => void;
-}> = ({ open, mandatory = false, modelProfiles, onClose, onCompanyReady }) => {
+}> = ({ open, mandatory = false, modelProfiles, supportsRoleModelProfileIds, onClose, onCompanyReady }) => {
   const { client } = useAppRuntime();
   const queryClient = useQueryClient();
   const pendingDraft = useUiStore((s) => s.pendingProvisioningDraft);
@@ -369,6 +376,7 @@ export const CreateCompanyModal: React.FC<{
   const [modelProfileId, setModelProfileId] = useState(
     pendingDraft?.modelProfileId ?? validProfiles[0]?.profileId ?? '',
   );
+  const [roleModelProfileIds, setRoleModelProfileIds] = useState<NonNullable<PendingProvisioningDraft['roleModelProfileIds']>>({});
   const [chiefName, setChiefName] = useState(pendingDraft?.employeeNames.chief ?? '林致远');
   const [routerName, setRouterName] = useState(pendingDraft?.employeeNames.router ?? '陈明轩');
   const [executorName, setExecutorName] = useState(pendingDraft?.employeeNames.executor ?? '苏婉清');
@@ -392,11 +400,10 @@ export const CreateCompanyModal: React.FC<{
       }
     },
     onError: (err) => {
-      setErrorMsg(
-        err instanceof Error
-          ? `${err.message}（已保留原操作键，可安全续建，不会产生重复公司）`
-          : '建司请求中断，已保留原操作键可安全续建。',
-      );
+      const message = err instanceof Error ? err.message : '建司请求中断。';
+      setErrorMsg(err instanceof ApiClientError && err.code === 'VALIDATION_ERROR'
+        ? `${message} 已保留原操作。核查确认未建司后，可放弃草稿重新选择。`
+        : `${message} 已保留原操作，可先核查进度再续建。`);
     },
   });
 
@@ -422,15 +429,34 @@ export const CreateCompanyModal: React.FC<{
 
   if (!open) return null;
 
-  const activeProfileId = modelProfileId || validProfiles[0]?.profileId || '';
+  const activeProfileId = pendingDraft?.modelProfileId ?? (modelProfileId || validProfiles[0]?.profileId || '');
+  const roleProfiles = pendingDraft ? pendingDraft.roleModelProfileIds : roleModelProfileIds;
+  const hasOverrides = Object.keys(roleProfiles ?? {}).length > 0;
+  const unsupportedOverrides = hasOverrides && !supportsRoleModelProfileIds;
+  const isBusy = createMutation.isPending || checkMutation.isPending;
+  const isValidProfile = (id: string) => validProfiles.some((profile) => profile.profileId === id);
+  const canSubmit = !unsupportedOverrides && (pendingDraft !== null ||
+    (isValidProfile(activeProfileId) && Object.values(roleModelProfileIds).every((id) => id !== undefined && isValidProfile(id)) && Boolean(name.trim())));
+  const modelOptions = (selected: string) => (
+    <>
+      {selected && !isValidProfile(selected) && (
+        <option value={selected} disabled>{selected}（当前不可用）</option>
+      )}
+      {validProfiles.map((p) => (
+        <option key={p.profileId} value={p.profileId}>{p.label}（{p.modelId}）</option>
+      ))}
+    </>
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const draft: PendingProvisioningDraft = pendingDraft ?? {
+    if (isBusy || !canSubmit) return;
+    const draft: PendingProvisioningDraft = useUiStore.getState().pendingProvisioningDraft ?? {
       operationKey: createOperationKey(),
       name: name.trim(),
       overview: overview.trim(),
       modelProfileId: activeProfileId,
+      ...(hasOverrides && { roleModelProfileIds: { ...roleModelProfileIds } }),
       departmentName: departmentName.trim() || undefined,
       employeeNames: {
         chief: chiefName.trim() || 'Chief',
@@ -451,7 +477,7 @@ export const CreateCompanyModal: React.FC<{
       aria-labelledby="create-company-dialog-title"
       className="modal-scrim fixed inset-0 z-50 flex items-center justify-center p-6"
     >
-      <GlassSurface variant="sheet" className="w-full max-w-[540px] p-6">
+      <GlassSurface variant="sheet" className="w-full max-w-[540px] max-h-[calc(100dvh_-_3rem)] overflow-y-auto p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <div
@@ -529,7 +555,7 @@ export const CreateCompanyModal: React.FC<{
                   variant="subtle"
                   size="sm"
                   onClick={() => checkMutation.mutate(pendingDraft.operationKey)}
-                  disabled={checkMutation.isPending}
+                  disabled={isBusy}
                 >
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />
                   核查进度
@@ -538,14 +564,16 @@ export const CreateCompanyModal: React.FC<{
                   variant="prominent"
                   size="sm"
                   onClick={() => createMutation.mutate(pendingDraft)}
-                  disabled={createMutation.isPending}
+                  disabled={isBusy || unsupportedOverrides}
                 >
                   安全续建
                 </GlassButton>
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={() => {
                     setPendingDraft(null);
+                    setRoleModelProfileIds({});
                     setProvisioning(null);
                     setErrorMsg(null);
                   }}
@@ -569,7 +597,7 @@ export const CreateCompanyModal: React.FC<{
                 id="cc-name"
                 required
                 disabled={Boolean(pendingDraft)}
-                value={name}
+                value={pendingDraft?.name ?? name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="例如 北极星财税工作室"
                 className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60"
@@ -582,7 +610,7 @@ export const CreateCompanyModal: React.FC<{
               <input
                 id="cc-dept"
                 disabled={Boolean(pendingDraft)}
-                value={departmentName}
+                value={pendingDraft ? pendingDraft.departmentName ?? '' : departmentName}
                 onChange={(e) => setDepartmentName(e.target.value)}
                 placeholder="核心业务部"
                 className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60"
@@ -599,7 +627,7 @@ export const CreateCompanyModal: React.FC<{
               rows={2}
               required
               disabled={Boolean(pendingDraft)}
-              value={overview}
+              value={pendingDraft?.overview ?? overview}
               onChange={(e) => setOverview(e.target.value)}
               placeholder="简述这家数字公司的核心职责…"
               className="apple-input w-full resize-none px-3 py-2 text-[13px] disabled:opacity-60"
@@ -608,7 +636,7 @@ export const CreateCompanyModal: React.FC<{
 
           <div>
             <label htmlFor="cc-profile" className="block text-[12px] font-medium mb-1">
-              绑定模型配置
+              默认模型配置
             </label>
             <select
               id="cc-profile"
@@ -618,13 +646,50 @@ export const CreateCompanyModal: React.FC<{
               onChange={(e) => setModelProfileId(e.target.value)}
               className="apple-input w-full px-3 py-2 text-[13px] disabled:opacity-60"
             >
-              {validProfiles.map((p) => (
-                <option key={p.profileId} value={p.profileId}>
-                  {p.label}（{p.modelId}）
-                </option>
-              ))}
+              {modelOptions(activeProfileId)}
             </select>
           </div>
+
+          {(supportsRoleModelProfileIds || hasOverrides) && (
+            <details open={(pendingDraft !== null || unsupportedOverrides) && hasOverrides}>
+              <summary className="cursor-pointer text-[12px] font-medium">按岗位选模型（可选）</summary>
+              <div className="mt-2 grid grid-cols-3 gap-2.5">
+                {ROLE_MODEL_CHOICES.map(([slot, label]) => {
+                  const selected = roleProfiles?.[slot] ?? '';
+                  return (
+                    <div key={slot} className="min-w-0">
+                      <label htmlFor={`cc-model-${slot}`} className="block text-[12px] font-medium mb-1">
+                        {label}
+                      </label>
+                      <select
+                        id={`cc-model-${slot}`}
+                        disabled={Boolean(pendingDraft) || !supportsRoleModelProfileIds}
+                        value={selected}
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          setRoleModelProfileIds((current) => {
+                            const next = { ...current };
+                            if (id) next[slot] = id;
+                            else delete next[slot];
+                            return next;
+                          });
+                        }}
+                        className="apple-input w-full px-3 py-1.5 text-[13px] disabled:opacity-60"
+                      >
+                        <option value="">使用默认模型</option>
+                        {modelOptions(selected)}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+              {unsupportedOverrides && (
+                <p role="status" className="mt-2 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                  当前后台不支持按岗位选模型。原选择已保留，可核查进度；续建需要兼容版本。
+                </p>
+              )}
+            </details>
+          )}
 
           <div className="grid grid-cols-3 gap-2.5">
             <div>
@@ -635,7 +700,7 @@ export const CreateCompanyModal: React.FC<{
                 id="cc-chief"
                 required
                 disabled={Boolean(pendingDraft)}
-                value={chiefName}
+                value={pendingDraft?.employeeNames.chief ?? chiefName}
                 onChange={(e) => setChiefName(e.target.value)}
                 className="apple-input w-full px-3 py-1.5 text-[13px] disabled:opacity-60"
               />
@@ -648,7 +713,7 @@ export const CreateCompanyModal: React.FC<{
                 id="cc-router"
                 required
                 disabled={Boolean(pendingDraft)}
-                value={routerName}
+                value={pendingDraft?.employeeNames.router ?? routerName}
                 onChange={(e) => setRouterName(e.target.value)}
                 className="apple-input w-full px-3 py-1.5 text-[13px] disabled:opacity-60"
               />
@@ -661,7 +726,7 @@ export const CreateCompanyModal: React.FC<{
                 id="cc-exec"
                 required
                 disabled={Boolean(pendingDraft)}
-                value={executorName}
+                value={pendingDraft?.employeeNames.executor ?? executorName}
                 onChange={(e) => setExecutorName(e.target.value)}
                 className="apple-input w-full px-3 py-1.5 text-[13px] disabled:opacity-60"
               />
@@ -683,7 +748,7 @@ export const CreateCompanyModal: React.FC<{
             <GlassButton
               type="submit"
               variant="prominent"
-              disabled={createMutation.isPending || !activeProfileId || !name.trim()}
+              disabled={isBusy || !canSubmit}
             >
               {createMutation.isPending ? '创建中…' : pendingDraft ? '续建公司' : '创建公司'}
             </GlassButton>

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import type { ChiefQuotedContextInput } from '../contracts/api';
+import type { ChiefQuotedContextInput, CreateCompanyInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
@@ -17,18 +17,7 @@ export interface FloatingPosition {
   y: number;
 }
 
-export interface PendingProvisioningDraft {
-  operationKey: string;
-  name: string;
-  overview: string;
-  modelProfileId: string;
-  employeeNames: {
-    chief: string;
-    router: string;
-    executor: string;
-  };
-  departmentName?: string;
-}
+export type PendingProvisioningDraft = CreateCompanyInput;
 
 export interface ScopedQuoteDraft {
   tenantId: string;
@@ -95,6 +84,16 @@ function writeStoredString(key: string, value: string | null): void {
     // ignore
   }
 }
+
+const storedProvisioningDraft: PendingProvisioningDraft | null = (() => {
+  const raw = readStoredString(`${STORAGE_PREFIX}:pending-provisioning`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as PendingProvisioningDraft;
+  } catch {
+    return null;
+  }
+})();
 
 export interface UiState {
   // 主题与外观
@@ -170,17 +169,9 @@ export const useUiStore = create<UiState>((set, get) => ({
   selectedConversationId: null,
   selectedEmployeeId: null,
   pinnedConversationsByTenant: {},
-  createCompanyModalOpen: false,
+  createCompanyModalOpen: Boolean(storedProvisioningDraft),
   modelConfigModalOpen: false,
-  pendingProvisioningDraft: (() => {
-    const raw = readStoredString(`${STORAGE_PREFIX}:pending-provisioning`);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as PendingProvisioningDraft;
-    } catch {
-      return null;
-    }
-  })(),
+  pendingProvisioningDraft: storedProvisioningDraft,
 
   setThemePreference: (theme) => {
     writeStoredString(`${STORAGE_PREFIX}:theme`, theme);
@@ -289,6 +280,6 @@ export const useUiStore = create<UiState>((set, get) => ({
       `${STORAGE_PREFIX}:pending-provisioning`,
       draft ? JSON.stringify(draft) : null,
     );
-    set({ pendingProvisioningDraft: draft });
+    set({ pendingProvisioningDraft: draft, ...(draft && { createCompanyModalOpen: true }) });
   },
 }));
