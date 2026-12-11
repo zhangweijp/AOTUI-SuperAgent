@@ -27,7 +27,7 @@ export function knowledgeViews(actions: Actions) {
     onClose: { execute: ({ context }) => actions.close(context.knowledgeId) },
     tools: {
       edit: {
-        description: 'Replace one exact occurrence in your returned Knowledge draft. The change does not submit it for review.',
+        description: 'Replace one exact occurrence in your draft, starting from the current published version if needed. This does not submit or replace the publication.',
         inputSchema: editSchema,
         enabled: ({ context }) => context.canEdit,
         execute: ({ input, context }) => actions.write(observation(context), {
@@ -64,7 +64,8 @@ export function knowledgeViews(actions: Actions) {
         body: view?.body === undefined ? 'This Knowledge item is unavailable.' : [
           '# ' + view.title.replace(/[\r\n]+/g, ' '),
           view.status.replaceAll('_', ' ') + ' · revision ' + view.revision +
-            (view.publishedVersion ? ' · published v' + view.publishedVersion + ' · department' : ''),
+            (view.publishedVersion ? view.status === 'published' ? ' · published v' + view.publishedVersion + ' · department' :
+            ' · published v' + view.publishedVersion + ' remains current for readers' : ''),
           ...(view.feedback ? ['## Review feedback', view.feedback] : []),
           view.body,
           ...(links && view.sourceTasks ? ['## Source tasks',

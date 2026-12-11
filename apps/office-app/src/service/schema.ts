@@ -1,6 +1,7 @@
 export const SCHEMA_VERSION = 5;
 export const CALENDAR_SCHEMA_VERSION = 6;
-export const KNOWLEDGE_SCHEMA_VERSION = 7;
+export const FIRST_KNOWLEDGE_SCHEMA_VERSION = 7;
+export const KNOWLEDGE_SCHEMA_VERSION = 8;
 
 export const GRANT_HISTORY = `
 CREATE TABLE revoked_installation_grants (
@@ -372,7 +373,7 @@ CREATE UNIQUE INDEX one_reminder_occurrence ON outbox(tenant_id, subject_id) WHE
 
 export const CALENDAR_MIGRATION = CALENDAR_SCHEMA + migrateOutbox('calendar');
 
-export const KNOWLEDGE_MIGRATION = `
+const knowledgeSchema = (revisioned: boolean) => `
 CREATE TABLE knowledge (
   tenant_id TEXT NOT NULL,
   knowledge_id TEXT NOT NULL,
@@ -380,7 +381,7 @@ CREATE TABLE knowledge (
   author_id TEXT NOT NULL,
   title TEXT NOT NULL,
   aggregate_revision INTEGER NOT NULL CHECK (aggregate_revision > 0),
-  status TEXT NOT NULL CHECK (status IN ('pending_review', 'revision_requested', 'published')),
+  status TEXT NOT NULL CHECK (status IN ('pending_review', 'revision_requested', 'published'${revisioned ? ", 'draft'" : ''})),
   working_body TEXT,
   working_sources TEXT,
   feedback TEXT,
@@ -388,7 +389,9 @@ CREATE TABLE knowledge (
   PRIMARY KEY (tenant_id, knowledge_id),
   FOREIGN KEY (tenant_id, department_id) REFERENCES departments(tenant_id, department_id),
   FOREIGN KEY (tenant_id, author_id) REFERENCES employees(tenant_id, employee_id),
-  CHECK ((status = 'published') = (published_version IS NOT NULL)),
+  ${revisioned ?
+    "CHECK (status NOT IN ('draft', 'published') OR published_version IS NOT NULL)," :
+    "CHECK ((status = 'published') = (published_version IS NOT NULL)),"}
   CHECK ((status <> 'published') = (working_body IS NOT NULL)),
   CHECK ((status <> 'published') = (working_sources IS NOT NULL)),
   CHECK ((status = 'revision_requested') = (feedback IS NOT NULL))
@@ -402,9 +405,33 @@ CREATE TABLE knowledge_versions (
   body TEXT NOT NULL,
   source_tasks TEXT NOT NULL,
   reviewer_id TEXT NOT NULL,
-  published_at INTEGER NOT NULL,
+  published_at INTEGER NOT NULL,${revisioned ? `
+  publication_revision INTEGER NOT NULL CHECK (publication_revision > 0),` : ''}
   PRIMARY KEY (tenant_id, knowledge_id, version),
   FOREIGN KEY (tenant_id, knowledge_id) REFERENCES knowledge(tenant_id, knowledge_id),
   FOREIGN KEY (tenant_id, reviewer_id) REFERENCES employees(tenant_id, employee_id)
 ) STRICT;
-` + migrateOutbox('knowledge');
+`;
+
+export const KNOWLEDGE_V7_MIGRATION = knowledgeSchema(false) + migrateOutbox('knowledge');
+export const KNOWLEDGE_MIGRATION = knowledgeSchema(true) + migrateOutbox('knowledge');
+
+export const KNOWLEDGE_V8_MIGRATION = `
+ALTER TABLE knowledge_versions RENAME TO previous_knowledge_versions;
+ALTER TABLE knowledge RENAME TO previous_knowledge;
+DROP INDEX knowledge_in_department;
+${knowledgeSchema(true)}
+INSERT INTO knowledge
+  (tenant_id, knowledge_id, department_id, author_id, title, aggregate_revision, status,
+   working_body, working_sources, feedback, published_version)
+SELECT tenant_id, knowledge_id, department_id, author_id, title, aggregate_revision, status,
+  working_body, working_sources, feedback, published_version
+FROM previous_knowledge;
+INSERT INTO knowledge_versions
+  (tenant_id, knowledge_id, version, body, source_tasks, reviewer_id, published_at, publication_revision)
+SELECT v.tenant_id, v.knowledge_id, v.version, v.body, v.source_tasks, v.reviewer_id, v.published_at,
+  CASE WHEN k.status = 'published' AND k.published_version = v.version THEN k.aggregate_revision END
+FROM previous_knowledge_versions v JOIN previous_knowledge k USING (tenant_id, knowledge_id);
+DROP TABLE previous_knowledge_versions;
+DROP TABLE previous_knowledge;
+`;

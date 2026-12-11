@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
 import { officeViews } from '../dist/app/views.js';
 import type { OfficeWorkerBinding, ProvisionTenantInput } from '../src/contracts.js';
@@ -8,6 +9,7 @@ import { createReminder, expireReminders } from '../src/service/calendar.js';
 import { iso, OfficeDb } from '../src/service/database.js';
 import { changeKnowledge, currentKnowledgeNotice, readKnowledge, submitKnowledge, visibleKnowledge } from '../src/service/knowledge.js';
 import { addExecutor, provisionTenant } from '../src/service/organization.js';
+import { KNOWLEDGE_V7_MIGRATION } from '../src/service/schema.js';
 import { createTask } from '../src/service/tasks.js';
 
 const start = Date.parse('2040-02-14T10:00:00Z');
@@ -64,7 +66,7 @@ it('keeps C0 at v5 and Calendar-only at v6; upgrades opt-in domains and original
     expect(() => open(false, true)).toThrow(expect.objectContaining({ code: 'OFFICE_SCHEMA_VERSION' }));
     db = open(true, true);
     try {
-      expect(version(db)).toEqual({ user_version: 7 });
+      expect(version(db)).toEqual({ user_version: 8 });
       expect(rows(db)).toEqual(before.map(row => ({ ...(row as object), subject_revision: null })));
       expect(db.get('SELECT status FROM reminders WHERE reminder_id = ?', reminder.reminderId)).toEqual({ status: 'due' });
       expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
@@ -75,7 +77,7 @@ it('keeps C0 at v5 and Calendar-only at v6; upgrades opt-in domains and original
   await scratch(path => {
     let db = new OfficeDb(path, () => start, false, true);
     seed(db, 'company');
-    expect(version(db)).toEqual({ user_version: 7 });
+    expect(version(db)).toEqual({ user_version: 8 });
     expect(table(db, 'reminders')).toBeUndefined();
     const submitted = db.write(() => submitKnowledge(db, db.employee('company', 'executor'), {
       operationKey: 'preserve-knowledge', title: 'Knowledge-first installation', body: 'Original working draft',
@@ -84,7 +86,7 @@ it('keeps C0 at v5 and Calendar-only at v6; upgrades opt-in domains and original
     db.close();
     db = new OfficeDb(path, () => start, true, true);
     try {
-      expect(version(db)).toEqual({ user_version: 7 });
+      expect(version(db)).toEqual({ user_version: 8 });
       expect(table(db, 'reminders')).toEqual({ name: 'reminders' });
       expect(rows(db)).toEqual(before);
       expect(readKnowledge(db, db.employee('company', 'executor'), submitted.knowledgeId).body).toBe('Original working draft');
@@ -155,8 +157,9 @@ it('keeps a complete draft private, returns and explicitly resubmits once, and p
       expect(change(reviewer, 4, publish)).toEqual(accepted);
       expect(readKnowledge(db, peer, id)).toMatchObject({ body: 'Check quantity and unit price.', sourceTasks: source, canReview: false, canEdit: false });
       expect(readKnowledge(db, peer, id)).not.toHaveProperty('feedback');
-      expect(() => change(author, 5, { ...edit, operationKey: 'post-publication-v2-not-supported' }))
-        .toThrow(expect.objectContaining({ code: 'KNOWLEDGE_ACTION_UNAVAILABLE' }));
+      expect(readKnowledge(db, author, id).canEdit).toBe(true);
+      expect(() => change(peer, 5, { ...edit, operationKey: 'peer-cannot-edit' }))
+        .toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
       for (const outsider of [chief, employee('outsider'), db.employee('foreign', 'executor')])
         expect(() => readKnowledge(db, outsider, id)).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
       expect(db.all('SELECT version, reviewer_id, body FROM knowledge_versions WHERE knowledge_id = ?', id))
@@ -171,6 +174,84 @@ it('keeps a complete draft private, returns and explicitly resubmits once, and p
         .toThrow(expect.objectContaining({ code: 'INSTALLATION_UNAVAILABLE' }));
       expect(db.all('SELECT * FROM knowledge')).toEqual(before);
       expect(db.receipt('company', 'employee:executor', 'unroutable')).toBeUndefined();
+    } finally { db.close(); }
+  });
+});
+
+it('upgrades actual v7 table shapes without changing v1, its outbox, or the calendar choice', async () => {
+  await scratch(path => {
+    const initial = new OfficeDb(path, () => start);
+    seed(initial, 'company');
+    initial.close();
+    const old = new DatabaseSync(path);
+    old.exec('PRAGMA foreign_keys = ON; BEGIN IMMEDIATE');
+    try {
+      old.exec(KNOWLEDGE_V7_MIGRATION);
+      old.exec(`INSERT INTO knowledge (tenant_id, knowledge_id, department_id, author_id, title, aggregate_revision, status, published_version)
+        VALUES ('company','existing','team','executor','Earlier SOP',5,'published',1)`);
+      old.prepare(`INSERT INTO knowledge_versions (tenant_id, knowledge_id, version, body, source_tasks, reviewer_id, published_at)
+        VALUES ('company','existing',1,'Original v1 bytes','[]','department_router',?)`).run(start);
+      old.prepare(`INSERT INTO outbox (request_id, tenant_id, employee_id, installation_id, incarnation_id, grant_id, home_projection_seq,
+        subject_type, subject_id, created_at, accepted_at, handed_off_at, subject_revision)
+        VALUES ('original-notice', 'company','department_router','office','initial','company-department_router-grant',
+          2,'knowledge','existing',?,?,?,1)`).run(start - 10, start - 9, start - 8);
+      old.exec('PRAGMA user_version = 7; COMMIT');
+    } finally { old.close(); }
+
+    expect(() => new OfficeDb(path, () => start, true)).toThrow(expect.objectContaining({ code: 'OFFICE_SCHEMA_VERSION' }));
+    const migrated = new OfficeDb(path, () => start, false, true);
+    try {
+      expect(version(migrated)).toEqual({ user_version: 8 });
+      expect(table(migrated, 'reminders')).toBeUndefined();
+      expect(migrated.all('PRAGMA foreign_key_check')).toEqual([]);
+      expect(rows(migrated)).toEqual([expect.objectContaining({ request_id: 'original-notice',
+        accepted_at: start - 9, handed_off_at: start - 8, subject_revision: 1 })]);
+      const actor = migrated.employee('company', 'executor');
+      expect(readKnowledge(migrated, actor, 'existing')).toMatchObject({ title: 'Earlier SOP', revision: 5,
+        status: 'published', publishedVersion: 1, publishedAt: iso(start), body: 'Original v1 bytes' });
+      expect(migrated.write(() => changeKnowledge(migrated, actor, { knowledgeId: 'existing', revision: 5 },
+        { kind: 'edit', oldText: 'Original', newText: 'Adjusted', operationKey: 'v8-first-edit' }))).toMatchObject({ status: 'draft', revision: 6 });
+      expect(migrated.all('SELECT version,body,publication_revision FROM knowledge_versions'))
+        .toEqual([{ version: 1, body: 'Original v1 bytes', publication_revision: 5 }]);
+    } finally { migrated.close(); }
+  });
+});
+
+it('keeps ordinary published reads and permissions stable through a private v2 working revision', async () => {
+  await scratch(path => {
+    const db = new OfficeDb(path, () => start, false, true);
+    try {
+      seed(db, 'company');
+      db.write(() => addExecutor(db, 'company', 'space', { operationKey: 'add-peer', employee: {
+        departmentId: 'team', role: 'executor', employeeId: 'peer', agentId: route('company', 'peer').agentId, name: 'Peer', profile: '',
+      } }));
+      const author = db.employee('company', 'executor'), reviewer = db.employee('company', 'department_router'), peer = db.employee('company', 'peer');
+      const { knowledgeId } = db.write(() => submitKnowledge(db, author, { operationKey: 'sop', title: 'Procedure', body: 'Use the original terms.' }));
+      const change = (actor: typeof author, revision: number, command: Parameters<typeof changeKnowledge>[3]) =>
+        db.write(() => changeKnowledge(db, actor, { knowledgeId, revision }, command));
+      change(reviewer, 1, { kind: 'review', decision: 'publish', operationKey: 'v1' });
+      const old = readKnowledge(db, peer, knowledgeId), peerWatermark = peer.home_projection_seq + 1, firstNotice = knowledgeNotices(db);
+      const noop = { kind: 'edit', oldText: 'original', newText: 'original', operationKey: 'noop' } as const;
+      expect(change(author, 2, noop)).toMatchObject({ status: 'published', revision: 2 });
+      const firstEdit = { ...noop, newText: 'new private draft', operationKey: 'start' };
+      expect(change(author, 2, firstEdit)).toMatchObject({ status: 'draft', revision: 3, publishedVersion: 1 });
+      expect(() => change(author, 2, { ...firstEdit, operationKey: 'would-make-second-draft' }))
+        .toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT' }));
+      expect(knowledgeNotices(db)).toEqual(firstNotice);
+      expect(db.employee('company', 'peer').home_projection_seq).toBe(peerWatermark);
+      expect(readKnowledge(db, peer, knowledgeId)).toEqual(old);
+      change(author, 3, { kind: 'submit_for_review', operationKey: 'send-v2' });
+      expect(readKnowledge(db, peer, knowledgeId)).toEqual(old);
+      change(reviewer, 4, { kind: 'review', decision: 'publish', operationKey: 'v2' });
+      expect(readKnowledge(db, peer, knowledgeId)).toMatchObject({ revision: 5, status: 'published', publishedVersion: 2, body: 'Use the new private draft terms.' });
+      expect(db.all('SELECT version,publication_revision,body FROM knowledge_versions ORDER BY version')).toEqual([
+        { version: 1, publication_revision: 2, body: 'Use the original terms.' }, { version: 2, publication_revision: 5, body: 'Use the new private draft terms.' },
+      ]);
+      db.write(() => {
+        db.run("INSERT INTO departments (tenant_id, department_id, name, overview) VALUES ('company','other','New Department','')");
+        db.run("UPDATE employees SET department_id = 'other' WHERE tenant_id = 'company' AND employee_id = 'executor'");
+      });
+      expect(() => change(db.employee('company', 'executor'), 2, firstEdit)).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
     } finally { db.close(); }
   });
 });

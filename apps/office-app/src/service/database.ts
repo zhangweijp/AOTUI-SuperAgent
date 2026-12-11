@@ -1,7 +1,8 @@
 import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import type { EmployeeRole, OfficeWorkerBinding } from '../contracts.js';
-import { CALENDAR_MIGRATION, CALENDAR_SCHEMA, CALENDAR_SCHEMA_VERSION, GRANT_HISTORY, KNOWLEDGE_MIGRATION, KNOWLEDGE_SCHEMA_VERSION, SCHEMA, SCHEMA_VERSION } from './schema.js';
+import { CALENDAR_MIGRATION, CALENDAR_SCHEMA, CALENDAR_SCHEMA_VERSION, FIRST_KNOWLEDGE_SCHEMA_VERSION, GRANT_HISTORY,
+  KNOWLEDGE_MIGRATION, KNOWLEDGE_SCHEMA_VERSION, KNOWLEDGE_V8_MIGRATION, SCHEMA, SCHEMA_VERSION } from './schema.js';
 
 export const HUMAN = 'human';
 export const employeePrincipal = (employeeId: string) => 'employee:' + employeeId;
@@ -105,7 +106,7 @@ export class OfficeDb {
         const hasCalendar = hasTable('reminders'), hasKnowledge = hasTable('knowledge');
         requireOffice((!hasCalendar || (calendarEnabled && version >= CALENDAR_SCHEMA_VERSION)) &&
           (version !== CALENDAR_SCHEMA_VERSION || hasCalendar) &&
-          hasKnowledge === (version === KNOWLEDGE_SCHEMA_VERSION) && hasKnowledge === hasTable('knowledge_versions'),
+          hasKnowledge === (version >= FIRST_KNOWLEDGE_SCHEMA_VERSION) && hasKnowledge === hasTable('knowledge_versions'),
         'OFFICE_SCHEMA_VERSION', 'Stored Office domains do not match this startup configuration.');
         if (version === 0) {
           this.database.exec(SCHEMA);
@@ -129,6 +130,7 @@ export class OfficeDb {
           this.database.exec('ALTER TABLE tenants ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)');
         if (knowledgeEnabled) {
           if (!hasKnowledge) this.database.exec(KNOWLEDGE_MIGRATION);
+          else if (version === FIRST_KNOWLEDGE_SCHEMA_VERSION) this.database.exec(KNOWLEDGE_V8_MIGRATION);
           if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_SCHEMA);
         } else if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_MIGRATION);
         if (version !== supportedVersion) this.database.pragma('user_version = ' + supportedVersion);
