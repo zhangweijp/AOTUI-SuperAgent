@@ -1404,3 +1404,9 @@ export interface AgentActivitySummary {
 
 - GET 只读：仅精确接任人认可、Chief 验收且仍匹配现任关系的当前稿，返回 `{departmentId,taskId,taskRevision,submissionId,documentVersion,body,outgoingEmployeeId,outgoingRevision,incomingEmployeeId,incomingRevision}`。原文按不可信纯文本呈现。部门、任务或租户变化即丢弃旧预览。
 - POST：提交上述字段中除 `taskId`（来自路径）及 `body`（永不由页面回写）之外的全部字段和原 `operationKey`。只回读同组标识、任务与文档版本及变更后的两名员工 revision，不返回正文。未决时只能以原键原参核对回执，不能凭超时重发新操作或按新的主管反向对调。
+
+### 同一接收方自然换模（H03 §9.4）
+
+- 员工档案可返回 `profile.modelSwitch = {controlRevision, switchRevision, currentProfileId, currentProfileRevision, status, targetProfileId?, reason?}`。状态为 `available | pending | blocked | applied`；选择版本从 0 开始；原因只用安全的短说明。没有这个能力时不放开入口。
+- 可信 Owner 经 `POST /api/v1/tenants/:tenantId/organization/employees/:employeeId/model-switch` 提交 `{operationKey, expectedControlRevision, expectedSwitchRevision, currentProfileId, currentProfileRevision, modelProfileId, expectedProfileRevision}`。只选现有配置，不提交端点、密钥、上下文或权限。服务器校验租户、当前员工、当前控制与选择版本、双方配置及同接收方证明；旧版本拒绝。同键同参回原回执，改参冲突。
+- 回执 `{status:'pending',modelProfileId}` 表示已预约，不代表已发。等待或受阻时可以新选择替换；明确选回现配置则取消等待，回 `{status:'available',modelProfileId}`。按当前档案核实生效，不靠乐观 UI 或自动重试。控制、隔离与跨接收方人工路径各自独立。
