@@ -2,12 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import type { GovernanceHostSnapshot } from '../src/renderer/contracts/api';
-import { tenantQueryKey } from '../src/renderer/context/AppRuntimeContext';
-import { GovernancePage } from '../src/renderer/features/governance/GovernancePage';
+import type { GovernanceHostSnapshot } from '../../contracts/api';
+import { tenantQueryKey } from '../../context/AppRuntimeContext';
+import { GovernancePage } from './GovernancePage';
 
-vi.mock('../src/renderer/context/AppRuntimeContext', async (original) => ({
-  ...await original<typeof import('../src/renderer/context/AppRuntimeContext')>(),
+vi.mock('../../context/AppRuntimeContext', async (original) => ({
+  ...await original<typeof import('../../context/AppRuntimeContext')>(),
   useAppRuntime: () => ({ client: null, fixtureClient: null }),
 }));
 
