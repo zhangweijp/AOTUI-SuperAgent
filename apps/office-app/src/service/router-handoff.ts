@@ -1,5 +1,5 @@
 import { cancellationDetail } from './cleanup.js';
-import { employeePrincipal, HUMAN, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
+import { digest, employeePrincipal, HUMAN, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 import { getTask, openWorkSql, type TaskRow } from './read-model.js';
 
 export interface RouterHandoffSelection {
@@ -47,24 +47,29 @@ function currentDocument(db: OfficeDb, task: TaskRow): HandoffRow | undefined {
   task.tenant_id, task.latest_submission_id, task.task_id, task.req_version, task.assignee_id);
 }
 
-function proposedMembers(db: OfficeDb, task: TaskRow) {
-  if (task.parent_id !== null || task.internal_only !== 1) return;
-  const chief = db.chief(task.tenant_id);
-  if (task.reviewer_id !== chief.employee_id || !binding(db, chief)) return;
-  const outgoing = db.employee(task.tenant_id, task.assignee_id, false);
-  if (!outgoing.active || outgoing.role !== 'department_router' || !outgoing.department_id || outgoing.space_id !== chief.space_id) return;
-  const requirement = db.get<{ links: string }>('SELECT links FROM requirements WHERE tenant_id = ? AND task_id = ? AND req_version = ?',
-    task.tenant_id, task.task_id, task.req_version);
-  const candidates = (JSON.parse(requirement?.links ?? '[]') as { entity_type: string; id: string }[])
-    .filter(ref => ref.entity_type === 'employee' && ref.id !== outgoing.employee_id);
-  if (candidates.length !== 1) return;
+export function eligibleRouterHandoffMembers(db: OfficeDb, chief: EmployeeRow, outgoing: EmployeeRow, incomingId: string) {
+  if (chief.role !== 'chief' || !chief.active || !binding(db, chief) ||
+      !outgoing.active || outgoing.role !== 'department_router' || !outgoing.department_id ||
+      outgoing.tenant_id !== chief.tenant_id || outgoing.space_id !== chief.space_id) return;
   const incoming = db.get<EmployeeRow>('SELECT * FROM employees WHERE tenant_id = ? AND employee_id = ? AND active = 1',
-    task.tenant_id, candidates[0].id);
+    chief.tenant_id, incomingId);
   if (!incoming || incoming.role !== 'executor' || incoming.department_id !== outgoing.department_id ||
       incoming.space_id !== outgoing.space_id) return;
   const outgoingBinding = binding(db, outgoing), incomingBinding = binding(db, incoming);
   if (!outgoingBinding || !incomingBinding) return;
   return { chief, outgoing, incoming, outgoingBinding, incomingBinding, departmentId: outgoing.department_id };
+}
+
+function proposedMembers(db: OfficeDb, task: TaskRow) {
+  if (task.parent_id !== null || task.internal_only !== 1) return;
+  const chief = db.chief(task.tenant_id);
+  if (task.reviewer_id !== chief.employee_id) return;
+  const requirement = db.get<{ links: string }>('SELECT links FROM requirements WHERE tenant_id = ? AND task_id = ? AND req_version = ?',
+    task.tenant_id, task.task_id, task.req_version);
+  const candidates = (JSON.parse(requirement?.links ?? '[]') as { entity_type: string; id: string }[])
+    .filter(ref => ref.entity_type === 'employee' && ref.id !== task.assignee_id);
+  if (candidates.length !== 1) return;
+  return eligibleRouterHandoffMembers(db, chief, db.employee(task.tenant_id, task.assignee_id, false), candidates[0].id);
 }
 
 function sameMembers(db: OfficeDb, task: TaskRow, doc: HandoffRow) {
@@ -75,16 +80,24 @@ function sameMembers(db: OfficeDb, task: TaskRow, doc: HandoffRow) {
     members.outgoingBinding === doc.outgoing_binding && members.incomingBinding === doc.incoming_binding ? members : undefined;
 }
 
-export function routerHandoffCandidate(db: OfficeDb, task: TaskRow, actor: EmployeeRow) {
-  if (actor.role !== 'department_router' || task.assignee_id !== actor.employee_id) return;
-  return proposedMembers(db, task)?.incoming.employee_id;
+function candidateProof(task: TaskRow, members: NonNullable<ReturnType<typeof proposedMembers>>) {
+  return digest(JSON.stringify([task.tenant_id, task.task_id, task.revision, task.req_version, members.departmentId,
+    members.outgoing.employee_id, members.outgoing.revision, members.outgoingBinding,
+    members.incoming.employee_id, members.incoming.revision, members.incomingBinding]));
 }
 
-export function saveRouterHandoffDocument(db: OfficeDb, task: TaskRow, submissionId: string, body: string): string {
+export function routerHandoffCandidate(db: OfficeDb, task: TaskRow, actor: EmployeeRow) {
+  if (actor.role !== 'department_router' || task.assignee_id !== actor.employee_id) return;
+  const members = proposedMembers(db, task);
+  return members && { name: members.incoming.name, proof: candidateProof(task, members) };
+}
+
+export function saveRouterHandoffDocument(db: OfficeDb, task: TaskRow, submissionId: string, body: string, proof: string): string {
   text(body, 'handoff document', 16384);
   requireOffice(Buffer.from(body).toString('utf8') === body, 'INVALID_INPUT', 'Use a well-formed handoff document.');
   const members = proposedMembers(db, task);
-  requireOffice(members, 'CONFLICT', 'The current internal plan must identify one other active executor in the same department.');
+  requireOffice(members && proof === candidateProof(task, members), 'REVISION_CONFLICT',
+    'The designated successor or their current position changed. Open the latest task before sharing the document.');
   db.ensureRouterHandoffs();
   db.run(`INSERT INTO router_handoff_documents (tenant_id, submission_id, department_id,
     outgoing_employee_id, outgoing_revision, outgoing_binding, incoming_employee_id, incoming_revision, incoming_binding, body)
@@ -157,6 +170,11 @@ export function acknowledgeRouterHandoff(db: OfficeDb, task: TaskRow, actor: Emp
   db.run('UPDATE router_handoff_documents SET acknowledged_at = ? WHERE tenant_id = ? AND submission_id = ?',
     db.now(), task.tenant_id, doc.submission_id);
   return true;
+}
+
+export function routerHandoffReviewWaiting(db: OfficeDb, task: TaskRow) {
+  const doc = currentDocument(db, task);
+  return !!doc && (doc.acknowledged_at === null || !sameMembers(db, task, doc));
 }
 
 export function requireRouterHandoffAcknowledgment(db: OfficeDb, task: TaskRow): void {

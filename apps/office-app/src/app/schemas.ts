@@ -78,6 +78,8 @@ export const createTaskSchema = { type: 'object', properties: {
   origin_message: { ...entityRef, description: 'For a Chief root based on an Owner request, select the exact Owner message that requested the work. ' +
     'This links formal delivery to the original conversation. Reading it requires membership.' },
   internal_only: { type: 'boolean', const: true, description: 'Set true only for a Chief root initiated within the company with no originating Owner request.' },
+  handoff_to: { ...entityRef, title: 'EmployeeRef', properties: { ...entityRef.properties, entity_type: { type: 'string', const: 'employee' } },
+    description: 'Only for a Chief’s internal root for a supervisor handoff. Select one current Executor in the assignee’s department.' },
   due_at: { type: 'string', maxLength: 30 }, operation_key: operationKey,
 }, required: ['title', 'assignee', 'brief', 'operation_key'], additionalProperties: false } as const;
 

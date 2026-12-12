@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { EntityRef, TaskStatus } from '../contracts.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, OfficeError, parseTime, requireOffice, text } from './database.js';
 import { checkedLinks, childCounts, deliveryReceipt, deliveryStage, getMessage, getTask, isTerminal, visibleLinks, type TaskRow } from './read-model.js';
-import { acknowledgeRouterHandoff, canAcknowledgeRouterHandoff, notifyRouterHandoff, requireRouterHandoffAcknowledgment,
+import { acknowledgeRouterHandoff, canAcknowledgeRouterHandoff, eligibleRouterHandoffMembers, notifyRouterHandoff, requireRouterHandoffAcknowledgment,
   routerHandoffCandidate, saveRouterHandoffDocument } from './router-handoff.js';
 
 export interface NewTask {
@@ -13,6 +13,7 @@ export interface NewTask {
   parentTask?: EntityRef;
   originMessage?: EntityRef;
   internalOnly?: boolean;
+  handoffTo?: EntityRef;
   dueAt?: string;
 }
 
@@ -25,7 +26,7 @@ export interface TaskObservation {
 
 export type TaskCommand =
   | { kind: 'submit_work'; operationKey: string; result: string; links?: readonly EntityRef[] }
-  | { kind: 'submit_handoff'; operationKey: string; body: string }
+  | { kind: 'submit_handoff'; operationKey: string; body: string; candidateProof: string }
   | { kind: 'acknowledge_handoff'; operationKey: string }
   | { kind: 'review_work'; operationKey: string; decision: 'accept' | 'revise'; feedback?: string }
   | { kind: 'update_requirements'; operationKey: string; brief: string; reason: string; links?: readonly EntityRef[] }
@@ -173,14 +174,20 @@ export function createTask(db: OfficeDb, actor: EmployeeRow, input: NewTask): Ta
   return db.operation(tenantId, principal, input.operationKey, { kind: 'create_task', ...input }, () => {
     requireOffice(!parent || !isTerminal(parent), 'TASK_CLOSED', 'The parent task can no longer delegate work.');
     requireOffice(!parent?.held, 'TASK_ACTION_UNAVAILABLE', 'The parent task is on hold for coordination.');
+    if (input.handoffTo !== undefined) {
+      requireOffice(!parent && actor.role === 'chief' && input.internalOnly === true, 'INVALID_INPUT',
+        'Choose a successor only for an internal root task initiated by the Chief.');
+      requireOffice(input.handoffTo?.entity_type === 'employee' && eligibleRouterHandoffMembers(db, actor, assignee, input.handoffTo.id),
+        'NOT_FOUND', 'The proposed successor is not a current Executor in the assigned supervisor’s department.');
+    }
     const id = randomUUID();
     const now = db.now();
     db.run(`INSERT INTO tasks (tenant_id, task_id, parent_id, title, assignee_id, reviewer_id, status, revision, req_version,
       due_at, origin_message_id, internal_only, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'assigned', 1, 1, ?, ?, ?, ?, ?)`,
     tenantId, id, parent?.task_id ?? null, input.title, assignee.employee_id, actor.employee_id, due, origin,
     input.internalOnly === true ? 1 : 0, now, now);
-    db.run(`INSERT INTO requirements (tenant_id, task_id, req_version, author_id, brief, links, created_at) VALUES (?, ?, 1, ?, ?, '[]', ?)`,
-      tenantId, id, actor.employee_id, input.brief, now);
+    db.run(`INSERT INTO requirements (tenant_id, task_id, req_version, author_id, brief, links, created_at) VALUES (?, ?, 1, ?, ?, ?, ?)`,
+      tenantId, id, actor.employee_id, input.brief, JSON.stringify(input.handoffTo === undefined ? [] : [input.handoffTo]), now);
     const task = getTask(db, tenantId, id);
     touchTaskParties(db, task);
     db.enqueue(tenantId, assignee.employee_id, 'task', id);
@@ -272,7 +279,7 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
       case 'submit_handoff':
       case 'submit_work': {
         if (command.kind === 'submit_handoff') {
-          requireOffice(Object.keys(command).every(key => ['kind', 'operationKey', 'body'].includes(key)),
+          requireOffice(Object.keys(command).every(key => ['kind', 'operationKey', 'body', 'candidateProof'].includes(key)),
             'INVALID_INPUT', 'Submit only the handoff document for the designated executor.');
         }
         const resultText = command.kind === 'submit_work' ? command.result : 'A restricted role handoff document was submitted.';
@@ -284,7 +291,9 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
           created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, tenantId, current.task_id, submissionId, latestVersion + 1,
         reqVersion, actor.employee_id, resultText, JSON.stringify(links), now);
         status = 'pending_review';
-        if (command.kind === 'submit_handoff') handoffRecipient = saveRouterHandoffDocument(db, current, submissionId, command.body);
+        if (command.kind === 'submit_handoff') {
+          handoffRecipient = saveRouterHandoffDocument(db, current, submissionId, command.body, command.candidateProof);
+        }
         else notify = current.reviewer_id;
         break;
       }

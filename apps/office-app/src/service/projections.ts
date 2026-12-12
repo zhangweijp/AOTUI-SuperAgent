@@ -10,7 +10,7 @@ import { getDepartment, myRole, organizationDetail } from './organization.js';
 import { assertReference, deliveryReceipt, deliveryStage, getConversation, getVisibleMessage, getTask, isTerminal, openWorkSql, visibleLinks,
   type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
 import { awaitsSubmission, observation, taskCommands, taskDetail } from './tasks.js';
-import { canAcknowledgeRouterHandoff, routerHandoffCandidate, routerHandoffView } from './router-handoff.js';
+import { canAcknowledgeRouterHandoff, routerHandoffCandidate, routerHandoffReviewWaiting, routerHandoffView } from './router-handoff.js';
 
 export interface SearchInput {
   query?: string;
@@ -82,7 +82,8 @@ function taskSignal(db: OfficeDb, actor: EmployeeRow, task: TaskRow) {
 function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow & { signal?: string }, showActionCue = false): ResultItem {
   const canReview = showActionCue && task.status === 'pending_review' && taskCommands(db, actor, task).includes('review_work');
   const needsRevision = showActionCue && task.status === 'revision_requested' && taskCommands(db, actor, task).includes('submit_work');
-  const submission = canReview ? db.get<{ subVersion: number; submitter: string }>(`
+  const waitingForHandoff = canReview && routerHandoffReviewWaiting(db, task);
+  const submission = canReview && !waitingForHandoff ? db.get<{ subVersion: number; submitter: string }>(`
     SELECT s.sub_version AS subVersion, e.name AS submitter FROM submissions s
     JOIN employees e ON e.tenant_id = s.tenant_id AND e.employee_id = s.submitter_id
     WHERE s.tenant_id = ? AND s.task_id = ? AND s.submission_id = ? AND s.req_version = ?
@@ -95,6 +96,7 @@ function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow & { signal?: s
       '. Open with `Home.open_detail`.' : db.employee(task.tenant_id, task.assignee_id, false).name,
     ...(task.cleanup_status === 'cleanup_pending' ? ['cleanup pending'] : []),
     ...(needsRevision ? ['Your revision: open with `Home.open_detail` and use the latest review feedback.'] : []),
+    ...(waitingForHandoff ? ['The dated handoff acknowledgment is not current. You can request revisions, but cannot accept yet.'] : []),
     ...(signal === 'Cleanup action' ? ['Your cleanup action: open with `Home.open_detail` to check your current responsibility.'] : []),
     ...(signal === 'Acknowledge handoff' ? ['You are the designated successor. Open this task to read and explicitly acknowledge the current document.'] : []),
     ...(signal === 'Cleanup waiting' ? ['No cleanup action assigned to you now.'] : []),
@@ -444,7 +446,7 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
       const handoffCandidate = commands.includes('submit_handoff') ? routerHandoffCandidate(db, row, actor) : undefined;
       return { kind: 'task' as const, target, view, showChildProgress,
         ...(handoff && { handoff: { ...handoff, incomingName: db.employee(row.tenant_id, handoff.incomingEmployeeId, false).name } }),
-        ...(handoffCandidate && { handoffCandidate: db.employee(row.tenant_id, handoffCandidate).name }),
+        ...(handoffCandidate && { handoffCandidate }),
         observation: observation(row), commands, canDeliver, canSubmitParent,
         cleanupAction: cancellationAction(db, row, principal) ?? null,
         cancellation: cancellationDetail(db, row, principal) };
