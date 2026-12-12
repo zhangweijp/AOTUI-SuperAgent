@@ -180,6 +180,7 @@ test('a cold Chief opens the original submitted root from its covered Office not
       await chief.finish();
       await router.demand(rootTitle);
       const routerWire=await router.take();
+      assert.match(routerWire.view('Home').body,/My task signals: Submit: 1/);
       const [openedDepartmentWork]=await router.open('Home',rootTitle);
       await router.step('Home','create_task',p=>({operation_key:'normal-child',title:childTitle,
         brief:'Check the following authorized purchase and receiving records.\n'+visibleMaterials(p,'TaskDetail',rootTitle),
@@ -193,6 +194,7 @@ test('a cold Chief opens the original submitted root from its covered Office not
       stage='employee submission, reviewer feedback and revised submission';
       await executor.demand(childTitle);
       const executorWire=await executor.take();
+      assert.doesNotMatch(executorWire.view('Home').body,/My task signals:/);
       assert.doesNotMatch(actionRow(executorWire,childTitle),/Your revision:|Your review:|formal delivery requires attention/);
       const [openedEmployeeWork]=await executor.open('Home',childTitle);
       visibleMaterials(await executor.take(),'TaskDetail',childTitle);
@@ -244,22 +246,26 @@ test('a cold Chief opens the original submitted root from its covered Office not
       const fresh=[...new Set(wire.noteIds.filter(id=>!seenBeforeSubmission.has(id)))];
       assert.equal(fresh.length,1,'expected one new Office request in the waking Chief input');
       assert.match(actionRow(wire,rootTitle),/Your review: submission v1 by Router/);
+      assert.match(wire.view('Home').body,/My task signals: Review: 1/);
       assert.doesNotMatch(actionRow(wire,rootTitle),/formal delivery requires attention/);
       const [opened]=await chief.open('Home',rootTitle);
 
       stage='Chief reviews the shown department submission and delivers in the original conversation';
       const shown=(await chief.take()).view('TaskDetail',rootTitle);
+      assert.ok(shown.body.includes('**Child tasks:** 1 total · 1 accepted'));
       assert.ok(shown.body.includes('## Submission v1')); assert.ok(shown.body.includes('Department payment decision'));
       const [review]=await chief.step('TaskDetail','review_work',()=>({operation_key:'approve-root',decision:'accept'}),{name:rootTitle});
       const accepted=await detail(rootId);
       assert.deepEqual(accepted.reviewsAndChanges.map(r=>[r.kind,r.subVersion,r.actor.employeeId]),[['accept',1,chiefId.employeeId]]);
       assert.equal(accepted.task.status,'accepted'); assert.equal(accepted.task.deliveryReceipt,null);
       assert.match(actionRow(await chief.take(),rootTitle),/formal delivery requires attention\. Open with `Home\.open_detail` and follow the Original Owner message link/);
+      assert.match((await chief.take()).view('Home').body,/My task signals: Deliver: 1/);
       await chief.open('TaskDetail','Original Owner message',rootTitle);
       await chief.step('Home','search',()=>({operation_key:'normal-root'}));
       const delivered=await chief.step('Conversation','send_message',p=>({operation_key:'formal-delivery',content:deliveredContent,request_attention:false,
         delivery_for:p.ref('SearchResults','Open verified target')}),{name:'Owner',refs:['delivery_for'],duplicate:true});
       assert.ok(!(await chief.take()).view('Home').body.includes('['+rootTitle+'](tasks['));
+      assert.doesNotMatch((await chief.take()).view('Home').body,/My task signals:/);
       await chief.finish();
       const root=await detail(rootId), receipt=root.task.deliveryReceipt;
       for(const result of delivered) {
