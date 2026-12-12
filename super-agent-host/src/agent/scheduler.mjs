@@ -307,17 +307,18 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       pack.initialPermit = newPermit(pack);
       pack.setup = validation ? activateValidation(pack) : activate(pack);
       const guard = setTimeout(() => {
-        if (!pack.sealed && pack.activating) {
+        if (!pack.sealed && (pack.activating||validation)) {
           if (!validation) markFailure(pack.agent,{code:'HOST_STARTUP_DEADLINE'},pack.target);
           closePack(pack).catch(() => {});
         }
       },drainTimeoutMs);
       guard.unref();
+      if (validation) pack.validationDeadline=guard;
       pack.setup.then(() => { pack.activating = false; if (current(pack)) dispatch(pack); }, err => {
         pack.activating = false;
         if (!validation&&!pack.sealed&&!stopped) markFailure(agent,err,pack.target);
         closePack(pack).catch(() => {});
-      }).catch(() => {}).finally(() => {clearTimeout(guard);wake();});
+      }).catch(() => {}).finally(() => {if (!validation) clearTimeout(guard);wake();});
     }
   }
 
@@ -723,6 +724,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     }
   }
   function closePack(pack) {
+    clearTimeout(pack.validationDeadline);
     seal(pack);
     if (pack.closing) return pack.closing;
     // No Driver has claimed this startup permit. Every remaining startup callback
