@@ -475,7 +475,8 @@ export function registryMethods({ read, write }) {
         const session = currentSession(db,agentId), proof = modelCutover(session);
         const state = {controlRevision:agent.controlRevision,modelProfileId:agent.modelProfileId};
         if (proof?.status === 'awaiting_source_approval')
-          return {...state,status:proof.status,canRestore:!!canRestoreModel(db,agent,session,proof,quiescent,availableProfile)};
+          return {...state,status:proof.status,originalModelProfileId:proof.original.profileId,
+            canRestore:!!canRestoreModel(db,agent,session,proof,quiescent,availableProfile)};
         const original = cutoverReady(db,agent,session,quiescent) && originalProfile(db,agent,session);
         return original && availableProfile(original) ? {...state,status:'available'} : null;
       });
@@ -500,7 +501,8 @@ export function registryMethods({ read, write }) {
           if (!target || !availableProfile(target)) invalid('Choose an existing valid model configuration.');
           if (target.revision !== expectedProfileRevision) conflict('The selected model configuration changed.','REVISION_CONFLICT');
           const status = 'awaiting_source_approval', controlRevision = nextControlRevision(agent);
-          const proof = {status,controlRevision,targetProfileId:modelProfileId,grantDigest:grantDigest(db,agentId),
+          const proof = {status,controlRevision,targetProfileId:modelProfileId,targetProfileRevision:target.revision,
+            targetProfileDigest:profileDigest(target),grantDigest:grantDigest(db,agentId),
             original:{sessionId:session.sessionId,sessionDigest:sessionDigest(session),profileId:original.profileId,profileDigest:profileDigest(original)}};
           db.prepare('UPDATE sessions SET archivedAtMs=? WHERE sessionId=?').run(Date.now(),session.sessionId);
           db.prepare("INSERT INTO sessions(sessionId,agentId,continuation,publicationSeq,modelCutover) VALUES(?,?,'idle',0,?)")

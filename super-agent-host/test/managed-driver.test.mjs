@@ -426,6 +426,13 @@ test('a used ModelProfile is staged only into a locked empty successor and unuse
   assert.notEqual(fresh.sessionId,old.sessionId);
   assert.equal(fresh.publicationSeq,0);
   assert.equal(fresh.sourceRequestId,null);
+  const originalStage = JSON.parse(fresh.modelCutover);
+  assert.equal(originalStage.targetProfileRevision,selected.revision);
+  assert.match(originalStage.targetProfileDigest,/^[a-f0-9]{64}$/);
+  const changedTarget=store.putModelProfile({operationKey:'target-update',profileId:selected.profileId,providerId:selected.providerId,
+    modelId:'changed-after-stage',baseURL:selected.baseURL,credentialRef:selected.credentialRef});
+  assert.equal(changedTarget.revision,selected.revision+1);
+  assert.deepEqual(JSON.parse(store.getSession(agentId).modelCutover),originalStage);
   assert.equal(store.getActiveCheckpoint(agentId),null);
   assert.deepEqual(store.listInteractionHistory(agentId),[]);
   assert.deepEqual(store.listInstallations(agentId),installed);
@@ -448,6 +455,7 @@ test('a used ModelProfile is staged only into a locked empty successor and unuse
 
   // A separate store epoch reads the same authoritative current row, not a process-local stage.
   const restarted=storeAt(2), restore={tenantId,agentId,operationKey:'restore',expectedControlRevision:3};
+  assert.equal(restarted.modelCutoverState(tenantId,agentId,true,available).originalModelProfileId,oldProfile.profileId);
   assert.equal(restarted.modelCutoverState(tenantId,agentId,true,available).canRestore,true);
   assert.throws(()=>restarted.restoreModelCutover(restore,()=>false,true),{code:'HOST_CONFLICT'});
   const restored=restarted.restoreModelCutover(restore,available,true);
