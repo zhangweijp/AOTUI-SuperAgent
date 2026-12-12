@@ -10,7 +10,7 @@ import {
   formatUtcTime,
 } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
-import { readExecutorTransferDraft, useUiStore, type PendingStaffingDraft } from '../../stores/ui-preferences';
+import { readExecutorTransferDraft, readRouterHandoffDraft, useUiStore, type PendingStaffingDraft } from '../../stores/ui-preferences';
 import { GlassButton, GlassSurface, GlassToolbar, SegmentedControl } from '../../components/glass';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import {
@@ -26,6 +26,7 @@ import { CompanyKnowledgeDialog } from './CompanyKnowledgeDialog';
 import { ModelCutoverControl } from './ModelCutoverControl';
 import { versionedModelOptions } from './model-cutover';
 import { ExecutorTransferDialog } from './ExecutorTransferDialog';
+import { RouterHandoffDialog } from './RouterHandoffDialog';
 import type { ExecutorTransferTarget } from './executor-transfer-plan';
 import { PositionBriefEditor, type PositionBriefTarget } from './PositionBriefEditor';
 
@@ -76,6 +77,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const [staffingTarget, setStaffingTarget] = useState<StaffingTarget | null>(null);
   const [knowledgeTenant, setKnowledgeTenant] = useState<string | null>(null);
   const [transferTarget, setTransferTarget] = useState<ExecutorTransferTarget | null>(null);
+  const [routerHandoffTarget, setRouterHandoffTarget] = useState<{ tenantId: string; departmentId: string } | null>(null);
   const pending = useUiStore((s) => s.pendingStaffingDraft);
   const pendingHere = pending?.tenantId === tenantId ? pending : null;
   const addingHere = staffingTarget?.tenantId === tenantId ? staffingTarget : null;
@@ -98,6 +100,10 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const canRename = ready && orgQuery.data?.canRenameOrganization === true;
   const supportsCompanyKnowledge = ready && orgQuery.data?.supportsCompanyKnowledgeRelease === true;
   const supportsTransfer = ready && orgQuery.data?.supportsExecutorTransfer === true;
+  const supportsRouterHandoff = ready && orgQuery.data?.supportsRouterHandoff === true &&
+    Boolean(client?.readRouterHandoff && client.confirmRouterHandoff);
+  const routerHandoffHere = routerHandoffTarget?.tenantId === tenantId ? routerHandoffTarget : null;
+  const routerHandoffDraft = supportsRouterHandoff && !routerHandoffHere ? readRouterHandoffDraft(tenantId) : null;
   const transferHere = transferTarget?.tenantId === tenantId ? transferTarget : null;
   const transferDraft = supportsTransfer && !transferHere ? readExecutorTransferDraft(tenantId) : null;
   const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
@@ -183,6 +189,13 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
             <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor || addingHere || modelTarget)}
               onClick={() => setTransferTarget({ tenantId, employeeId: transferDraft.employeeId })}>确认上次调岗</GlassButton>
           )}
+          {routerHandoffDraft && (
+            <GlassButton className="ml-2.5" variant="subtle" size="sm"
+              disabled={Boolean(editor || addingHere || modelTarget || transferHere || positionTarget)}
+              onClick={() => setRouterHandoffTarget({ tenantId, departmentId: routerHandoffDraft.departmentId })}>
+              核对上次主管交接
+            </GlassButton>
+          )}
           {ready && pendingHere && !addingHere && (
             <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)}
               onClick={() => setStaffingTarget(pendingHere.kind === 'department' ? { kind: 'department', tenantId } : {
@@ -261,6 +274,14 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                     新增执行员工
                   </GlassButton>
                 )}
+                {supportsRouterHandoff && !routerHandoffDraft && dept.router?.employmentStatus === 'active' && chiefId &&
+                  dept.executors.some(item => item.employmentStatus === 'active') && (
+                    <GlassButton className="ml-2.5" variant="ghost" size="sm"
+                      disabled={Boolean(editor || addingHere || modelTarget || transferHere || positionTarget)}
+                      onClick={() => setRouterHandoffTarget({ tenantId, departmentId: dept.departmentId })}>
+                      主管交接
+                    </GlassButton>
+                  )}
                 {dept.inactiveMembers.map((inact) => (
                   <EmployeeListButton
                     key={inact.employeeId}
@@ -592,6 +613,12 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
         <ExecutorTransferDialog key={tenantId + ':' + transferHere.employeeId} target={transferHere} departments={departments}
           currentEmployeeRevision={employee?.employeeId === transferHere.employeeId ? employee.profileRevision : undefined}
           onClose={() => setTransferTarget(null)} />
+      )}
+      {supportsRouterHandoff && routerHandoffHere && (
+        <RouterHandoffDialog key={JSON.stringify([tenantId, routerHandoffHere.departmentId])}
+          tenantId={tenantId} departmentId={routerHandoffHere.departmentId}
+          department={departments.find(dept => dept.departmentId === routerHandoffHere.departmentId)}
+          chiefId={chiefId} onClose={() => setRouterHandoffTarget(null)} />
       )}
       {supportsCompanyKnowledge && knowledgeTenant === tenantId && (
         <CompanyKnowledgeDialog key={tenantId} tenantId={tenantId} companyName={currentCompany?.name ?? ''}
