@@ -10,7 +10,7 @@ import {
   formatUtcTime,
 } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
-import { useUiStore, type PendingStaffingDraft } from '../../stores/ui-preferences';
+import { readExecutorTransferDraft, useUiStore, type PendingStaffingDraft } from '../../stores/ui-preferences';
 import { GlassButton, GlassSurface, GlassToolbar, SegmentedControl } from '../../components/glass';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import {
@@ -25,6 +25,8 @@ import {
 import { CompanyKnowledgeDialog } from './CompanyKnowledgeDialog';
 import { ModelCutoverControl } from './ModelCutoverControl';
 import { versionedModelOptions } from './model-cutover';
+import { ExecutorTransferDialog } from './ExecutorTransferDialog';
+import type { ExecutorTransferTarget } from './executor-transfer-plan';
 
 type OrganizationDraft = {
   tenantId: string;
@@ -71,6 +73,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const [modelTarget, setModelTarget] = useState<InitialModelTarget | null>(null);
   const [staffingTarget, setStaffingTarget] = useState<StaffingTarget | null>(null);
   const [knowledgeTenant, setKnowledgeTenant] = useState<string | null>(null);
+  const [transferTarget, setTransferTarget] = useState<ExecutorTransferTarget | null>(null);
   const pending = useUiStore((s) => s.pendingStaffingDraft);
   const pendingHere = pending?.tenantId === tenantId ? pending : null;
   const addingHere = staffingTarget?.tenantId === tenantId ? staffingTarget : null;
@@ -92,6 +95,9 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const supportsMemoryOptOut = ready && orgQuery.data?.supportsStaffingMemoryOptOut === true;
   const canRename = ready && orgQuery.data?.canRenameOrganization === true;
   const supportsCompanyKnowledge = ready && orgQuery.data?.supportsCompanyKnowledgeRelease === true;
+  const supportsTransfer = ready && orgQuery.data?.supportsExecutorTransfer === true;
+  const transferHere = transferTarget?.tenantId === tenantId ? transferTarget : null;
+  const transferDraft = supportsTransfer && !transferHere ? readExecutorTransferDraft(tenantId) : null;
   const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
     validRevision(revision) ? { ...currentCompany, revision } : null;
   const otherCompanyDraft = Boolean(editor && editor.tenantId !== tenantId);
@@ -113,6 +119,13 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
     validRevision(modelControlRevision) && modelOptions.length > 0;
   const editableEmployee = client && employee?.employmentStatus === 'active' && validRevision(employee?.profileRevision)
     ? { ...employee, revision: employee.profileRevision } : null;
+  const employeeDepartment = departments.find(dept => dept.departmentId === employee?.departmentId);
+  const sourceRouter = employeeDepartment?.router;
+  const chiefId = orgQuery.data?.chief?.employeeId;
+  const transferAvailable = supportsTransfer && !transferDraft && employee?.employeeId === activeEmployeeId &&
+    employee?.role === 'executor' && employee.employmentStatus === 'active' && !employee.positionBrief &&
+    validRevision(employee.profileRevision) && employeeDepartment && sourceRouter?.employmentStatus === 'active' &&
+    chiefId && departments.some(dept => dept.departmentId !== employeeDepartment.departmentId && dept.router?.employmentStatus === 'active');
   const currentEditorRevision = editor?.rename && !canRename ? undefined : editor?.target?.entity_type === 'department'
     ? orgQuery.isSuccess ? orgQuery.data.departments.find((d) => d.departmentId === editor.target?.id)?.revision : undefined
     : editor?.target?.entity_type === 'employee'
@@ -161,6 +174,10 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
           {supportsCompanyKnowledge && (
             <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor || addingHere || modelTarget)}
               onClick={() => setKnowledgeTenant(tenantId)}>公司知识</GlassButton>
+          )}
+          {transferDraft && (
+            <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor || addingHere || modelTarget)}
+              onClick={() => setTransferTarget({ tenantId, employeeId: transferDraft.employeeId })}>确认上次调岗</GlassButton>
           )}
           {ready && pendingHere && !addingHere && (
             <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)}
@@ -324,6 +341,15 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                           tenantId, name: editableEmployee.displayName, text: '', revision: editableEmployee.revision, rename: true,
                           target: { entity_type: 'employee', id: editableEmployee.employeeId },
                         })}><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></GlassButton>
+                    )}
+                    {transferAvailable && employee && employeeDepartment && sourceRouter && chiefId &&
+                      validRevision(employee.profileRevision) && (
+                        <GlassButton variant="subtle" size="sm" disabled={Boolean(editor || addingHere || modelTarget)}
+                          onClick={() => setTransferTarget({ tenantId, employeeId: employee.employeeId,
+                            source: { departmentId: employeeDepartment.departmentId, routerId: sourceRouter.employeeId,
+                              chiefId, employeeName: employee.displayName, employeeRevision: employee.profileRevision! } })}>
+                          调到另一部门
+                        </GlassButton>
                     )}
                     <HostStatusBadge
                       status={inspectorQuery.data.profile.activity.hostStatus}
@@ -547,6 +573,11 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
           )}
         </div>
       </section>
+      {supportsTransfer && transferHere && (
+        <ExecutorTransferDialog key={tenantId + ':' + transferHere.employeeId} target={transferHere} departments={departments}
+          currentEmployeeRevision={employee?.employeeId === transferHere.employeeId ? employee.profileRevision : undefined}
+          onClose={() => setTransferTarget(null)} />
+      )}
       {supportsCompanyKnowledge && knowledgeTenant === tenantId && (
         <CompanyKnowledgeDialog key={tenantId} tenantId={tenantId} companyName={currentCompany?.name ?? ''}
           onClose={() => setKnowledgeTenant(null)} />

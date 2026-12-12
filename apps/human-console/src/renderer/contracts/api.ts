@@ -734,10 +734,25 @@ export interface OrganizationSnapshot {
   supportsStaffingPositionBrief?: true;
   supportsStaffingMemoryOptOut?: true;
   supportsCompanyKnowledgeRelease?: true;
+  supportsExecutorTransfer?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
   asOf: IsoUtcString;
+}
+
+export interface TransferExecutorInput {
+  operationKey: string;
+  departmentId: string;
+  expectedRevision: number;
+  planTaskId: string;
+  expectedPlanRevision: number;
+}
+
+export interface TransferExecutorResult {
+  employeeId: string;
+  departmentId: string;
+  revision: number;
 }
 
 export interface PublishedKnowledgeSummary {
@@ -1142,6 +1157,12 @@ export interface HumanApiClient {
     input: CreateDepartmentInput,
     opts?: RequestOptions,
   ): Promise<CreateDepartmentResult>;
+  transferExecutor(
+    tenantId: string,
+    employeeId: string,
+    input: TransferExecutorInput,
+    opts?: RequestOptions,
+  ): Promise<TransferExecutorResult>;
   getEmployeeInspector(
     tenantId: string,
     employeeId: string,

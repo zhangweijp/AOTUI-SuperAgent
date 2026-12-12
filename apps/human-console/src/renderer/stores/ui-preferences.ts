@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CompanyKnowledgeReleaseInput, type CreateCompanyInput, type CreateDepartmentInput, type RestoreModelCutoverInput, type StageModelCutoverInput } from '../contracts/api';
+import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CompanyKnowledgeReleaseInput, type CreateCompanyInput, type CreateDepartmentInput, type RestoreModelCutoverInput, type StageModelCutoverInput, type TransferExecutorInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
@@ -174,6 +174,39 @@ export function clearCompanyKnowledgeDraft(draft: PendingCompanyKnowledgeRelease
   const current = readCompanyKnowledgeDraft(draft.tenantId);
   if (current?.operationKey !== draft.operationKey) return false;
   return writeStoredString(knowledgeDraftKey(draft.tenantId), null);
+}
+
+export type PendingExecutorTransfer = TransferExecutorInput & { tenantId: string; employeeId: string };
+
+function transferDraftKey(tenantId: string) {
+  return `${STORAGE_PREFIX}:tenant:${encodeURIComponent(tenantId)}:pending-executor-transfer`;
+}
+
+export function readExecutorTransferDraft(tenantId: string): PendingExecutorTransfer | null {
+  try {
+    const raw = readStoredString(transferDraftKey(tenantId));
+    if (!raw) return null;
+    const { tenantId: storedTenant, employeeId, operationKey, departmentId, expectedRevision, planTaskId,
+      expectedPlanRevision } = JSON.parse(raw);
+    if (storedTenant !== tenantId ||
+        ![employeeId, operationKey, departmentId, planTaskId].every(value => typeof value === 'string' &&
+          value.trim() === value && value.length > 0 && value.length <= 200 && !/[\x00-\x1f]/.test(value)) ||
+        ![expectedRevision, expectedPlanRevision].every(value => Number.isSafeInteger(value) && value > 0)) return null;
+    return { tenantId, employeeId, operationKey, departmentId, expectedRevision, planTaskId, expectedPlanRevision };
+  } catch {
+    return null;
+  }
+}
+
+export function saveExecutorTransferDraft({ tenantId, employeeId, operationKey, departmentId, expectedRevision, planTaskId,
+  expectedPlanRevision }: PendingExecutorTransfer): boolean {
+  return writeStoredString(transferDraftKey(tenantId),
+    JSON.stringify({ tenantId, employeeId, operationKey, departmentId, expectedRevision, planTaskId, expectedPlanRevision }));
+}
+
+export function clearExecutorTransferDraft(draft: PendingExecutorTransfer): boolean {
+  if (readExecutorTransferDraft(draft.tenantId)?.operationKey !== draft.operationKey) return false;
+  return writeStoredString(transferDraftKey(draft.tenantId), null);
 }
 
 function readStaffingDraft(kind: PendingStaffingDraft['kind']): PendingStaffingDraft | null {

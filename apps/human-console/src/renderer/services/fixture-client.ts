@@ -53,6 +53,7 @@ import type {
   TenantEventHandlers,
   TenantEventSubscription,
   TenantInvalidationResource,
+  TransferExecutorResult,
   UpsertModelProfileInput,
   UpsertModelProfileResponse,
   WatchdogReportsQuery,
@@ -2216,6 +2217,10 @@ export class FixtureHumanApiClient implements HumanApiClient {
     this.modelBindings.set(op, { intent, result });
     this.emitInvalidation(tenantId, ['organization', 'governance_host']);
     return { ...result };
+  }
+
+  async transferExecutor(): Promise<TransferExecutorResult> {
+    throw new ApiClientError(404, { code: 'NOT_FOUND', message: '演示环境不开放员工调岗。' });
   }
 
   async getEmployeeInspector(

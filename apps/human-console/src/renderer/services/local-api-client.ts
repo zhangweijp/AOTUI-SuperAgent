@@ -49,6 +49,8 @@ import type {
   TaskTreeItem,
   TenantEventHandlers,
   TenantEventSubscription,
+  TransferExecutorInput,
+  TransferExecutorResult,
   UpsertModelProfileInput,
   UpsertModelProfileResponse,
   WatchdogReportsQuery,
@@ -536,6 +538,22 @@ export class LocalHumanApiClient implements HumanApiClient {
     }
     const { departmentId, employeeId, agentId } = receipt;
     return { departmentId, employeeId, agentId };
+  }
+
+  async transferExecutor(
+    tenantId: string,
+    employeeId: string,
+    { operationKey, departmentId, expectedRevision, planTaskId, expectedPlanRevision }: TransferExecutorInput,
+    opts?: RequestOptions,
+  ): Promise<TransferExecutorResult> {
+    const receipt = await this.requestJson<TransferExecutorResult>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/department-transfer`,
+      { operationKey, departmentId, expectedRevision, planTaskId, expectedPlanRevision }, opts);
+    if (receipt?.employeeId !== employeeId || receipt.departmentId !== departmentId || !Number.isSafeInteger(receipt.revision) ||
+        receipt.revision !== expectedRevision + 1) {
+      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '调岗结果未确认，请按原员工和协作任务重试。', retryable: true });
+    }
+    return receipt;
   }
 
   getEmployeeInspector(
