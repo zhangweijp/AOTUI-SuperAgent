@@ -41,6 +41,8 @@ import type {
   PublishedKnowledgeSummary,
   RecordHumanVerificationInput,
   RenameOrganizationInput,
+  RequestModelSwitchInput,
+  RequestModelSwitchResult,
   RequestOptions,
   RestoreModelCutoverInput,
   RevokeCleanupRoleInput,
@@ -664,6 +666,22 @@ export class LocalHumanApiClient implements HumanApiClient {
     }
     const { agentId, controlRevision } = result;
     return { agentId, modelProfileId, controlRevision };
+  }
+
+  async requestModelSwitch(
+    tenantId: string, employeeId: string,
+    { operationKey, expectedControlRevision, expectedSwitchRevision, currentProfileId, currentProfileRevision,
+      modelProfileId, expectedProfileRevision }: RequestModelSwitchInput,
+    opts?: RequestOptions,
+  ): Promise<RequestModelSwitchResult> {
+    const result = await this.requestJson<RequestModelSwitchResult>('POST',
+      '/tenants/' + encodeURIComponent(tenantId) + '/organization/employees/' + encodeURIComponent(employeeId) + '/model-switch',
+      { operationKey, expectedControlRevision, expectedSwitchRevision, currentProfileId, currentProfileRevision,
+        modelProfileId, expectedProfileRevision }, opts);
+    const status = modelProfileId === currentProfileId ? 'available' : 'pending';
+    if (result?.status !== status || result.modelProfileId !== modelProfileId)
+      throw new ApiClientError(502, { code:'INTERNAL_ERROR', message:'换模回执未确认。' });
+    return { status, modelProfileId };
   }
 
   async stageModelCutover(

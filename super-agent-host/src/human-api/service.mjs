@@ -54,6 +54,8 @@ function humanTask(detail) {
 
 export function createHumanService({ store, office, events, vault, scheduler }) {
   const system = createCompanies({ store, office, vault, events });
+  const supportsModelSwitch=typeof scheduler?.modelSwitchState==='function' &&
+    typeof scheduler.requestModelSwitch==='function';
   const supportsModelCutover=typeof scheduler?.modelCutoverQuiescent==='function' &&
     ['modelCutoverState','stageModelCutover','restoreModelCutover'].every(method=>typeof store?.[method]==='function');
   const supportsModelValidation=supportsModelCutover && scheduler.supportsIsolatedModelValidation===true &&
@@ -267,9 +269,13 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const modelCutover=member.active&&supportsModelCutover&&store.modelCutoverState(tenantId,member.agentId,
         scheduler.modelCutoverQuiescent(member.agentId,supportsModelValidation),availableModel,supportsModelValidation,supportsHandoff);
       const positionBrief=member.active&&system.supportsStaffingPositionBrief&&await officeCall('readPositionBrief',tenantId,member.agentId);
-      return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}),
+      const currentActivity=await activity(tenantId,member,work);
+      const switchAgent=member.active&&supportsModelSwitch&&store.getAgent(member.agentId);
+      const modelSwitch=switchAgent?.tenantId===tenantId&&scheduler.modelSwitchState(switchAgent);
+      return { profile: { ...profile(org, member, currentActivity), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}),
           ...(initialModelControlRevision && {initialModelControlRevision}), ...(positionBrief && {positionBrief}),
-          ...(modelCutover && {modelCutover}), ...(member.active&&supportsEditPositionBrief&&{canEditPositionBrief:true}), createdAt: member.createdAt },
+          ...(modelSwitch && {modelSwitch}), ...(modelCutover && {modelCutover}),
+          ...(member.active&&supportsEditPositionBrief&&{canEditPositionBrief:true}), createdAt: member.createdAt },
         ...(supportsModelCutover && {supportsModelCutover:true}), tasks: work.tasks, recentConversations: work.recentConversations, asOf: work.asOf };
     },
     async editPositionBrief({tenantId,employeeId}, _q, body) {
@@ -352,6 +358,28 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
     stageModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'stage'),
     restoreModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'restore'),
     validateModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'validate'),
+    async requestModelSwitch({tenantId,employeeId}, _q, body) {
+      system.company(tenantId);
+      if (!supportsModelSwitch) throw apiError('NOT_FOUND','当前 Host 不支持下轮切换模型。');
+      const {operationKey,expectedControlRevision,expectedSwitchRevision,currentProfileId,currentProfileRevision,
+        modelProfileId,expectedProfileRevision}=body;
+      if (Object.keys(body).some(key=>!['operationKey','expectedControlRevision','expectedSwitchRevision',
+        'currentProfileId','currentProfileRevision','modelProfileId','expectedProfileRevision'].includes(key)) ||
+          ![currentProfileId,modelProfileId].every(id=>typeof id==='string' && id.trim()===id && id.length>0 &&
+            Buffer.byteLength(id)<=512 && !/[\x00-\x1f\x7f]/.test(id)) ||
+          ![expectedControlRevision,currentProfileRevision,expectedProfileRevision].every(revision=>Number.isSafeInteger(revision)&&revision>0) ||
+          !Number.isSafeInteger(expectedSwitchRevision) || expectedSwitchRevision<0)
+        throw apiError('VALIDATION_ERROR','请核对当前员工和双方模型配置的版本。');
+      const org=await office.readOrganization(tenantId);
+      const member=org.employees.find(row=>row.active&&row.employeeId===employeeId);
+      const agent=member&&store.getAgent(member.agentId);
+      if (agent?.tenantId!==tenantId) throw apiError('NOT_FOUND','Employee unavailable.');
+      checkPositionLock(agent.agentId);
+      const result=scheduler.requestModelSwitch(agent,{employeeId,operationKey,expectedControlRevision,expectedSwitchRevision,
+        currentProfileId,currentProfileRevision,modelProfileId,expectedProfileRevision});
+      events.invalidate(tenantId,['overview','organization','governance_host']);
+      return {status:result.status,modelProfileId:result.modelProfileId};
+    },
     async setInitialEmployeeModel({tenantId,employeeId}, _q, {operationKey,modelProfileId,expectedControlRevision,expectedProfileRevision}) {
       system.company(tenantId);
       const org=await office.readOrganization(tenantId);

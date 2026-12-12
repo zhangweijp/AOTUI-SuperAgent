@@ -24,6 +24,7 @@ import {
 
 import { CompanyKnowledgeDialog } from './CompanyKnowledgeDialog';
 import { ModelCutoverControl } from './ModelCutoverControl';
+import { ModelSwitchControl } from './ModelSwitchControl';
 import { versionedModelOptions } from './model-cutover';
 import { ExecutorTransferDialog } from './ExecutorTransferDialog';
 import { RouterHandoffDialog } from './RouterHandoffDialog';
@@ -446,6 +447,11 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                             tenantId, employeeId: employee.employeeId, agentId: employee.agentId, employeeName: employee.displayName,
                             controlRevision: modelControlRevision, currentModelProfileId: employee.modelProfile?.profileId,
                           })}>首次调用前更换模型</GlassButton>
+                      )}
+                      {employee?.employeeId === activeEmployeeId && (
+                        <ModelSwitchControl key={JSON.stringify([tenantId, employee.employeeId, employee.agentId])}
+                          tenantId={tenantId} employee={employee} modelProfiles={modelProfiles}
+                          disabled={!ready || inspectorQuery.isFetching || Boolean(editor || addingHere || modelTarget)} />
                       )}
                       {employee?.employeeId === activeEmployeeId && inspectorQuery.data && (
                         <ModelCutoverControl key={JSON.stringify([tenantId, employee.employeeId, employee.agentId])}

@@ -43,6 +43,7 @@ const routes = [
   ['POST','tenants/:tenantId/tasks/:taskId/cleanup-actions','actCleanup'],
   ['GET','tenants/:tenantId/organization','organization'], ['GET','tenants/:tenantId/organization/employees/:employeeId','employee'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/initial-model','setInitialEmployeeModel'],
+  ['POST','tenants/:tenantId/organization/employees/:employeeId/model-switch','requestModelSwitch'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/department-transfer','transferExecutor'],
   ['GET','tenants/:tenantId/organization/router-handoffs/:taskId','readRouterHandoff'],
   ['POST','tenants/:tenantId/organization/router-handoffs/:taskId','confirmRouterHandoff'],

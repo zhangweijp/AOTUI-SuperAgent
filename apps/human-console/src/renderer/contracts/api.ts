@@ -826,6 +826,27 @@ export interface SetInitialEmployeeModelResult {
   controlRevision: number;
 }
 
+export interface EmployeeModelSwitch {
+  controlRevision: number;
+  switchRevision: number;
+  currentProfileId: string;
+  currentProfileRevision: number;
+  status: 'available' | 'pending' | 'blocked' | 'applied';
+  targetProfileId?: string;
+  reason?: string;
+}
+
+export interface RequestModelSwitchInput extends SetInitialEmployeeModelInput {
+  expectedSwitchRevision: number;
+  currentProfileId: string;
+  currentProfileRevision: number;
+}
+
+export interface RequestModelSwitchResult {
+  status: 'pending' | 'available';
+  modelProfileId: string;
+}
+
 export interface EmployeeModelCutover {
   status: 'available' | 'awaiting_source_approval';
   controlRevision: number;
@@ -903,6 +924,7 @@ export interface EmployeeInspectorResponse {
     canEditPositionBrief?: true;
     profileRevision?: number;
     initialModelControlRevision?: number;
+    modelSwitch?: EmployeeModelSwitch;
     modelCutover?: EmployeeModelCutover;
     createdAt: IsoUtcString;
   };
@@ -1275,6 +1297,12 @@ export interface HumanApiClient {
     input: SetInitialEmployeeModelInput,
     opts?: RequestOptions,
   ): Promise<SetInitialEmployeeModelResult>;
+  requestModelSwitch?(
+    tenantId: string,
+    employeeId: string,
+    input: RequestModelSwitchInput,
+    opts?: RequestOptions,
+  ): Promise<RequestModelSwitchResult>;
   stageModelCutover?(
     tenantId: string,
     employeeId: string,
