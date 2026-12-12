@@ -119,11 +119,13 @@ function validationResult(db, validation, hostEpoch, target) {
   return {status:refused?'rejected':'sent-unconfirmed'};
 }
 
-function mayHandoff(db, agent, proof, hostEpoch) {
+function mayHandoff(db, agent, session, proof, hostEpoch, quiescent) {
   const office = findInstallation(db,agent.agentId,'office');
   return !!office?.enabled && office.appDefinitionId === 'office' && office.grantStatus === 'active' &&
     grantDigest(db,agent.agentId) === proof.grantDigest && !proof.validation?.handoff &&
-    (!proof.validation || validationResult(db,proof.validation,hostEpoch,true).status === 'answered');
+    (!proof.validation || validationResult(db,proof.validation,hostEpoch,true).status === 'answered') &&
+    // A successful isolated probe is deliberately not published as a business interaction.
+    cutoverReady(db,agent,session,quiescent,false,proof.validation?.requestId);
 }
 
 function requireRunnableSession(db, agent) {
@@ -156,7 +158,7 @@ function requireModelProfileEdit(db, prior, next) {
   return changed;
 }
 
-function cutoverReady(db, agent, session, quiescent, requireNoPending = true) {
+function cutoverReady(db, agent, session, quiescent, requireNoPending = true, isolatedProbe = null) {
   return Boolean(quiescent === true && agent?.enabled && agent.paused && !agent.recoveryBlocked && !agent.revocationConverging &&
     session?.continuation === 'idle' && (!requireNoPending || agent.pendingAttentionCount === 0) &&
     !db.prepare(`SELECT
@@ -167,9 +169,9 @@ function cutoverReady(db, agent, session, quiescent, requireNoPending = true) {
       EXISTS(SELECT 1 FROM modelRequests q WHERE q.agentId=@agent AND (
         q.status='send_armed' OR (q.runId IS NOT NULL AND NOT EXISTS(SELECT 1 FROM runSettlements h
           WHERE h.hostEpoch=q.hostEpoch AND h.agentId=q.agentId AND h.runId=q.runId AND h.permitId=q.permitId)) OR
-        (q.sessionId=@session AND q.purpose='business' AND q.status='accepted' AND
+        (q.sessionId=@session AND q.purpose='business' AND q.status='accepted' AND q.requestId IS NOT @probe AND
           NOT EXISTS(SELECT 1 FROM interactionUnits u WHERE u.requestId=q.requestId))))`).pluck()
-      .get({agent:agent.agentId,session:session.sessionId}));
+      .get({agent:agent.agentId,session:session.sessionId,probe:isolatedProbe}));
 }
 
 function originalProfile(db, agent, session) {
@@ -527,14 +529,15 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
         const state = {controlRevision:agent.controlRevision,modelProfileId:agent.modelProfileId};
         if (proof?.status === 'awaiting_source_approval') {
           const target=exposeValidation&&validationProfile(db,agent,proof);
-          const ready = target && cutoverReady(db,agent,session,quiescent,false) && availableProfile(target);
+          const ready = target && availableProfile(target);
           const probe = proof.validation?.handoff ? proof.probe : proof.validation;
           return {...state,status:proof.status,originalModelProfileId:proof.original.profileId,
             canRestore:!!canRestoreModel(db,agent,session,proof,quiescent,availableProfile),
             ...(exposeValidation && probe && {validation:validationResult(db,probe,hostEpoch,target)}),
             ...(exposeHandoff && proof.validation?.handoff && {handoff:validationResult(db,proof.validation,hostEpoch,target)}),
-            ...(ready && !proof.validation && {canValidate:true,targetProfileRevision:target.revision}),
-            ...(ready && exposeHandoff && mayHandoff(db,agent,proof,hostEpoch) &&
+            ...(ready && !proof.validation && cutoverReady(db,agent,session,quiescent,false) &&
+              {canValidate:true,targetProfileRevision:target.revision}),
+            ...(ready && exposeHandoff && mayHandoff(db,agent,session,proof,hostEpoch,quiescent) &&
               {canHandoff:true,targetProfileRevision:target.revision})};
         }
         const original = cutoverReady(db,agent,session,quiescent) && originalProfile(db,agent,session);
@@ -595,8 +598,9 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
           if (agent.controlRevision!==expectedControlRevision || agent.modelProfileId!==modelProfileId ||
               !target || target.revision!==expectedProfileRevision)
             conflict('The selected model or control configuration changed.','REVISION_CONFLICT');
-          if ((handoffInput ? !mayHandoff(db,agent,proof,hostEpoch) : proof.validation) ||
-              !cutoverReady(db,agent,session,quiescent,false) || !availableProfile(target))
+          const ready = handoffInput ? mayHandoff(db,agent,session,proof,hostEpoch,quiescent)
+            : !proof.validation && cutoverReady(db,agent,session,quiescent,false);
+          if (!ready || !availableProfile(target))
             conflict('The employee is not available for an isolated model validation.');
           const validation={id:randomUUID(),hostEpoch,content,requestId:null};
           if (handoffInput) {
