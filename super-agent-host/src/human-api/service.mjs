@@ -129,10 +129,13 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
   function hostState(employee, currentActivity) {
     const agent = store.getAgent(employee.agentId);
     if (!agent) throw apiError('STORAGE_UNAVAILABLE', '员工与 Host 身份绑定缺失。');
+    const modelCutoverPending = supportsModelCutover &&
+      store.modelCutoverState(agent.tenantId,agent.agentId,false)?.status==='awaiting_source_approval';
     return { employeeId: employee.employeeId, agentId: agent.agentId, displayName: employee.name, role: employee.role,
       activity: currentActivity, operationalControl: { paused: agent.paused, pauseReason: agent.pauseReason,
         controlRevision: agent.controlRevision, recoveryBlocked: agent.recoveryBlocked, recoveryBlockReason: agent.recoveryBlockReason,
-        revocationConverging: agent.revocationConverging }, pendingAttentionCount: agent.pendingAttentionCount,
+        revocationConverging: agent.revocationConverging,
+        ...(modelCutoverPending && {modelCutoverPending:true}) }, pendingAttentionCount: agent.pendingAttentionCount,
       lastCloseReport: scheduler.lastCloseReport(agent.agentId),
       appGrants: store.listInstallations(agent.agentId).map(i => ({ installationId: i.installationId, appDefinitionId: i.appDefinitionId,
         appName: i.appDefinitionId, grantId: i.grantId, status: i.grantStatus, updatedAt: i.updatedAt })) };

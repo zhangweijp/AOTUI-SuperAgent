@@ -894,6 +894,7 @@ export interface GovernanceAgentHostState {
     recoveryBlocked: boolean;
     recoveryBlockReason?: string | null;
     revocationConverging: boolean;
+    modelCutoverPending?: true;
   };
   appGrants: AgentAppGrantStatus[];
   lastCloseReport: CloseReportSummary | null;

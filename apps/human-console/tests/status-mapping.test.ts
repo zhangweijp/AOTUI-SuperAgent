@@ -274,6 +274,9 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
     });
     expect(isExhaustedProviderRetryBlocking(paused.activity)).toBe(false);
     expect(canResumeGovernanceAgent(paused)).toBe(true);
+    expect(canResumeGovernanceAgent({
+      ...paused, operationalControl: { ...paused.operationalControl, modelCutoverPending:true },
+    })).toBe(false);
   });
 
   it('describes E_MODEL_RESPONSE_INVALID and exhausted transport interruptions accurately instead of context_blocked, and enables governance resume', () => {

@@ -342,7 +342,7 @@ export function isRecoverableModelFailureBlocking(
 }
 
 /**
- * 判定治理页是否应为该员工提供直接的「恢复运行」（`action: 'resume'`）入口：
+ * 员工未因隔离换模锁定时，治理页可在以下情况提供「恢复运行」（`action: 'resume'`）：
  * 1) 员工处于人工暂停（`operationalControl.paused === true`）；或
  * 2) 员工因 429 / 502 / 503 自动重试耗尽而停住且无下次自动重试；或
  * 3) 员工因模型响应校验失败或传输中断重试耗尽而停住且无下次自动重试。
@@ -350,6 +350,7 @@ export function isRecoverableModelFailureBlocking(
 export function canResumeGovernanceAgent(
   agent: Pick<GovernanceAgentHostState, 'operationalControl' | 'activity'>,
 ): boolean {
+  if (agent.operationalControl.modelCutoverPending === true) return false;
   return (
     agent.operationalControl.paused ||
     isExhaustedProviderRetryBlocking(agent.activity) ||

@@ -393,10 +393,12 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                     </div>
                     <p className="mt-1 text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
                       {
-                        describeBlockingReason(
-                          inspectorQuery.data.profile.activity.blockingReason,
-                          inspectorQuery.data.profile.activity.blockingDetail,
-                        ).inspectorDetail
+                        inspectorQuery.data.profile.modelCutover?.status === 'awaiting_source_approval'
+                          ? '模型正在隔离，暂不能恢复普通工作。可在下方查看当前状态。'
+                          : describeBlockingReason(
+                              inspectorQuery.data.profile.activity.blockingReason,
+                              inspectorQuery.data.profile.activity.blockingDetail,
+                            ).inspectorDetail
                       }
                     </p>
                     {inspectorQuery.data.profile.activity.blockingDetail && (

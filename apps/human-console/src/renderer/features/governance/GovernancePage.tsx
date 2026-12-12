@@ -480,6 +480,11 @@ const AgentGovernanceRow: React.FC<{
                 />
               )}
             </div>
+            {agent.operationalControl.modelCutoverPending === true && (
+              <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                模型正在隔离，暂不能恢复普通工作。请在团队档案查看状态。
+              </p>
+            )}
             {agent.activity.blockingDetail && agent.activity.blockingReason !== 'none' && (
               <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                 {agent.activity.blockingDetail}
