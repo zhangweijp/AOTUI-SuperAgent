@@ -30,8 +30,8 @@ const department = (id: string) => ({ entity_type: 'department', id });
 it('moves only the agreed Executor after real Office Worker drain, retaining targeted messages and unrelated work', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'office-executor-transfer-'));
   const dbPath = join(directory, 'office.sqlite');
-  const office = await openOfficeService({ dbPath, spaceId, launchId: 'launch', hostEpoch: 1 });
-  const db = new OfficeDb(dbPath);
+  const office = await openOfficeService({ dbPath, spaceId, launchId: 'launch', hostEpoch: 1, knowledgeEnabled: true });
+  const db = new OfficeDb(dbPath, Date.now, false, true);
   const runtime = createRuntime();
   type RpcResult<T> = { ok: true; result: T } | { ok: false; code: string; message: string };
 
@@ -102,7 +102,13 @@ it('moves only the agreed Executor after real Office Worker drain, retaining tar
       department: { departmentId: 'destination-dept', name: 'Destination', overview: '' },
       employee: { employeeId: 'target-lead', agentId: 'target-lead', name: 'Destination lead',
         departmentId: 'destination-dept', role: 'department_router', profile: '' }, binding: binding('target-lead') });
-    const [chief, source, target, staff] = await Promise.all(['chief','source-lead','target-lead','staff'].map(start));
+    const oldPosition = 'Only the original department’s current reconciliation remit.';
+    for (const [id, positionBrief] of [['writer', undefined], ['old-position', oldPosition]] as const) {
+      await office.addExecutor(rootTenant, { operationKey: 'add-' + id, binding: binding(id),
+        employee: { employeeId: id, agentId: id, role: 'executor', name: id, departmentId: 'source-dept', profile: '' },
+        ...(positionBrief && { positionBrief }) });
+    }
+    const [chief, source, target, staff, writer] = await Promise.all(['chief','source-lead','target-lead','staff','writer'].map(start));
     expect(await staff.myRole()).toMatchObject({ version: 1, content: expect.stringContaining('Supervisor: Source lead') });
 
     const plan = await createRoot(chief, 'Plan a transfer', 'source-lead');
@@ -121,6 +127,14 @@ it('moves only the agreed Executor after real Office Worker drain, retaining tar
       await source.execute({ kind: 'send_message', conversationId, observed: 0,
         input: { operationKey: 'coordinate-' + recipient, content: 'Please discuss the explicitly selected transfer plan.',
           requestAttention: true } });
+      if (recipient === 'staff') {
+        const dm = { entity_type: 'dm', id: conversationId };
+        expect(await staff.rpc('open_detail', dm, [])).toMatchObject({ ok: true, result: { ref: dm } });
+        expect(await target.rpc('open_detail', dm, [])).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+        await staff.execute({ kind: 'send_message', conversationId, observed: 0,
+          input: { operationKey: 'affected-employee-plan', content: 'Keep the original verifier until I finish the outstanding child.',
+            requestAttention: false } });
+      }
     }
     expect([...notices('staff'), ...notices('target-lead')].filter(item => item.subject_type === 'message')
       .map(item => item.employee_id)).toEqual(['staff', 'target-lead']);
@@ -130,7 +144,8 @@ it('moves only the agreed Executor after real Office Worker drain, retaining tar
     const independent = await accept(chief, await submit(target, unrelated, 'independent-submit'), 'independent-accept');
     expect((await office.readTask(rootTenant, independent.taskId)).task.status).toBe('accepted');
 
-    const accepted = await accept(chief, await submit(source, plan, 'proposed-plan', [employee('staff'), department('destination-dept')]), 'plan-accept');
+    const accepted = await accept(chief, await submit(source, plan, 'proposed-plan',
+      ['staff','writer','old-position'].map(employee).concat(department('destination-dept'))), 'plan-accept');
     const intent = { ...apply, expectedPlanRevision: accepted.revision };
     expect(() => scoped('staff', { ...intent, expectedPlanRevision: plan.revision })).toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT' }));
     expect(() => scoped('staff', intent)).toThrow(/未结任务/);
@@ -141,6 +156,29 @@ it('moves only the agreed Executor after real Office Worker drain, retaining tar
       await office.acknowledgeHandoff(item.request_id);
     }
     expect(() => scoped('staff', intent)).toThrow(/未确认释放/);
+
+    const draft = await writer.execute<{knowledgeId:string; revision:number}>({ kind: 'submit_knowledge',
+      input: { operationKey:'new-private-draft', title:'Privately reviewed work', body:'Original unpublished material.' } });
+    const returned = await source.execute({ kind: 'change_knowledge', observed:draft,
+      command: { kind:'review', operationKey:'return-private-draft', decision:'revise', feedback:'Check the proof before sharing.' } });
+    expect(returned).toMatchObject({ status:'revision_requested' });
+    await writer.release();
+    const draftState = () => db.read(() => db.get('SELECT * FROM knowledge WHERE tenant_id=? AND knowledge_id=?',rootTenant,draft.knowledgeId));
+    const beforeDraft = draftState();
+    for (const [id, reason] of [['writer', /未结.*知识稿/], ['old-position', /不能自动沿用/]] as const) {
+      const blockedIntent = { ...intent, operationKey:'reject-' + id };
+      const member = state(id);
+      expect(db.read(() => db.get('SELECT 1 FROM tasks WHERE tenant_id=? AND (assignee_id=? OR reviewer_id=?)',rootTenant,id,id))).toBeUndefined();
+      expect(() => scoped(id, blockedIntent)).toThrow(reason);
+      expect(state(id)).toEqual(member);
+      expect(db.read(() => db.receipt(rootTenant,'human',blockedIntent.operationKey))).toBeUndefined();
+    }
+    expect(draftState()).toEqual(beforeDraft);
+    expect(draftState()).toMatchObject({ published_version:null,working_body:'Original unpublished material.' });
+    expect(await target.rpc('open_detail',{ entity_type:'knowledge',id:draft.knowledgeId },[]))
+      .toMatchObject({ ok:false,code:'NOT_FOUND' });
+    expect(state('old-position').position_brief).toBe(oldPosition);
+
     const before = ['chief','staff','source-lead','target-lead'].map(state);
     const priorBinding = db.read(() => db.installation(rootTenant, 'staff'));
     const earlierTasks = db.read(() => db.all('SELECT * FROM tasks ORDER BY task_id'));
