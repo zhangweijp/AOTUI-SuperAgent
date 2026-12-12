@@ -589,7 +589,7 @@ const AgentGovernanceRow: React.FC<{
               color: grant.status === 'active' ? 'var(--state-success)' : 'var(--state-danger)',
             }}
           >
-            {grant.status === 'active' ? '有效' : grant.status}
+            {grant.status === 'active' ? '有效' : grant.status === 'revoking' ? '撤权中' : '已撤销'}
           </span>
           {grant.status === 'active' ? (
             <button
@@ -609,7 +609,7 @@ const AgentGovernanceRow: React.FC<{
               <ShieldOff className="h-3 w-3" aria-hidden="true" />
               撤权
             </button>
-          ) : (
+          ) : grant.status === 'revoked' ? (
             <button
               type="button"
               disabled={busy}
@@ -625,7 +625,7 @@ const AgentGovernanceRow: React.FC<{
             >
               恢复授权
             </button>
-          )}
+          ) : null}
         </div>
       ))}
     </div>
