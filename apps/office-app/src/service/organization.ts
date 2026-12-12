@@ -1,4 +1,4 @@
-import type { AddExecutorInput, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
+import type { AddExecutorInput, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, EditPositionBriefInput, RenameOrganizationInput, EntityRef, OfficeEmployee, OfficeOrganization, ProvisionTenantInput } from '../contracts.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 
 type Tenant = OfficeOrganization['tenant'];
@@ -115,6 +115,27 @@ export function getPositionBrief(db: OfficeDb, tenantId: string, spaceId: string
   return brief;
 }
 
+export function editPositionBrief(db: OfficeDb, tenantId: string, spaceId: string, employeeId: string, input: EditPositionBriefInput,
+  hostQuiescent: boolean) {
+  const { operationKey, expectedRevision } = input;
+  text(input.positionBrief, 'approved position brief', 2048, true);
+  requireOffice(Number.isSafeInteger(expectedRevision) && expectedRevision > 0,
+    'INVALID_INPUT', 'A current employee revision is required.');
+  requireOffice(db.chief(tenantId).space_id === spaceId, 'NOT_FOUND', 'The employee binding is unavailable.');
+  const positionBrief = input.positionBrief.trim() || null;
+  return db.operation(tenantId,HUMAN,operationKey,{kind:'edit_approved_position',employeeId,expectedRevision,positionBrief},()=>{
+    const employee=db.employee(tenantId,employeeId);
+    requireOffice(employee.space_id===spaceId && db.installation(tenantId,employeeId), 'NOT_FOUND', 'The employee binding is unavailable.');
+    requireOffice(employee.revision===expectedRevision,'REVISION_CONFLICT','岗位或普通资料已更新，请重新核对。');
+    requireOffice(hostQuiescent===true && !db.get('SELECT 1 FROM worker_launches WHERE tenant_id=? AND employee_id=? AND released_at IS NULL LIMIT 1',
+      tenantId,employeeId),'CONFLICT','请待该员工当轮和 Office 资源自然释放，无需暂停员工。');
+    if ((employee.position_brief??null)===positionBrief) return {employeeId,revision:expectedRevision};
+    db.setPositionBrief(tenantId,employeeId,positionBrief);
+    db.run('UPDATE employees SET revision=revision+1 WHERE tenant_id=? AND employee_id=?',tenantId,employeeId);
+    return {employeeId,revision:expectedRevision+1};
+  });
+}
+
 const addExecutorIntent = ({ employee, binding, positionBrief }: AddExecutorInput) =>
   ({ kind: 'add_executor', employee, ...(binding && { binding }), ...(positionBrief !== undefined && { positionBrief }) });
 
@@ -143,7 +164,7 @@ function insertStaff(db: OfficeDb, tenantId: string, spaceId: string, employee: 
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, tenantId, employee.employeeId, spaceId, employee.agentId, employee.name, employee.role,
     employee.departmentId, employee.profile, db.now());
   if (binding) db.configureInstallation(binding);
-  if (positionBrief !== undefined) db.seedPositionBrief(tenantId, employee.employeeId, positionBrief);
+  if (positionBrief !== undefined) db.setPositionBrief(tenantId, employee.employeeId, positionBrief);
 }
 
 export function addExecutor(db: OfficeDb, tenantId: string, spaceId: string, input: AddExecutorInput): OfficeEmployee {

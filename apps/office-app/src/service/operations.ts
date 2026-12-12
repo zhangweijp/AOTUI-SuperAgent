@@ -1,4 +1,4 @@
-import type { PrivateChannelSeed, AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
+import type { PrivateChannelSeed, AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, EditPositionBriefInput, RenameOrganizationInput, EntityRef, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding,
   ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { dueReminderIsCurrent, expireReminders } from './calendar.js';
 import { listChiefMessages, sendChiefMessage } from './chat.js';
@@ -13,7 +13,7 @@ import { employeeOperation, type EmployeeOperation } from './employee-operations
 import { currentKnowledgeNotice } from './knowledge.js';
 import { listOwnerPublishedKnowledge, publishCompanyKnowledge, readOwnerPublishedKnowledge, type CompanyKnowledgeReleaseInput } from './knowledge.js';
 import { transferExecutor, type TransferExecutorInput } from './executor-transfer.js';
-import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getPositionBrief, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
+import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, editPositionBrief, getOrganization, getPositionBrief, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
 import { officeSnapshot, privateMentionHome, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
   pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, workerActor,
@@ -62,6 +62,8 @@ export function officeOperations(options: OfficeServiceOptions) {
     publishCompanyKnowledge: (tenantId:string, knowledgeId:string, input:CompanyKnowledgeReleaseInput) =>
       db.write(() => publishCompanyKnowledge(db,tenantId,options.spaceId,knowledgeId,input)),
     readPositionBrief: (tenantId: string, agentId: string) => db.read(() => getPositionBrief(db, tenantId, options.spaceId, agentId)),
+    editPositionBrief: (tenantId:string, employeeId:string, input:EditPositionBriefInput, hostQuiescent:boolean) =>
+      db.write(() => editPositionBrief(db,tenantId,options.spaceId,employeeId,input,hostQuiescent)),
     configureInstallation: (binding: OfficeWorkerBinding) => db.write(() => {
       requireOffice(db.employee(binding.tenantId, binding.employeeId).space_id === options.spaceId,
         'NOT_FOUND', 'The employee binding is unavailable.');

@@ -51,12 +51,13 @@ test('the original staffing brief and optional private Memory survive restart on
   const routerBrief='ROUTER-FIELD-701: Check the provenance of the evidence and justify each conclusion.';
   const executorBrief='EXECUTOR-FIELD-802: Compare the quantities recorded in the synthetic inputs.';
   const ordinary='PROFILE-FIELD-453: An ordinary organization description, not an authority.';
-  const marked=[routerBrief,executorBrief,ordinary];
+  const changedBrief='ROUTER-FIELD-905: Report exact synthetic quantity differences.';
+  const marked=[routerBrief,changedBrief,executorBrief,ordinary];
   function verifyWire(packet, expected) {
     const sys=packet.wire.messages.filter(row=>row.role==='system').map(row=>JSON.stringify(row.content)).join('\n');
     for (const brief of marked) assert.equal(sys.split(brief).length-1,brief===expected?1:0);
     const notSystem=JSON.stringify(packet.wire.messages.filter(row=>row.role!=='system'));
-    assert.ok(!notSystem.includes(routerBrief) && !notSystem.includes(executorBrief));
+    assert.ok(![routerBrief,changedBrief,executorBrief].some(brief=>notSystem.includes(brief)));
     const mine=packet.wire.tools.map(row=>row.function.name);
     assert.ok(mine.includes('office-Home-search'));
     assert.ok(!mine.some(name=>/position|staffing/i.test(name)));
@@ -135,6 +136,13 @@ test('the original staffing brief and optional private Memory survive restart on
     await specialist.demand(title);
     assert.ok(verifyWire(await specialist.take(),routerBrief).includes(ordinary));
     verifyNoMemory(await specialist.take());
+    const change={operationKey:'owner-brief-change',expectedRevision:2,positionBrief:changedBrief};
+    const briefRoute=employee(router)+'/position-brief';
+    assert.equal((await call(employee(router))).profile.canEditPositionBrief,true);
+    await call(briefRoute,change,403,'not-the-Owner-credential');
+    await call('tenants/'+other.tenantId+'/organization/employees/'+router.employeeId+'/position-brief',change,404);
+    await call(briefRoute,change,409);
+    assert.equal((await call(employee(router))).profile.positionBrief,routerBrief);
     phase='opted-out employee assignment';
     await specialist.step('Home','create_task',packet=>({operation_key:'child',title:childTitle,brief:'Check the fixture quantities.',
       parent_task:packet.ref('Home',title),assignee:packet.ref('Home','Auditor')}),{refs:['parent_task','assignee']});
@@ -159,6 +167,44 @@ test('the original staffing brief and optional private Memory survive restart on
     assert.ok((await analyst.take()).wire.tools.some(tool=>tool.function.name==='memory-MemoryHome-write'));
     await analyst.finish();
 
+    phase='Owner changes trusted brief after verified release, without Pause or moving any grants';
+    await stop();
+    await start();
+    const originalGrants=(await governance()).find(a=>a.agentId===router.agentId).appGrants;
+    await call(briefRoute,{...change,operationKey:'stale-position',expectedRevision:1},409);
+    await call(briefRoute,{...change,operationKey:'bad-position',positionBrief:'岗'.repeat(683)},400);
+    const updated=await call(briefRoute,change);
+    assert.deepEqual(updated,{employeeId:router.employeeId,revision:3});
+    assert.deepEqual(await call(briefRoute,change),updated);
+    assert.equal((await call(briefRoute,{...change,positionBrief:routerBrief},409)).error.code,'IDEMPOTENCY_CONFLICT');
+    const updatedProfile=(await call(employee(router))).profile;
+    assert.equal(updatedProfile.positionBrief,changedBrief);
+    assert.equal(updatedProfile.bioOrInstructionsSummary,ordinary);
+    assert.ok(!JSON.stringify(await call(organization)).includes(changedBrief));
+    const changedTitle='Second verified assignment';
+    await call(prefix+'chief/messages',{operationKey:'next-office-demand',content:'Use the authorized current role on another synthetic record.'});
+    await chief.demand('Owner');
+    verifyWire(await chief.take(),null);
+    await chief.step('Home','create_task',packet=>({operation_key:'new-root',title:changedTitle,brief:'Verify this separate fixture.',
+      internal_only:true,assignee:packet.ref('Home','Specialist')}),{refs:['assignee']});
+    await chief.finish();
+    await specialist.demand(changedTitle);
+    assert.ok(verifyWire(await specialist.take(),changedBrief).includes(ordinary));
+    verifyNoMemory(await specialist.take());
+    const after=(await governance()).find(a=>a.agentId===router.agentId);
+    assert.equal(after.operationalControl.paused,false);
+    assert.deepEqual(after.appGrants,originalGrants);
+    await specialist.finish();
+
+    phase='clear trusted supplement and replay the historical receipt, without restoring old content';
+    await stop();
+    await start();
+    const cleared=await call(briefRoute,{operationKey:'clear-brief',expectedRevision:3,positionBrief:''});
+    assert.deepEqual(cleared,{employeeId:router.employeeId,revision:4});
+    assert.deepEqual(await call(briefRoute,change),updated);
+    assert.equal((await call(employee(router))).profile.positionBrief,undefined);
+    assert.equal((await call(employee(router))).profile.bioOrInstructionsSummary,ordinary);
+
     phase='restore original receipt without new grant';
     const state=(await governance()).find(agent=>agent.agentId===executor.agentId);
     await call(prefix+'governance/host/actions',{operationKey:'revoke-original-office',agentId:executor.agentId,
@@ -182,7 +228,7 @@ test('the original staffing brief and optional private Memory survive restart on
     try {
       assert.equal(office.prepare('PRAGMA user_version').get().user_version,10);
       assert.deepEqual(office.prepare('SELECT position_brief FROM employees WHERE position_brief IS NOT NULL ORDER BY name').all()
-        .map(r=>r.position_brief),[executorBrief,routerBrief]);
+        .map(r=>r.position_brief),[executorBrief]);
       assert.deepEqual(office.prepare('PRAGMA foreign_key_check').all(),[]);
       assert.ok(journal.prepare('SELECT instructions FROM agents').all().every(row=>marked.every(text=>!row.instructions.includes(text))));
       for(const [scope,key,staff,ids] of [

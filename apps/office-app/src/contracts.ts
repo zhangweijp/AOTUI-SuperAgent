@@ -73,6 +73,12 @@ export interface EditCompanyInput {
   overview: string;
 }
 
+export interface EditPositionBriefInput {
+  operationKey: string;
+  expectedRevision: number;
+  positionBrief: string;
+}
+
 export interface RenameOrganizationInput {
   operationKey: string;
   expectedRevision: number;

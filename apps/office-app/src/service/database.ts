@@ -168,7 +168,7 @@ export class OfficeDb {
     this.database.pragma('user_version = ' + Math.max(current,version));
   }
 
-  seedPositionBrief(tenantId: string, employeeId: string, brief: string): void {
+  setPositionBrief(tenantId: string, employeeId: string, brief: string | null): void {
     this.ensureAdditiveColumn('employees','position_brief',STAFFING_POSITION_SCHEMA_VERSION,STAFFING_POSITION_MIGRATION);
     this.run('UPDATE employees SET position_brief = ? WHERE tenant_id = ? AND employee_id = ?', brief, tenantId, employeeId);
   }

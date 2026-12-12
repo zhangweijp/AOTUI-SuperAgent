@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { Worker } from 'node:worker_threads';
-import type { PrivateChannelSeed, AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, RenameOrganizationInput, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
+import type { PrivateChannelSeed, AddExecutorInput, AppReleaseProof, ChiefMessagesQuery, CreateDepartmentInput, EditCompanyInput, EditOrganizationTextInput, EditPositionBriefInput, RenameOrganizationInput, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
   OfficeWorkerLaunch, ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { OfficeError, requireOffice } from './database.js';
 import { type OfficeMethod, type OfficeOperations, type Reply, type Request, workerMethods } from './operations.js';
@@ -159,6 +159,8 @@ export async function openOfficeService(options: OfficeServiceOptions) {
       publishCompanyKnowledge: (tenantId:string, knowledgeId:string, input:CompanyKnowledgeReleaseInput) => call('publishCompanyKnowledge',tenantId,knowledgeId,input),
     }),
     readPositionBrief: (tenantId: string, agentId: string) => call('readPositionBrief', tenantId, agentId),
+    editPositionBrief: (tenantId:string, employeeId:string, input:EditPositionBriefInput, hostQuiescent:boolean) =>
+      call('editPositionBrief',tenantId,employeeId,input,hostQuiescent),
     configureInstallation: (input: OfficeWorkerBinding) => call('configureInstallation', input),
     revokeInstallation: (input: OfficeWorkerBinding) => call('revokeInstallation', input),
     restoreInstallation: (input: OfficeWorkerBinding, previousGrantId: string) => call('restoreInstallation', input, previousGrantId),

@@ -84,6 +84,8 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
     events.invalidate(tenantId,['overview','organization','governance_host']);
     return result;
   }
+  const supportsEditPositionBrief=office && Object.hasOwn(office,'editPositionBrief') &&
+    typeof office.editPositionBrief==='function' && typeof scheduler?.withQuiescentAgent==='function';
   const supportsExecutorTransfer=office && Object.hasOwn(office,'transferExecutor') &&
     typeof office.transferExecutor==='function' && typeof scheduler?.withQuiescentAgent==='function';
   const supportsCompanyKnowledgeRelease=office && ['listOwnerPublishedKnowledge','readOwnerPublishedKnowledge','publishCompanyKnowledge']
@@ -200,8 +202,26 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const positionBrief=member.active&&system.supportsStaffingPositionBrief&&await officeCall('readPositionBrief',tenantId,member.agentId);
       return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}),
           ...(initialModelControlRevision && {initialModelControlRevision}), ...(positionBrief && {positionBrief}),
-          ...(modelCutover && {modelCutover}), createdAt: member.createdAt },
+          ...(modelCutover && {modelCutover}), ...(member.active&&supportsEditPositionBrief&&{canEditPositionBrief:true}), createdAt: member.createdAt },
         ...(supportsModelCutover && {supportsModelCutover:true}), tasks: work.tasks, recentConversations: work.recentConversations, asOf: work.asOf };
+    },
+    async editPositionBrief({tenantId,employeeId}, _q, body) {
+      system.company(tenantId);
+      if (!supportsEditPositionBrief) throw apiError('NOT_FOUND','Approved position editing unavailable.');
+      const {operationKey,expectedRevision,positionBrief}=body;
+      if (Object.keys(body).some(key=>!['operationKey','expectedRevision','positionBrief'].includes(key)) ||
+          !Number.isSafeInteger(expectedRevision)||expectedRevision<1 || typeof positionBrief!=='string' ||
+          Buffer.byteLength(positionBrief)>2048 || positionBrief.includes('\0'))
+        throw apiError('VALIDATION_ERROR','Use the current employee revision and a bounded job brief.');
+      const org=await office.readOrganization(tenantId);
+      const member=org.employees.find(row=>row.active&&row.employeeId===employeeId);
+      if (!member) throw apiError('NOT_FOUND','Employee unavailable.');
+      const result=await scheduler.withQuiescentAgent(member.agentId, quiescent =>
+        officeCall('editPositionBrief',tenantId,employeeId,{operationKey,expectedRevision,positionBrief},
+          quiescent&&hasOfficeGrant(store,member.agentId)&&store.getSession(member.agentId)?.continuation==='idle'&&
+          store.listPendingCrashFacts(member.agentId,1).length===0));
+      events.invalidate(tenantId,['organization']);
+      return result;
     },
     async transferExecutor({tenantId,employeeId}, _q, body) {
       system.company(tenantId);

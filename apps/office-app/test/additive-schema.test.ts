@@ -38,7 +38,7 @@ it('acquires independent Office columns only inside commit and never erases an o
     current.write(()=>current.ensureTaskHold());
     expect(inspect(core)).toEqual({...blank,version:11,held:true});
     current=start(core);
-    current.write(()=>current.seedPositionBrief('no data required','unbound','synthetic'));
+    current.write(()=>current.setPositionBrief('no data required','unbound','synthetic'));
     expect(inspect(core)).toEqual({...blank,version:11,held:true,position:true});
     expect(()=>current.write(()=>current.ensureCompanyKnowledge())).toThrow();
     expect(inspect(core)).toEqual({...blank,version:11,held:true,position:true});
