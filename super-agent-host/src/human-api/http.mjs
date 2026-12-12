@@ -44,6 +44,8 @@ const routes = [
   ['GET','tenants/:tenantId/organization','organization'], ['GET','tenants/:tenantId/organization/employees/:employeeId','employee'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/initial-model','setInitialEmployeeModel'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/department-transfer','transferExecutor'],
+  ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover','stageModelCutover'],
+  ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover/restore','restoreModelCutover'],
   ['GET','tenants/:tenantId/organization/published-knowledge','listOwnerPublishedKnowledge'],
   ['GET','tenants/:tenantId/organization/published-knowledge/:knowledgeId','readOwnerPublishedKnowledge'],
   ['POST','tenants/:tenantId/organization/published-knowledge/:knowledgeId/company-release','publishCompanyKnowledge'],

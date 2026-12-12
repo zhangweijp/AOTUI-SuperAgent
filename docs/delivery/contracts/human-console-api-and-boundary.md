@@ -943,6 +943,10 @@ Tenant 取当前受信路径，主体只取已认证本机 Owner；跨租户、�
 - `GET .../organization/published-knowledge/:knowledgeId`，回复条目加 `{revision,body,sourceTasks,publishedAt}`；私有待审/工作稿与不存在同态，不从旧列表推断权限。
 - `POST .../organization/published-knowledge/:knowledgeId/company-release`，输入准确 `{operationKey,expectedRevision,publishedVersion}`，回执 `{knowledgeId,publishedVersion,revision,audience:"company"}`。只可批准读过的正文、版本和受众，不编辑正文、不广播、不自动推广后续版本；未知结果保留原键、目标和版本，不保存正文为浏览器草稿。明确过期要重新读，不用新版本替换原意图。
 
+**Owner 准备已用员工的隔离模型切换。** 员工详情可读 `profile.modelCutover?: {status:"available"|"awaiting_source_approval",controlRevision,modelProfileId,canRestore?}`；详情同时有独立的 `supportsModelCutover?: true`，用于已经失去当前资格却只回读旧操作；可用性来自当前 Host 与原配置，不把休眠当作已完成资源释放。
+- `POST .../organization/employees/:employeeId/model-cutover` 原参 `{operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision}`。原会话和事实保留归档，原收件配置先经旧真实接纳记录验证，在没有在飞、未知状态或未交接原责任时才建隔离后继。结果 `{agentId,modelProfileId,controlRevision,status:"awaiting_source_approval"}`。仍暂停，普通 Resume 不能给新配置打开既有内容。
+- `POST .../organization/employees/:employeeId/model-cutover/restore` 原参 `{operationKey,expectedControlRevision}`。只有当原接收配置、原会话、授予且后继未发都可证，才能显式恢复到原会话与精确原配置，仍暂停；回执 status 为 `restored`，不自动发新请求。两路原操作只读重放均不重新变更，不接受客户端声称的静默、受权或授权来源。
+
 **Owner 更正显示名称。** 仅 `OrganizationSnapshot.canRenameOrganization === true` 且目标有当前 revision 时显示入口，缺能力的旧 Host 没有写入口。仍用原部门/员工 ID；名称为去首尾空白后非空且至多 200 UTF‑8 字节的合法文本，不能带 ASCII 控制字节。这不是普通资料写入。Owner、作用域、版本与重放规则同上；刷新当前名称，不以旧回执显示旧名称。
 
 ```ts
@@ -1002,9 +1006,11 @@ export interface OrganizationSnapshot {
 
 export interface EmployeeInspectorResponse {
   /** C0 严格仅点亮 Profile / Tasks / Chat，不为 Desktop/Memory/Trace/Calendar 渲染空壳 */
+  supportsModelCutover?: true;
   profile: EmployeeProfileSummary & {
     bioOrInstructionsSummary?: string | null;
     initialModelControlRevision?: number;
+    modelCutover?: {status:'available'|'awaiting_source_approval';controlRevision:number;modelProfileId:string;canRestore?:boolean};
     positionBrief?: string;
     createdAt: IsoUtcString;
   };
