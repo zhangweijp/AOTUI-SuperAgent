@@ -688,6 +688,17 @@ export function isStaffingPositionBrief(value: unknown): value is string {
     !value.includes('\0') && new TextEncoder().encode(value).byteLength <= STAFFING_POSITION_BRIEF_MAX_BYTES;
 }
 
+export interface EditPositionBriefInput {
+  operationKey: string;
+  expectedRevision: number;
+  positionBrief: string;
+}
+
+export interface EditPositionBriefResult {
+  employeeId: string;
+  revision: number;
+}
+
 export interface StaffingOptions {
   positionBrief?: string;
   memoryEnabled?: false;
@@ -818,6 +829,7 @@ export interface EmployeeInspectorResponse {
   profile: EmployeeProfileSummary & {
     bioOrInstructionsSummary?: string | null;
     positionBrief?: string;
+    canEditPositionBrief?: true;
     profileRevision?: number;
     initialModelControlRevision?: number;
     modelCutover?: EmployeeModelCutover;
@@ -1168,6 +1180,12 @@ export interface HumanApiClient {
     employeeId: string,
     opts?: RequestOptions,
   ): Promise<EmployeeInspectorResponse>;
+  editPositionBrief?(
+    tenantId: string,
+    employeeId: string,
+    input: EditPositionBriefInput,
+    opts?: RequestOptions,
+  ): Promise<EditPositionBriefResult>;
   setInitialEmployeeModel(
     tenantId: string,
     employeeId: string,

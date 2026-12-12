@@ -21,6 +21,8 @@ import type {
   CursorPage,
   EditCompanyInput,
   EditOrganizationTextInput,
+  EditPositionBriefInput,
+  EditPositionBriefResult,
   EmployeeInspectorResponse,
   GovernanceHostSnapshot,
   GrantCleanupRoleInput,
@@ -567,6 +569,20 @@ export class LocalHumanApiClient implements HumanApiClient {
       undefined,
       opts,
     );
+  }
+
+  async editPositionBrief(
+    tenantId: string, employeeId: string,
+    { operationKey, expectedRevision, positionBrief }: EditPositionBriefInput, opts?: RequestOptions,
+  ): Promise<EditPositionBriefResult> {
+    const result = await this.requestJson<EditPositionBriefResult>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/position-brief`,
+      { operationKey, expectedRevision, positionBrief }, opts);
+    if (result?.employeeId !== employeeId || !Number.isSafeInteger(result.revision) || result.revision < 1 ||
+        (result.revision !== expectedRevision && result.revision !== expectedRevision + 1)) {
+      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '岗位说明保存结果未确认。请按原参数重试。', retryable: true });
+    }
+    return { employeeId, revision: result.revision };
   }
 
   async setInitialEmployeeModel(

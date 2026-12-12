@@ -27,6 +27,7 @@ import { ModelCutoverControl } from './ModelCutoverControl';
 import { versionedModelOptions } from './model-cutover';
 import { ExecutorTransferDialog } from './ExecutorTransferDialog';
 import type { ExecutorTransferTarget } from './executor-transfer-plan';
+import { PositionBriefEditor, type PositionBriefTarget } from './PositionBriefEditor';
 
 type OrganizationDraft = {
   tenantId: string;
@@ -71,6 +72,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const [inspectorTab, setInspectorTab] = useState<'profile' | 'tasks' | 'chat'>('profile');
   const [editor, setEditor] = useState<OrganizationDraft | null>(null);
   const [modelTarget, setModelTarget] = useState<InitialModelTarget | null>(null);
+  const [positionTarget, setPositionTarget] = useState<PositionBriefTarget | null>(null);
   const [staffingTarget, setStaffingTarget] = useState<StaffingTarget | null>(null);
   const [knowledgeTenant, setKnowledgeTenant] = useState<string | null>(null);
   const [transferTarget, setTransferTarget] = useState<ExecutorTransferTarget | null>(null);
@@ -126,6 +128,8 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
     employee?.role === 'executor' && employee.employmentStatus === 'active' && !employee.positionBrief &&
     validRevision(employee.profileRevision) && employeeDepartment && sourceRouter?.employmentStatus === 'active' &&
     chiefId && departments.some(dept => dept.departmentId !== employeeDepartment.departmentId && dept.router?.employmentStatus === 'active');
+  const canEditPosition = ready && Boolean(client?.editPositionBrief) && editableEmployee?.employeeId === activeEmployeeId &&
+    employee?.canEditPositionBrief === true;
   const currentEditorRevision = editor?.rename && !canRename ? undefined : editor?.target?.entity_type === 'department'
     ? orgQuery.isSuccess ? orgQuery.data.departments.find((d) => d.departmentId === editor.target?.id)?.revision : undefined
     : editor?.target?.entity_type === 'employee'
@@ -438,11 +442,20 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                     </div>
                   </div>
 
-                  {employee?.employeeId === activeEmployeeId && isStaffingPositionBrief(employee.positionBrief) && (
+                  {employee?.employeeId === activeEmployeeId && (canEditPosition || isStaffingPositionBrief(employee.positionBrief)) && (
                     <div className="p-4">
-                      <div className="text-[12px]" style={{ color: 'var(--text-tertiary)' }}>入职岗位说明</div>
+                      <div className="flex items-center justify-between gap-2 text-[12px]" style={{ color: 'var(--text-tertiary)' }}>
+                        <span>岗位说明（系统指令）</span>
+                        {canEditPosition && editableEmployee && (
+                          <GlassButton variant="ghost" size="sm"
+                            disabled={inspectorQuery.isFetching || Boolean(editor || modelTarget || addingHere || positionTarget)}
+                            onClick={() => setPositionTarget({ tenantId, employeeId: editableEmployee.employeeId,
+                              agentId: editableEmployee.agentId, employeeName: editableEmployee.displayName,
+                              revision: editableEmployee.revision, brief: employee.positionBrief ?? '' })}>编辑岗位说明</GlassButton>
+                        )}
+                      </div>
                       <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                        {employee.positionBrief}
+                        {employee.positionBrief || '尚无补充说明。'}
                       </p>
                     </div>
                   )}
@@ -596,6 +609,13 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
           visible={modelTarget.tenantId === tenantId && modelTarget.employeeId === activeEmployeeId}
           currentControlRevision={employee?.employeeId === modelTarget.employeeId ? modelControlRevision : undefined}
           onClose={() => setModelTarget(current => current === modelTarget ? null : current)} />
+      )}
+      {positionTarget && (
+        <PositionBriefEditor target={positionTarget}
+          visible={positionTarget.tenantId === tenantId && positionTarget.employeeId === activeEmployeeId}
+          currentRevision={canEditPosition && editableEmployee && positionTarget.agentId === editableEmployee.agentId
+            ? editableEmployee.revision : undefined}
+          onClose={() => setPositionTarget(null)} />
       )}
       {editor && (
         <OrganizationTextEditor
