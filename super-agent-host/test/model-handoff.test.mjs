@@ -34,11 +34,15 @@ const listen = async server => {
   return 'http://127.0.0.1:' + server.address().port;
 };
 
-test('a real paused Chief hands off only the one explicitly approved Office task excerpt and its one selected source', { timeout: 65000 }, async t => {
+for (const scenario of ['answered', 'limits-changed-in-queue', 'partial']) {
+  test('Owner-approved read-only Office handoff: ' + scenario, { timeout: 65000 }, t => exerciseHandoff(t, scenario));
+}
+
+async function exerciseHandoff(t, scenario) {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'aotui-model-handoff-')));
   const root = join(parent, 'space'), descriptor = join(parent, 'endpoint.json');
   const launcher = fileURLToPath(new URL('../src/desktop-launch.mjs', import.meta.url));
-  const model = scriptedActors(), { chief, router } = model;
+  const model = scriptedActors({ additionalActors: ['Hold1','Hold2'] }), { chief, router } = model;
   const packets = [];
   const target = createServer(async (req, res) => {
     const parts = [];
@@ -49,7 +53,7 @@ test('a real paused Chief hands off only the one explicitly approved Office task
       object: 'chat.completion.chunk', model: 'handoff-model', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n';
     res.writeHead(200, { 'content-type': 'text/event-stream' }).end(frame({
       role: 'assistant', content: packets.length === 1 ? probeAnswer : handoffAnswer,
-    }, null) + frame({}, 'stop') + 'data: [DONE]\n\n');
+    }, null) + frame({}, scenario === 'partial' ? 'length' : 'stop') + 'data: [DONE]\n\n');
   });
   const [oldURL, targetURL] = await Promise.all([listen(model.server), listen(target)]);
   let child, exit, api, stderr = '', stage = 'launcher';
@@ -165,6 +169,64 @@ test('a real paused Chief hands off only the one explicitly approved Office task
     const expectedControlRevision = staged.controlRevision;
     const modelIntent = { expectedControlRevision, ...targetBinding };
     const queued = { agentId: employee.agentId, modelProfileId: alternative.profileId, controlRevision: expectedControlRevision, status: 'queued' };
+    const baseLimits = { profileId: alternative.profileId, configurationRevision: alternative.configurationRevision,
+      providerId: 'compatible', baseURL: alternative.baseURL, modelId: alternative.modelId,
+      contextWindow: 2200, maxInputTokens: 1500, maxOutputTokens: 196, validUntilMs: Date.now() + 3600000,
+      wirePolicy: 'compatible-chat-utf8-total-v1' };
+    const setLimits = async limits => {
+      const file = join(root, 'model-handoff-limits.json');
+      await writeFile(file + '.fixture', JSON.stringify(limits), { mode: 0o600, flag: 'wx' });
+      await rename(file + '.fixture', file);
+    };
+    if (scenario !== 'answered') {
+      // No probe, no evidence selected. Keep the actual permits occupied until
+      // after commit to separate the final-wire check from preview and admission.
+      stage = scenario;
+      await setLimits(baseLimits);
+      const input = { ...modelIntent, operationKey: 'one-task', task: selected(expectedSource, primaryExcerpt) };
+      const preview = await api(route + '/handoff/preview', input);
+      assert.deepEqual(JSON.parse(preview.content), { task: input.task });
+      const intent = { ...input, approval: preview.approval };
+      const changing = scenario === 'limits-changed-in-queue';
+      const holders = changing ? ['Hold1', 'Hold2'] : [];
+      for (const name of holders) {
+        const { tenantId } = await api('companies', { ...seed, operationKey: name, employeeNames: { ...seed.employeeNames, chief: name } });
+        await api('tenants/' + tenantId + '/chief/messages', { operationKey: 'hold', content: 'Hold one ordinary permit.' });
+        await model.actor(name).take();
+      }
+      assert.deepEqual(await api(route + '/handoff', intent), queued);
+      if (changing) {
+        assert.deepEqual((await status()).handoff, { status: 'queued' });
+        // Still fits; a different approved budget must nevertheless block the old request.
+        await setLimits({ ...baseLimits, maxInputTokens: baseLimits.maxInputTokens + 1 });
+        for (const name of holders) await model.actor(name).finish();
+      }
+      const expected = { status: changing ? 'not-sent' : 'sent-unconfirmed' };
+      await until(status, s => s?.handoff?.status === expected.status);
+      await until(() => api(governance), view => view.capacity.activeRuns === 0);
+      assert.deepEqual((await status()).handoff, expected);
+      assert.equal((await status()).validation, undefined);
+      assert.deepEqual(await detail(primaryId), primaryBefore);
+      await control('resume', 'still-isolated', expectedControlRevision, 409);
+      await stop();
+      await start();
+      assert.deepEqual(await api(route + '/handoff', intent), queued);
+      await api(route + '/handoff', { ...intent, operationKey: 'another-attempt' }, 409);
+      assert.deepEqual((await status()).handoff, expected);
+      await delay(500);
+      await stop();
+      assert.equal(packets.length, changing ? 0 : 1);
+      if (!changing) assert.equal(JSON.parse(packets[0].raw).messages[1].content, preview.content);
+      ledger(db => {
+        const requests = db.prepare('SELECT requestId,status FROM modelRequests WHERE modelProfileId=?').all(alternative.profileId);
+        assert.deepEqual(requests.map(row => row.status), changing ? [] : ['interrupted']);
+        for (const { requestId } of requests) {
+          for (const table of ['operations', 'interactionUnits', 'requestMembers'])
+            assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table + ' WHERE requestId=?').get(requestId).n, 0);
+        }
+      });
+      return;
+    }
     assert.deepEqual(await api(route + '/validate', { ...modelIntent, operationKey: 'separate-probe', content: probeText }), queued);
     await until(status, s => s?.validation?.status === 'answered');
     await until(() => api(governance), view => view.capacity.activeRuns === 0);
@@ -185,15 +247,6 @@ test('a real paused Chief hands off only the one explicitly approved Office task
     await api(previewURL, previewInput, 409);
     assert.equal(packets.length, 1);
     assert.equal((await status()).handoff, undefined);
-    const baseLimits = { profileId: alternative.profileId, configurationRevision: alternative.configurationRevision,
-      providerId: 'compatible', baseURL: alternative.baseURL, modelId: alternative.modelId,
-      contextWindow: 2200, maxInputTokens: 1500, maxOutputTokens: 196, validUntilMs: Date.now() + 3600000,
-      wirePolicy: 'compatible-chat-utf8-total-v1' };
-    const setLimits = async limits => {
-      const file = join(root, 'model-handoff-limits.json');
-      await writeFile(file + '.fixture', JSON.stringify(limits), { mode: 0o600, flag: 'wx' });
-      await rename(file + '.fixture', file);
-    };
     await setLimits(baseLimits);
     await until(status, s => s?.canHandoff === true);
     await api(sourceURL, undefined, 403, 'wrong-owner-token');
@@ -331,4 +384,4 @@ test('a real paused Chief hands off only the one explicitly approved Office task
       await rm(parent, { recursive: true, force: true });
     }
   }
-});
+}
