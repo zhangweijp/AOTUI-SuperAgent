@@ -795,6 +795,36 @@ it.each(['root', 'child'] as const)('keeps %s responsibility when a replacement 
     } finally { next.turn.release(); }
   }), 25_000);
 
+it('can retire a cancelled invitation even if Host lost the acceptance callback, never as a positive publication',
+  () => withOfficeRuntime(async (runtime, office, dbPath) => {
+    const chief = await startActor(runtime, office, chiefRoute);
+    const outgoing = await startActor(runtime, office, routerRoute);
+    const incoming = await startActor(runtime, office, executorRoute);
+    const title = 'Withdrawn role change';
+    const taskId = await createTask(chief, title, { internal_only: true,
+      assignee: { entity_type: 'employee', id: routerRoute.employeeId },
+      handoff_to: { entity_type: 'employee', id: executorRoute.employeeId } });
+    await openTask(outgoing, taskId);
+    await taskAction(outgoing, 'submit_handoff', title, { operation_key: 'proposal', body: 'Withdrawn business notes.' });
+    const notice = async () => (await office.listPendingAttentions()).find(row => row.employeeId === executorRoute.employeeId);
+    await expect.poll(notice, { timeout: 5000 }).toBeDefined();
+    const { requestId } = (await notice())!;
+    const proof = () => office.readPublishedAttention({ bindingId: incoming.bindingId,
+      runtimeInstanceId: incoming.app.instanceId, requestIds: [requestId] });
+    expect(await proof()).toMatchObject({ requestIds: [] });
+    expect((await proof())?.supersededHandoffRequestIds).toBeUndefined();
+    await openTask(chief, taskId);
+    await taskAction(chief, 'cancel_task', title, { operation_key: 'cancel-change',
+      reason: 'The proposed position is no longer available.', external_effects: 'none' });
+    expect(await notice()).toBeUndefined();
+    expect(await proof()).toMatchObject({ requestIds: [], supersededHandoffRequestIds: [requestId] });
+    const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    try {
+      expect(db.prepare('SELECT accepted_at, handed_off_at FROM outbox WHERE request_id = ?').get(requestId))
+        .toEqual({ accepted_at: null, handed_off_at: null });
+    } finally { db.close(); }
+  }), 20_000);
+
 it('exchanges same-department roles only after a private, current handoff is acknowledged and accepted',
   () => withOfficeRuntime(async (runtime, office, dbPath) => {
     const tenant = 'test';

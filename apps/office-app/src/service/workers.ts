@@ -207,9 +207,11 @@ export function readPublishedAttention(db: OfficeDb, options: OfficeServiceOptio
   const superseded = hasHandoffs ? `(o.handed_off_at IS NULL AND ${supersededRouterHandoffNoticeSql})` : '0';
   const requestIds: string[] = [], supersededHandoffRequestIds: string[] = [];
   for (const id of new Set(filter.requestIds)) {
-    const fact = db.get<{ current: number; superseded: number }>(`SELECT ${current} AS current, ${superseded} AS superseded
+    // A Host crash can lose the acceptance callback. An obsolete invitation is still provably
+    // obsolete, but without that callback it must never be claimed as positive publication.
+    const fact = db.get<{ current: number; superseded: number }>(`SELECT (o.accepted_at IS NOT NULL AND ${current}) AS current, ${superseded} AS superseded
       FROM outbox o WHERE o.request_id = ? AND o.tenant_id = ? AND o.employee_id = ? AND o.installation_id = ?
-      AND o.incarnation_id = ? AND o.grant_id = ? AND o.home_projection_seq <= ? AND o.accepted_at IS NOT NULL`,
+      AND o.incarnation_id = ? AND o.grant_id = ? AND o.home_projection_seq <= ?`,
     id, publication.tenant_id, publication.employee_id, publication.installation_id, publication.incarnation_id,
     publication.grant_id, publication.last_published_seq);
     if (fact?.current) requestIds.push(id);
