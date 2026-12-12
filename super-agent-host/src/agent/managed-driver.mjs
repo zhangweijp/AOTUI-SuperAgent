@@ -34,6 +34,7 @@ function sameAttempt(a, b) {
     a?.inputDigest === b?.inputDigest && a?.run?.runId === b?.run?.runId && a?.run?.permitId === b?.run?.permitId &&
     a?.purpose === b?.purpose && a?.mode === b?.mode;
 }
+const isolatedSystem = 'One isolated model validation. Answer only the new text. No tools or prior work are available.';
 const attentionPrefix = 'Host Attention. Inspect the current authorized application for this request. ';
 const settledAttentionPrefix = 'Earlier delivered Attention, retained as history rather than a current demand:\n';
 function noteText(member) {
@@ -81,7 +82,7 @@ function manifestMessages(store, agentId, session, checkpoint) {
 
 /** Host-owned journal, history and Note source attached to the public managed Driver. */
 export function createManagedDriver({ store, agent, sources, llm, positionBrief = null, acquireRunPermit, prepareRun, onWorkChanged, onHandoff,
-  onRunFailure, maxWaitMs = 500, selectAttention, resolveOfficeCoverage, resolveAttentionCoverage = resolveOfficeCoverage, resolveToolBinding, budgetRecovery }) {
+  onRunFailure, maxWaitMs = 500, selectAttention, resolveOfficeCoverage, resolveAttentionCoverage = resolveOfficeCoverage, resolveToolBinding, budgetRecovery, validation }) {
   requireFact(typeof AgentDriver.prototype.closeAndDrain === 'function', 'HOST_DRIVER_CONTRACT_UNAVAILABLE', 'The installed Driver must support managed execution.');
   requireFact(llm?.credentialMode === 'explicit', 'HOST_MODEL_CONFIGURATION', 'The Host requires an explicit model credential and endpoint.');
   const { agentId } = agent;
@@ -90,13 +91,16 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
   const profile = store.getModelProfile(agent.modelProfileId);
   requireFact(profile && profile.providerId === llm.provider.id && profile.modelId === llm.model &&
     profile.baseURL.replace(/\/$/, '') === llm.provider.baseURL.replace(/\/$/, ''), 'HOST_MODEL_CONFIGURATION', 'The current model profile does not match the Driver.');
+  requireFact(!validation || !sources.length && positionBrief===null && profile.providerId==='compatible' &&
+    !llm.provider.headers && llm.modelCapabilities?.toolCall===false, 'HOST_ISOLATION_FAILED', 'Validation cannot use business sources.');
 
   const hostCaptures = new WeakMap(), externalCaptures = new WeakMap(), externalContexts = new WeakMap(), notes = new WeakMap();
   const requests = new Map(), observers = new Set(), runs = new Map(), summaryInputs = new WeakMap();
 
   function live(snapshot) {
     const current = store.getAgent(agentId), model = current && store.getModelProfile(current.modelProfileId);
-    requireFact(current?.enabled && !current.paused && !current.recoveryBlocked && current.controlRevision === agent.controlRevision &&
+    const validControl=validation ? store.getModelValidation(agentId)?.id===validation.id : !current?.paused;
+    requireFact(current?.enabled && validControl && !current.recoveryBlocked && current.controlRevision === agent.controlRevision &&
       model?.profileId === profile.profileId && model.revision === profile.revision, 'HOST_CONTROL_CHANGED', 'The current Agent or model authorization changed.');
     const session = store.getSession(agentId);
     requireFact(session && (!snapshot || session.sessionId === snapshot.sessionId && session.publicationSeq === snapshot.publicationSeq &&
@@ -112,6 +116,14 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
       signal?.throwIfAborted();
       const session = live();
       const captureRef = Object.freeze({}), rows = [];
+      if (validation) {
+        const snapshot={sessionId:session.sessionId,publicationSeq:session.publicationSeq,attention:[],recovery:[],captureRef};
+        hostCaptures.set(captureRef,snapshot);
+        const messages=[{role:'system',region:'static',timestamp:0,content:isolatedSystem},
+          {role:'user',region:'session',timestamp:1,content:validation.content}];
+        return {messages,tools:{},sidecar:{captureRef,messages:messages.map((_,index)=>({index,proof:Object.freeze({}),retention:'protected'})),
+          isCurrent() {try {live(snapshot);return true;} catch {return false;}}}};
+      }
       const instructions = agent.instructions?.trim() || 'Work from your current authorized applications and committed session history.';
       const interaction = 'Your final reply stays in this Agent session. Use the current app to send a message or commit shared work, and check its receipt.';
       const position = positionBrief === null ? '' : '\n\nOwner 批准的岗位工作说明（仅在现有权限内有效）：\n' + positionBrief;
@@ -208,6 +220,15 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
         requireFact(hash(wire.encodedBody) === attempt.inputDigest && wire.inputBytes === Buffer.byteLength(wire.encodedBody),
           'HOST_WIRE_MISMATCH', 'The actual bytes do not match the transport attempt.');
         const captures = wire.inputCaptures;
+        if (validation) {
+          const body=JSON.parse(wire.encodedBody), messages=body.messages;
+          requireFact(attempt.purpose==='business'&&attempt.mode==='normal'&&attempt.attemptOrdinal===1&&
+            captures.length===1&&wire.sources.length===2&&wire.sources.every(s=>s.captureRef===captures[0])&&
+            body.model===profile.modelId&&Array.isArray(messages)&&messages.length===2&&
+            messages.every((m,i)=>Object.keys(m).length===2&&m.role===(i===0?'system':'user')&&m.content===(i===0?isolatedSystem:validation.content))&&
+            Object.keys(body).every(k=>['model','temperature','messages','stream','stream_options','max_tokens'].includes(k)),
+            'HOST_ISOLATION_FAILED','The actual validation request would include data beyond the confirmed new text.');
+        }
         const snapshot = captures.map(ref => hostCaptures.get(ref)).find(Boolean);
         requireFact(snapshot || attempt.purpose === 'compaction', 'HOST_SESSION_UNVERIFIED', 'Business input lacks its original Host capture.');
         const summarySample = attempt.purpose === 'compaction' && wire.sources.length === 1 && summaryInputs.get(wire.sources[0].proof);
@@ -216,6 +237,7 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
         const sampled = snapshot ?? summarySample ?? actual.session;
         const check = () => {
           signal.throwIfAborted(); live(sampled);
+          if (validation) requireFact(validation.checkRecipient(), 'HOST_CONTROL_CHANGED','The isolated model recipient or credential changed.');
           for (const ref of captures) if (!hostCaptures.has(ref)) verifySource(ref, wire.sources);
         };
         check();
@@ -230,7 +252,8 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
             const c = store.armModelAttempt({ agentId, requestId: attempt.requestCorrelation, runId: attempt.run.runId,
               permitId: attempt.run.permitId, attemptOrdinal: attempt.attemptOrdinal, purpose: attempt.purpose, mode: attempt.mode,
               inputDigest: attempt.inputDigest, inputBytes: wire.inputBytes, attentionIds: context.submitted.map(row => row.attentionId),
-              controlRevision: agent.controlRevision, profileRevision: profile.revision, sessionId: sampled.sessionId, publicationSeq: sampled.publicationSeq, checkpointId: sampled.checkpointId ?? null });
+              controlRevision: agent.controlRevision, profileRevision: profile.revision, sessionId: sampled.sessionId, publicationSeq: sampled.publicationSeq, checkpointId: sampled.checkpointId ?? null,
+              ...(validation&&{validationId:validation.id}) });
             requireFact(c.recordRef, 'HOST_C_UNCONFIRMED', 'The actual transport has no durable permit.');
             requests.set(attempt.requestCorrelation, context);
             return { status: 'armed', authorizationRef: c.recordRef };
@@ -416,7 +439,11 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
     return { snapshot, through, payload, anchors };
   }
 
-  const recovery = budgetRecovery ?? {
+  const noValidationRecovery=()=>reject('HOST_ISOLATION_FAILED','Isolated validation cannot recover or retry with other input.');
+  const recovery = validation ? {
+    choose:()=>({kind:'no_progress',issue:noValidationRecovery().issue}),
+    rebuildPresentation:noValidationRecovery,compactHistory:noValidationRecovery,
+  } : budgetRecovery ?? {
     choose({ run, normalAttempt, reason }) {
       if (reason === 'source-presentation-rebuild')
         return sources.some(s => typeof s.resetStaticPresentation === 'function') ? { kind: 'presentation_rebuild', hint: {} } :

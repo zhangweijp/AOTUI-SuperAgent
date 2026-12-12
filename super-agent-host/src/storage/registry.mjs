@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hashValue } from './files.mjs';
+import { modelEndpoint } from '../model/profiles.mjs';
 import {
   conflict,
   endpoint,
@@ -86,6 +87,37 @@ const profileDigest = profile => profile && hashValue([profile.profileId,profile
 const readProfile = (db, profileId) => db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(profileId);
 const sessionDigest = s => hashValue([s.sessionId,s.agentId,s.continuation,s.sourceRequestId,s.publicationSeq,s.activeCheckpointId,s.modelCutover]);
 const grantDigest = (db, agentId) => hashValue(db.prepare(installQuery+' AND i.agentId=? ORDER BY i.installationId').all(agentId));
+
+function validationProfile(db, agent, proof) {
+  if (proof?.status !== 'awaiting_source_approval' || !agent?.enabled || !agent.paused ||
+      agent.recoveryBlocked || agent.revocationConverging || proof.controlRevision !== agent.controlRevision ||
+      proof.targetProfileId !== agent.modelProfileId) return null;
+  const target = readProfile(db,agent.modelProfileId);
+  if (target?.providerId !== 'compatible' || proof.targetProfileRevision !== target.revision ||
+      proof.targetProfileDigest !== profileDigest(target)) return null;
+  try { return modelEndpoint(target.baseURL) === target.baseURL ? target : null; } catch { return null; }
+}
+
+export function modelValidationAuthorization(db, agentId, hostEpoch) {
+  const agent = getAgent(db,agentId), session = currentSession(db,agentId), proof = modelCutover(session);
+  const validation = proof?.validation;
+  if (!validation || validation.hostEpoch !== hostEpoch || validation.notSent || !validationProfile(db,agent,proof)) return null;
+  return {agent,session,proof,validation};
+}
+
+function validationResult(db, validation, hostEpoch, target) {
+  if (!validation.requestId) return {status:!target || validation.notSent || validation.hostEpoch !== hostEpoch ? 'not-sent' : 'queued'};
+  const req=db.prepare('SELECT * FROM modelRequests WHERE requestId=?').get(validation.requestId);
+  if (req?.status==='accepted') {
+    const text=JSON.parse(req.parts).map(part=>part.text).join('');
+    return {status:'answered',text};
+  }
+  const h=req&&db.prepare('SELECT body FROM runSettlements WHERE hostEpoch=? AND agentId=? AND runId=? AND permitId=?')
+    .get(req.hostEpoch,req.agentId,req.runId,req.permitId);
+  const refused=h&&JSON.parse(h.body).attempts.some(a=>a.attempt?.requestCorrelation===req.requestId&&
+    a.attempt.attemptOrdinal===1&&a.transport==='attempted'&&a.httpStatus>=300);
+  return {status:refused?'rejected':'sent-unconfirmed'};
+}
 
 function requireRunnableSession(db, agent) {
   const current = currentSession(db, agent.agentId);
@@ -261,7 +293,7 @@ function getProvisioning(db, principalId, operationKey) {
   };
 }
 
-export function registryMethods({ read, write }) {
+export function registryMethods({ read, write, finish, hostEpoch }) {
   return {
     putModelProfile(input, sameCredentialAs = null) {
       const {
@@ -468,15 +500,20 @@ export function registryMethods({ read, write }) {
         });
       });
     },
-    modelCutoverState(tenantId, agentId, quiescent, availableProfile = () => false) {
+    modelCutoverState(tenantId, agentId, quiescent, availableProfile = () => false, exposeValidation = false) {
       return read(db => {
         const agent = getAgent(db,agentId);
         if (!agent || agent.tenantId !== tenantId) return null;
         const session = currentSession(db,agentId), proof = modelCutover(session);
         const state = {controlRevision:agent.controlRevision,modelProfileId:agent.modelProfileId};
-        if (proof?.status === 'awaiting_source_approval')
+        if (proof?.status === 'awaiting_source_approval') {
+          const target=exposeValidation&&validationProfile(db,agent,proof);
           return {...state,status:proof.status,originalModelProfileId:proof.original.profileId,
-            canRestore:!!canRestoreModel(db,agent,session,proof,quiescent,availableProfile)};
+            canRestore:!!canRestoreModel(db,agent,session,proof,quiescent,availableProfile),
+            ...(exposeValidation&&proof.validation&&{validation:validationResult(db,proof.validation,hostEpoch,target)}),
+            ...(!proof.validation&&target&&cutoverReady(db,agent,session,quiescent,false)&&availableProfile(target)&&
+              {canValidate:true,targetProfileRevision:target.revision})};
+        }
         const original = cutoverReady(db,agent,session,quiescent) && originalProfile(db,agent,session);
         return original && availableProfile(original) ? {...state,status:'available'} : null;
       });
@@ -511,6 +548,49 @@ export function registryMethods({ read, write }) {
           modelControlFact(db,{scope,operationKey,agentId,kind:'stage_model_cutover'});
           return {agentId,modelProfileId,controlRevision,status};
         });
+      });
+    },
+    validateModelCutover({tenantId,agentId,operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision,content}, availableProfile, quiescent) {
+      [tenantId,agentId,modelProfileId].forEach(value=>id(value));
+      if (!string(content,'new validation text',2048).trim() ||
+          ![expectedControlRevision,expectedProfileRevision].every(v=>Number.isSafeInteger(v)&&v>0))
+        invalid('An explicit new text and current configuration revisions are required.');
+      return write(db=>{
+        const agent=getAgent(db,agentId);
+        if (!agent || agent.tenantId!==tenantId) unavailable();
+        const scope='validate-model-cutover:'+tenantId;
+        return managementResult(db,scope,operationKey,{agentId,expectedControlRevision,modelProfileId,expectedProfileRevision,content},()=>{
+          const session=currentSession(db,agentId), proof=modelCutover(session);
+          const target=validationProfile(db,agent,proof);
+          if (agent.controlRevision!==expectedControlRevision || agent.modelProfileId!==modelProfileId ||
+              !target || target.revision!==expectedProfileRevision)
+            conflict('The selected model or control configuration changed.','REVISION_CONFLICT');
+          if (proof.validation || !cutoverReady(db,agent,session,quiescent,false) || !availableProfile(target))
+            conflict('The employee is not available for an isolated model validation.');
+          const validation={id:randomUUID(),hostEpoch,content,requestId:null};
+          db.prepare('UPDATE sessions SET modelCutover=? WHERE sessionId=?').run(json({...proof,validation}),session.sessionId);
+          return {agentId,modelProfileId,controlRevision:expectedControlRevision,status:'queued'};
+        });
+      });
+    },
+    getModelValidation(agentId) {
+      return read(db=>modelValidationAuthorization(db,agentId,hostEpoch)?.validation??null);
+    },
+    claimModelValidation(agentId, validationId) {
+      return write(db=>{
+        const current=modelValidationAuthorization(db,agentId,hostEpoch);
+        if (current?.validation.id!==validationId || current.validation.claimed) return false;
+        const proof={...current.proof,validation:{...current.validation,claimed:true}};
+        db.prepare('UPDATE sessions SET modelCutover=? WHERE sessionId=?').run(json(proof),current.session.sessionId);
+        return true;
+      });
+    },
+    finishUnsentModelValidation(agentId, validationId) {
+      return finish(db=>{
+        const session=currentSession(db,agentId), proof=modelCutover(session), validation=proof?.validation;
+        if (validation?.id!==validationId || validation.hostEpoch!==hostEpoch || validation.requestId || validation.notSent) return;
+        db.prepare('UPDATE sessions SET modelCutover=? WHERE sessionId=?')
+          .run(json({...proof,validation:{...validation,notSent:true}}),session.sessionId);
       });
     },
     restoreModelCutover({tenantId,agentId,operationKey,expectedControlRevision}, availableProfile, quiescent) {

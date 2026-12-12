@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fail, hashValue } from './files.mjs';
-import { currentGrant, currentProviderRetry, currentSession, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
+import { currentGrant, currentProviderRetry, currentSession, modelValidationAuthorization, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
 import { armWorkerDispatch, checkOriginalTerminal, terminalStatus } from './runtime-receipts.mjs';
 import { conflict, id, invalid, json, pageSize, unavailable, uniqueIds } from './validation.mjs';
 
@@ -74,9 +74,12 @@ function publish(db, req, messages) {
   return { requestId: req.requestId, sessionId: req.sessionId, publicationSeq: seq };
 }
 
-function recheckRequest(db, req, epoch) {
+function recheckRequest(db, req, epoch, allowValidation = false) {
   if (!req || req.hostEpoch !== epoch) conflict('An original request in this Host generation is required.');
-  const agent = runnableAgent(db, req.agentId);
+  const isolated=allowValidation&&modelValidationAuthorization(db,req.agentId,epoch);
+  const validation=isolated&&isolated.session.sessionId===req.sessionId&&isolated.validation.requestId===req.requestId
+    ? isolated.validation : null;
+  const agent=validation?isolated.agent:runnableAgent(db,req.agentId);
   const profile = db.prepare('SELECT revision FROM modelProfiles WHERE profileId=?').get(req.modelProfileId);
   if (
     agent.controlRevision !== req.controlRevision ||
@@ -85,6 +88,7 @@ function recheckRequest(db, req, epoch) {
   ) {
     conflict('The original request authorization or model configuration has changed.');
   }
+  return validation;
 }
 
 export const maxAttentionAttempts = 3;
@@ -184,12 +188,12 @@ export function releaseCandidateAttempts(db, requestId) {
 }
 
 export function journalMethods({ read, write, finish, hostEpoch, observe }) {
-  function createRequest(db, { agentId, requestId = randomUUID(), attentionIds = [], purpose = 'business' }) {
+  function createRequest(db, { agentId, requestId = randomUUID(), attentionIds = [], purpose = 'business' }, isolated) {
     id(requestId, 'requestId');
     const candidates = uniqueIds(attentionIds, 'attentionId');
     if (!['business', 'compaction'].includes(purpose) || (purpose !== 'business' && candidates.length))
       invalid('Invalid request purpose or candidate set.');
-    const agent = runnableAgent(db, agentId);
+    const agent = isolated?.agent??runnableAgent(db,agentId);
     const session = currentSession(db, agentId);
     const provider=purpose==='business' && currentProviderRetry(db,agentId);
     if(provider && (provider.retryAt===null || provider.retryAt>Date.now())) conflict('The original provider refusal is still in effect.');
@@ -258,6 +262,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         publicationSeq,
         checkpointId = null,
         attentionIds = [],
+        validationId = null,
       } = input;
       [agentId, requestId, runId, permitId, sessionId, inputDigest].forEach((v) => id(v));
       if (
@@ -276,7 +281,12 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         if(provider && (provider.retryAt===null || provider.retryAt>Date.now() || provider.attempts+attemptOrdinal>maxAttentionAttempts))
           fail(retryLimitCode,'The original provider retry allowance is unavailable.',409);
         const session = currentSession(db, agentId);
-        const agent = runnableAgent(db, agentId);
+        const isolated=validationId&&modelValidationAuthorization(db,agentId,hostEpoch);
+        if (validationId && (isolated?.validation.id!==validationId || !isolated.validation.claimed || isolated.validation.requestId ||
+            attemptOrdinal!==1 || candidates.length || session.continuation!=='idle' || session.publicationSeq!==0 ||
+            session.sourceRequestId!==null || checkpointId!==null || purpose!=='business' || mode!=='normal'))
+          conflict('The isolated validation does not own this single send.');
+        const agent=isolated?.agent??runnableAgent(db,agentId);
         const profile = db
           .prepare('SELECT revision FROM modelProfiles WHERE profileId=?')
           .get(agent.modelProfileId);
@@ -291,7 +301,11 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         const req = original(db, requestId);
         if (!req) {
           if (attemptOrdinal !== 1) conflict('The first admitted attempt must have ordinal one.');
-          createRequest(db, { agentId, requestId, attentionIds: candidates, purpose });
+          createRequest(db, { agentId, requestId, attentionIds: candidates, purpose },isolated);
+          if (isolated) {
+            const proof={...isolated.proof,validation:{...isolated.validation,requestId}};
+            db.prepare('UPDATE sessions SET modelCutover=? WHERE sessionId=?').run(json(proof),sessionId);
+          }
           db.prepare(
             'UPDATE modelRequests SET runId=?,permitId=?,mode=?,originalPublicationSeq=?,checkpointId=? WHERE requestId=?',
           ).run(runId, permitId, mode, publicationSeq, checkpointId, requestId);
@@ -375,7 +389,11 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       ]);
       return write((db) => {
         const req = original(db, requestId);
-        recheckRequest(db, req, hostEpoch);
+        const isolated = recheckRequest(db, req, hostEpoch, true);
+        if (isolated && (finishReason!=='stop' || ops.length || covered.length || recoveryMembers.length ||
+            anchor!==null || !parts.every(p=>p.type==='text'&&typeof p.text==='string'&&Object.keys(p).length===2) ||
+            Buffer.byteLength(parts.map(p=>p.text).join(''))>8192))
+          conflict('Only a bounded, plain validation response can be accepted.');
         if (req.runId) {
           const actual = db
             .prepare('SELECT * FROM modelAttempts WHERE requestId=? ORDER BY attemptOrdinal DESC LIMIT 1')
@@ -472,7 +490,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         db.prepare(
           "UPDATE modelRequests SET status='accepted',responseDigest=?,acceptedAtMs=?,finishReason=?,parts=?,acceptedAttempt=?,anchor=? WHERE requestId=?",
         ).run(digest, Date.now(), finishReason, response, attemptOrdinal, anchorText, requestId);
-        if (req.purpose === 'business') {
+        if (req.purpose === 'business' && !isolated) {
           db.prepare('DELETE FROM providerRetryState WHERE sessionId=?').run(req.sessionId);
           db.prepare('UPDATE sessions SET sourceRequestId=?,continuation=? WHERE sessionId=?').run(
             requestId,

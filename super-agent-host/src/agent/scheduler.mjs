@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { bindRuntimeJournal } from './runtime-journal.mjs';
 import { openRouterBaseURL, readFreeModel, freeModelInputLimits } from '../model/free-openrouter.mjs';
 import { providerRefusalPolicy } from '../storage/registry.mjs';
+import { hashValue } from '../storage/files.mjs';
 
 const validCode = err => /^[A-Z][A-Z0-9_]{1,80}$/.test(err?.code) ? err.code : 'APP_UNAVAILABLE';
 const blocked = (code, message) => Object.assign(new Error(message), { code });
@@ -110,8 +111,11 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       }).finally(() => { pumping = undefined; if (dirty) wake(); });
     });
   }
-  function modelCutoverQuiescent(agentId) {
-    if (stopped || journalBlock || scopedChanges.has(agentId) || packs.has(agentId) || queue.has(agentId)) return false;
+  function modelCutoverQuiescent(agentId, allowUnsentValidation = false) {
+    const pack=packs.get(agentId), item=queue.get(agentId), validation=allowUnsentValidation&&store.getModelValidation?.(agentId);
+    if (stopped || journalBlock || scopedChanges.has(agentId) ||
+        pack&&(!validation||validation.requestId||pack.validation?.id!==validation.id) ||
+        item&&(!validation||validation.requestId||item.validationId!==validation.id)) return false;
     const agent=store.getAgent(agentId);
     return Boolean(agent?.enabled && !agent.recoveryBlocked && !agent.revocationConverging &&
       !installed(agentId).some(inst=>grantSync.has(grantKey(inst))) &&
@@ -127,7 +131,8 @@ export function createScheduler({ store, office, vault, events, root, applicatio
   function current(pack) {
     if (stopped || journalBlock || scopedChanges.has(pack.agent.agentId) || pack.sealed || packs.get(pack.agent.agentId) !== pack) return false;
     const live = store.getAgent(pack.agent.agentId);
-    return runnable(live) && live.controlRevision === pack.agent.controlRevision && live.modelProfileId === pack.agent.modelProfileId &&
+    const allowed=pack.validation ? store.getModelValidation(pack.agent.agentId)?.id===pack.validation.id : runnable(live);
+    return allowed && live.controlRevision === pack.agent.controlRevision && live.modelProfileId === pack.agent.modelProfileId &&
       store.getModelProfile(live.modelProfileId)?.revision === pack.profileRevision;
   }
   function check(pack, signal) {
@@ -200,7 +205,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     for (const pack of packs.values()) {
       const apps = pack.desktop?.listApps().filter(a => a.status !== 'registered') ?? [];
       count += apps.length;
-      if (pack.activating && !pack.sealed && !apps.some(a => a.installationId === pack.target.installationId)) count++;
+      if (!pack.validation && pack.activating && !pack.sealed && !apps.some(a => a.installationId === pack.target.installationId)) count++;
     }
     return count;
   }
@@ -211,6 +216,11 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       release() {
         if (!permits.delete(permitId)) return;
         if (pack.permit === permit) pack.permit = undefined;
+        if (pack.validation) {
+          try {store.finishUnsentModelValidation(pack.agent.agentId,pack.validation.id);}
+          finally {setImmediate(()=>closePack(pack).catch(()=>{}));}
+          return;
+        }
         const run = pack.currentRun;
         if (run?.permitId === permitId) {
           pack.currentRun = undefined;
@@ -232,6 +242,12 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     return permit;
   }
   function ticket(pack, signal) {
+    if (pack.validation) {
+      const permit=pack.initialPermit;
+      if (!current(pack)||signal.aborted||!permit) return parked();
+      pack.initialPermit=undefined;
+      return {status:'granted',permit};
+    }
     if (!current(pack) || signal.aborted || backoff(pack.agent)) {pack.parked = true; return parked();}
     const next = planFor(pack.agent,pack)?.target;
     if (!next) {pack.parked = true;return parked();}
@@ -276,27 +292,30 @@ export function createScheduler({ store, office, vault, events, root, applicatio
         item.finish(newPermit(item.pack));
         continue;
       }
-      const agent = store.getAgent(id);
-      if (!runnable(agent) || backoff(agent) || packs.has(id)) { queue.delete(id); continue; }
-      const target = planFor(agent)?.target;
-      if (!target) {queue.delete(id);continue;}
-      if (workerCount() >= maxWorkers) continue;
+      const agent = store.getAgent(id), validation=item.validationId&&store.getModelValidation(id);
+      if (packs.has(id) || (item.validationId ? validation?.id!==item.validationId||validation.claimed : !runnable(agent)||backoff(agent))) {
+        queue.delete(id);continue;
+      }
+      const target = !validation&&planFor(agent)?.target;
+      if (!validation&&!target) {queue.delete(id);continue;}
+      if (!validation&&workerCount() >= maxWorkers) continue;
       queue.delete(id);
-      const pack = {agent,target,launches:new Map(),profileRevision:store.getModelProfile(agent.modelProfileId)?.revision,activationId:randomUUID(),
+      if (validation&&!store.claimModelValidation(id,validation.id)) continue;
+      const pack = {agent,target,validation,launches:new Map(),profileRevision:store.getModelProfile(agent.modelProfileId)?.revision,activationId:randomUUID(),
         installations:new Map(),resourceIds:new Set(),lastActive:Date.now(),activating:true,abort:new AbortController()};
       packs.set(id,pack);
       pack.initialPermit = newPermit(pack);
-      pack.setup = activate(pack);
+      pack.setup = validation ? activateValidation(pack) : activate(pack);
       const guard = setTimeout(() => {
         if (!pack.sealed && pack.activating) {
-          markFailure(pack.agent,{code:'HOST_STARTUP_DEADLINE'},pack.target);
+          if (!validation) markFailure(pack.agent,{code:'HOST_STARTUP_DEADLINE'},pack.target);
           closePack(pack).catch(() => {});
         }
       },drainTimeoutMs);
       guard.unref();
       pack.setup.then(() => { pack.activating = false; if (current(pack)) dispatch(pack); }, err => {
         pack.activating = false;
-        if (!pack.sealed && !stopped) markFailure(agent,err,pack.target);
+        if (!validation&&!pack.sealed&&!stopped) markFailure(agent,err,pack.target);
         closePack(pack).catch(() => {});
       }).catch(() => {}).finally(() => {clearTimeout(guard);wake();});
     }
@@ -603,6 +622,20 @@ export function createScheduler({ store, office, vault, events, root, applicatio
           s.views.some(v => v.hasBusinessBody && v.presentation === 'body' && v.viewType === proof.viewType))) return piece;
     }
   }
+  async function activateValidation(pack) {
+    const {agent,validation}=pack;
+    const {createManagedDriver}=await import('./managed-driver.mjs');
+    check(pack);
+    const profile=store.getModelProfile(agent.modelProfileId), llm=await modelFor(agent);
+    check(pack);
+    const keyDigest=hashValue(llm.apiKey);
+    const checkRecipient=()=>profile.baseURL===llm.provider.baseURL&&profile.providerId==='compatible'&&
+      hashValue(vault.resolve(profile.credentialRef))===keyDigest;
+    pack.driver=createManagedDriver({store,agent,llm:{...llm,modelCapabilities:{toolCall:false}},sources:[],
+      validation:{...validation,checkRecipient},acquireRunPermit:signal=>ticket(pack,signal),
+      prepareRun:()=>({status:'ready'}),onWorkChanged:state=>{pack.work=state;invalidate(agent.tenantId);}});
+    pack.driver.start();
+  }
   async function activate(pack) {
     const {agent} = pack;
     if (!store.reserveRecoveryActivation(agent.agentId,pack.activationId).permitted) throw blocked('HOST_RECOVERY_BLOCKED','Previous recovery work needs inspection.');
@@ -662,7 +695,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     pack.parked = false;
     pack.triggering = true;
     Promise.resolve().then(() => { if (current(pack)) return pack.driver.trigger(); })
-      .catch(err => {if (current(pack)) markFailure(pack.agent,err,pack.target);})
+      .catch(err => {if (pack.validation) closePack(pack).catch(()=>{});else if (current(pack)) markFailure(pack.agent,err,pack.target);})
       .finally(() => {pack.triggering = false; wake();});
   }
   function seal(pack) {
@@ -751,7 +784,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
   }
   function evictForCold() {
     if (workerCount() < maxWorkers) return;
-    const first = [...queue.values()].find(item => !item.pack);
+    const first = [...queue.values()].find(item => !item.pack&&!item.validationId);
     if (!first) return;
     const position = new Map([...queue.keys()].map((id,index) => [id,index]));
     const candidates = [...packs.values()].filter(p => {
@@ -787,7 +820,12 @@ export function createScheduler({ store, office, vault, events, root, applicatio
           continue;
         }
         if (!current(pack)) { closePack(pack).catch(() => {}); continue; }
-        if (pack.activating || pack.triggering) continue;
+        if (pack.validation||pack.activating||pack.triggering) continue;
+      }
+      const validation=!pack&&!journalBlock&&agent.paused&&!freeModelsOnly&&store.getModelValidation?.(id);
+      if (validation&&!validation.claimed) {
+        if (!queue.has(id)) queue.set(id,{agentId:id,validationId:validation.id});
+        continue;
       }
       const target = !journalBlock && runnable(agent) && !backoff(agent) && planFor(agent,pack,installs)?.target;
       const eligible = !!target;
@@ -826,11 +864,11 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       blockingSince:fault?.since ?? null,nextRetryAt:fault?.retryAt ? new Date(fault.retryAt).toISOString() : null,
       pendingAttentionCount:pending,associatedTasks:[],asOf:new Date().toISOString()};
   }
-  return {wake,activity,modelCutoverQuiescent,withQuiescentAgent,
+  return {wake,activity,modelCutoverQuiescent,withQuiescentAgent,supportsIsolatedModelValidation:!freeModelsOnly,
     async start() { if (!stopped && !pulse) {pulse = setInterval(wake,1000); pulse.unref(); wake();} },
     capacity:() => ({maxConcurrentRuns,activeRuns:permits.size,queuedRuns:queue.size,maxWorkers,
       activeWorkers:[...packs.values()].reduce((n,p) => n+(p.desktop?.listApps().filter(a => a.status !== 'registered').length ?? 0),0),
-      hotIdleWorkers:[...packs.values()].filter(p => p.driver && !p.sealed && !pendingWork(p.work)).reduce((n,p) => n+p.desktop.listApps().filter(a => a.status === 'running').length,0)}),
+      hotIdleWorkers:[...packs.values()].filter(p => p.driver && !p.sealed && !pendingWork(p.work)).reduce((n,p) => n+(p.desktop?.listApps().filter(a => a.status === 'running').length??0),0)}),
     lastCloseReport(agentId) {
       let report = store.getLastDesktopCloseReport(agentId);
       if (!report) {
