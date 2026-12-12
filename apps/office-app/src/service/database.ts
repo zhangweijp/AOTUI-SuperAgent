@@ -177,6 +177,10 @@ export class OfficeDb {
     this.ensureAdditiveColumn('tasks','held',TASK_HOLD_SCHEMA_VERSION,TASK_HOLD_MIGRATION);
   }
 
+  hasTaskHold(): boolean {
+    return this.hasColumn('tasks','held');
+  }
+
   hasCompanyKnowledge(): boolean {
     return this.hasColumn('knowledge','company_version');
   }

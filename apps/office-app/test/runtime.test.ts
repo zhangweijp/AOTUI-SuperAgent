@@ -858,7 +858,7 @@ it('rejects a requirement evidence link its assignee cannot read and allows expl
   }), 25_000);
 
 it('shows only the current reviewer’s open delegation counts in the role’s Office people rows',
-  () => withOfficeRuntime(async (runtime, office) => {
+  () => withOfficeRuntime(async (runtime, office, path) => {
     const chief = await startActor(runtime, office, chiefRoute);
     const router = await startActor(runtime, office, routerRoute);
     const executor = await startActor(runtime, office, executorRoute);
@@ -866,12 +866,25 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
       departmentId: company.department.departmentId, profile: '' };
     await office.addExecutor('test', { operationKey: 'dashboard-nina', employee: nina });
     await office.configureInstallation(routeFor(nina));
+    for (const name of ['Ava','Bo','Cara','Zulu']) {
+      const employee = { ...nina, employeeId: name.toLowerCase(), agentId: name.toLowerCase(), name };
+      await office.addExecutor('test', { operationKey: 'dashboard-' + employee.employeeId, employee });
+      await office.configureInstallation(routeFor(employee));
+    }
+    const otherLead = { ...nina, employeeId: 'outside-lead', agentId: 'outside-lead', name: 'Other lead',
+      role: 'department_router' as const, departmentId: 'outside-dept' };
+    await office.addDepartment('test', { operationKey: 'dashboard-other-department',
+      department: { departmentId: otherLead.departmentId, name: 'Other department', overview: '' },
+      employee: otherLead, binding: { ...routeFor(otherLead), installationId: 'office' } });
+    const outside = { ...nina, employeeId: 'outside', agentId: 'outside', name: 'Outside Employee', departmentId: otherLead.departmentId };
+    await office.addExecutor('test', { operationKey: 'dashboard-outside-employee', employee: outside, binding: { ...routeFor(outside), installationId: 'office' } });
     const assignee = (id: string) => ({ entity_type: 'employee', id });
     const parent = (id: string) => ({ entity_type: 'task', id });
     const root = await createTask(chief, 'Open invoice work', { internal_only: true, assignee: assignee(routerRoute.employeeId) });
     const pending = await createTask(router, 'Pending current review', { parent_task: parent(root), assignee: assignee(executorRoute.employeeId) });
     const done = await createTask(router, 'Accepted invoice', { parent_task: parent(root), assignee: assignee(executorRoute.employeeId) });
     await createTask(router, 'Nina open task', { parent_task: parent(root), assignee: assignee(nina.employeeId) });
+    await createTask(router, 'Zulu has a real assignment', { parent_task: parent(root), assignee: assignee('zulu') });
     await openTask(executor, pending);
     await taskAction(executor, 'submit_work', 'Pending current review', { operation_key: 'submit-current', result: 'Ready for review.' });
     await openTask(executor, done);
@@ -894,9 +907,47 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     const chiefHome = await home(chief, 'Open tasks you delegated: 1 · Awaiting your review: 0');
     expect(person(chiefHome, 'Alex')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
     expect(person(chiefHome, 'David')).toBeUndefined();
+    const beforeHold = await home(router, 'Open tasks you delegated: 1 · Awaiting your review: 1');
+    expect(person(beforeHold, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 1');
+    expect(person(beforeHold, 'Nina')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
+    expect(beforeHold).toContain('## My delegated work (3/3)');
+    expect(beforeHold).not.toMatch(/\[Still open child under a cancelled parent\]\(delegated\[/);
+    await openTask(router, orphan); // Still a readable record, not an open assignment.
+    await openTask(router, pending);
+    await taskAction(router, 'set_hold', 'Pending current review', { operation_key: 'hold-current-review', held: true });
+    const held = await home(router, 'Awaiting your review: 0 · On hold: 1');
+    expect(person(held, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0 · On hold: 1');
+    expect(held).not.toContain('Your review: submission');
+    expect((await office.readTask('test', pending)).task.status).toBe('pending_review');
+    await taskAction(router, 'set_hold', 'Pending current review', { operation_key: 'release-current-review', held: false });
     const routerHome = await home(router, 'Open tasks you delegated: 1 · Awaiting your review: 1');
-    expect(person(routerHome, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 1');
-    expect(person(routerHome, 'Nina')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
+
+    async function searchEmployee(actor: Actor, query: string, scope: string, expected: string) {
+      expect((await invoke(await turnWithTool(actor, 'Home', 'search'), { query, scope, entity_types: ['employee'] })).success).toBe(true);
+      const state = await adopt(actor);
+      try {
+        const view = state.observation.views.find(item => item.type === 'SearchResults' && item.body.includes(expected));
+        expect(view?.body).toContain(expected);
+        return { body: view!.body,
+          ref: state.turn.inspectRef(address(state.observation, 'SearchResults', 'results[0]', expected), 'value') };
+      } finally { state.turn.release(); }
+    }
+
+    expect(routerHome).toContain('## People (5/6)');
+    expect(routerHome).toContain('Use search with scope=department and entity_types=[employee].');
+    expect(person(routerHome, 'Zulu')).toBeUndefined();
+    const persisted = new Database(path, { readonly: true });
+    persisted.pragma('busy_timeout = 3000');
+    try {
+      const rows = persisted.prepare('SELECT * FROM outbox ORDER BY request_id');
+      const beforeSearch = rows.all();
+      const found = await searchEmployee(router, 'Zulu', 'department', 'Open tasks you delegated: 1 · Awaiting your review: 0');
+      expect(found.ref).toEqual({ status: 'ready', value: assignee('zulu') });
+      expect((await searchEmployee(router, 'Outside Employee', 'all', '[Outside Employee]')).body).not.toContain('Open tasks you delegated:');
+      expect((await searchEmployee(executor, 'Zulu', 'department', '[Zulu]')).body).not.toContain('Open tasks you delegated:');
+      expect((await searchEmployee(chief, 'Alex', 'all', '[Alex]')).body).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
+      expect(rows.all()).toEqual(beforeSearch);
+    } finally { persisted.close(); }
     expect(await home(executor, '# Office · David')).not.toContain('Open tasks you delegated:');
     await releaseActor(office, chief);
 

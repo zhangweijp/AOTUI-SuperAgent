@@ -137,39 +137,50 @@ export function privateMentionHome(db: OfficeDb, actor: EmployeeRow) {
   return { items: mentions.slice(0,5).map(privateMentionItem), total: mentions.length };
 }
 
-function home(db: OfficeDb, actor: EmployeeRow) {
+const openDelegations = `t.tenant_id = ? AND t.reviewer_id = ?
+  AND t.status IN ('assigned', 'revision_requested', 'pending_review')
+  AND NOT EXISTS (SELECT 1 FROM tasks p
+    WHERE p.tenant_id = t.tenant_id AND p.task_id = t.parent_id AND p.status = 'cancelled')`;
+
+function delegationCounts(db: OfficeDb, actor: EmployeeRow) {
+  // Older Office spaces acquire held only on the first original hold write.
+  const held = db.hasTaskHold() ? 't.held' : '0';
+  return new Map(db.all<{ assigneeId: string; open: number; review: number; held: number }>(`
+    SELECT t.assignee_id AS assigneeId, COUNT(*) AS open, SUM(t.status = 'pending_review' AND NOT ${held}) AS review,
+      SUM(${held}) AS held FROM tasks t WHERE ${openDelegations} GROUP BY t.assignee_id`,
+  actor.tenant_id, actor.employee_id).map(row => [row.assigneeId, row]));
+}
+
+function withDelegationCounts(item: ResultItem, row: EmployeeRow, viewer: EmployeeRow,
+  counts: ReturnType<typeof delegationCounts> | undefined): ResultItem {
+  if (!counts || !(viewer.role === 'chief' && row.role === 'department_router' ||
+    viewer.role === 'department_router' && row.role === 'executor' && row.department_id === viewer.department_id)) return item;
+  const current = counts.get(row.employee_id);
+  return { ...item, summary: [item.summary, 'Open tasks you delegated: ' + (current?.open ?? 0),
+    'Awaiting your review: ' + (current?.review ?? 0), ...(current?.held ? ['On hold: ' + current.held] : [])].filter(Boolean).join(' · ') };
+}
+
+function home(db: OfficeDb, actor: EmployeeRow, counts: ReturnType<typeof delegationCounts> | undefined) {
   const dmRows = actorConversations(db, actor);
   const priority = priorities(db, actor);
   const taskRows = priorityFirst(actionableTasks(db, actor), priority, row => row.task_id);
   const conversations = priorityFirst(dmRows.filter(dm => dm.unread > 0 || priority.has(dm.conversation_id))
     .map(row => dmItem(db, actor, row)), priority, item => item.ref.id);
-  const delegated = db.all<TaskRow>(`SELECT * FROM tasks WHERE tenant_id = ? AND reviewer_id = ?
-    AND status NOT IN ('accepted', 'cancelled') ORDER BY updated_at DESC, task_id LIMIT 6`, actor.tenant_id, actor.employee_id);
+  const delegated = db.all<TaskRow>(`SELECT t.* FROM tasks t WHERE ${openDelegations}
+    ORDER BY t.updated_at DESC, t.task_id LIMIT 5`, actor.tenant_id, actor.employee_id);
   const employees = db.all<EmployeeRow>(`SELECT * FROM employees WHERE tenant_id = ? AND active = 1
     AND (? = 'chief' AND role = 'department_router' OR ? = 'department_router' AND role = 'executor' AND department_id IS ?
       OR ? = 'executor' AND (employee_id = ? OR role = 'department_router' AND department_id IS ?))
     ORDER BY name, employee_id`, actor.tenant_id, actor.role, actor.role, actor.department_id, actor.role, actor.employee_id, actor.department_id);
-  const assignmentCounts = actor.role === 'executor' ? null : new Map(
-    db.all<{ assigneeId: string; openCount: number; reviewCount: number }>(`
-      SELECT t.assignee_id AS assigneeId, COUNT(*) AS openCount, SUM(t.status = 'pending_review') AS reviewCount
-      FROM tasks t LEFT JOIN tasks parent ON parent.tenant_id = t.tenant_id AND parent.task_id = t.parent_id
-      WHERE t.tenant_id = ? AND t.reviewer_id = ? AND t.status IN ('assigned', 'revision_requested', 'pending_review')
-        AND (t.parent_id IS NULL OR parent.status <> 'cancelled')
-      GROUP BY t.assignee_id`, actor.tenant_id, actor.employee_id).map(row => [row.assigneeId, row]));
   const directory = employees.map(row => {
     const item = employeeItem(row);
-    if (!assignmentCounts) return item;
     const department = actor.role === 'chief' && row.department_id !== null
       ? getDepartment(db, actor.tenant_id, row.department_id) : undefined;
-    const summary = department ? teaser(department.name + ' · ' + department.overview) : item.summary;
-    const counts = assignmentCounts.get(row.employee_id);
-    return { ...item, summary: [summary,
-      'Open tasks you delegated: ' + (counts?.openCount ?? 0),
-      'Awaiting your review: ' + (counts?.reviewCount ?? 0),
-    ].filter(Boolean).join(' · ') };
+    if (department) item.summary = teaser(department.name + ' · ' + department.overview);
+    return withDelegationCounts(item, row, actor, counts);
   });
-  const delegatedTotal = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM tasks WHERE tenant_id = ? AND reviewer_id = ?
-    AND status NOT IN ('accepted', 'cancelled')`, actor.tenant_id, actor.employee_id)?.count ?? 0;
+  const delegatedTotal = db.get<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM tasks t WHERE ${openDelegations}`, actor.tenant_id, actor.employee_id)?.count ?? 0;
   const reminders = db.calendarEnabled ? ownReminders(db, actor, true) : null;
   const knowledge = db.knowledgeEnabled ? visibleKnowledge(db, actor, true) : null;
   return {
@@ -179,7 +190,7 @@ function home(db: OfficeDb, actor: EmployeeRow) {
     actorName: actor.name, role: actor.role,
     tasks: { items: taskRows.slice(0, 5).map(row => taskItem(db, actor, row, true)), total: taskRows.length },
     conversations: { items: conversations.slice(0, 5), total: conversations.length },
-    delegated: { items: delegated.slice(0, 5).map(row => taskItem(db, actor, row)), total: delegatedTotal },
+    delegated: { items: delegated.map(row => taskItem(db, actor, row)), total: delegatedTotal },
     directory: { items: directory.slice(0, 5), total: directory.length },
     canCreateTask: actor.role === 'chief' || actor.role === 'department_router' && db.all<TaskRow>(`SELECT * FROM tasks
       WHERE tenant_id = ? AND assignee_id = ? AND parent_id IS NULL AND status NOT IN ('accepted', 'cancelled')`, actor.tenant_id, actor.employee_id)
@@ -227,7 +238,7 @@ function authorizedReceipt(db: OfficeDb, actor: EmployeeRow, key: string) {
   return { state: 'committed' as const, target, revision: value.revision, reqVersion: value.reqVersion, seq: value.seq, receiptId: value.receiptId };
 }
 
-function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) {
+function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation, counts: ReturnType<typeof delegationCounts> | undefined) {
   const { input, generation, visible } = navigation;
   const principal = employeePrincipal(actor.employee_id);
   const tenantId = actor.tenant_id;
@@ -275,7 +286,7 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
       const rows = db.all<EmployeeRow>(`SELECT * FROM employees WHERE tenant_id = ? AND active = 1
         AND (? <> 'mine' OR employee_id = ?) AND (? <> 'department' OR department_id IS ?) ORDER BY name, employee_id`,
       tenantId, scope, actor.employee_id, scope, actor.department_id);
-      items.push(...rows.filter(row => matches(row.name, row.profile)).map(employeeItem));
+      items.push(...rows.filter(row => matches(row.name, row.profile)).map(row => withDelegationCounts(employeeItem(row), row, actor, counts)));
     }
     if (selected.includes('department')) {
       const rows = db.all<{ department_id: string; name: string; overview: string }>(`SELECT department_id, name, overview FROM departments
@@ -412,8 +423,9 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
 
 export function officeSnapshot(db: OfficeDb, actor: EmployeeRow, navigation: Navigation) {
   requireOffice(Array.isArray(navigation.details) && navigation.details.length <= 64, 'SNAPSHOT_CAPACITY', 'Close an open detail to inspect another.');
-  const currentHome = home(db, actor);
-  const currentSearch = navigation.search ? search(db, actor, navigation.search) : null;
+  const counts = actor.role === 'executor' ? undefined : delegationCounts(db, actor);
+  const currentHome = home(db, actor, counts);
+  const currentSearch = navigation.search ? search(db, actor, navigation.search, counts) : null;
   const channelCandidates = db.channelsEnabled && actor.role === 'chief' ? Object.fromEntries(
     [...currentHome.directory.items, ...(currentSearch?.items ?? [])].flatMap(({ ref }) => {
       const observed = ref.entity_type === 'employee' && observeChannelRouter(db, actor, ref.id);

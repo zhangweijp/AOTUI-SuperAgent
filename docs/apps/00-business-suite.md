@@ -103,7 +103,7 @@ Root（legacy staticText）：简短应用工作方式说明，英文为默认�
 
 Home 是每个 Agent 的个人工作台，按业务域显示当前需要关注的会话、任务、日程与知识待审；不另存 Inbox。每个区块显示 visible/total；若有溢出，必须同时显示剩余数量和明确的 actionable 搜索入口。触发可靠 Attention 的事项在对应区块优先呈现；超出预览容量的事项仍必须能通过 scope=actionable 的完整索引发现，不要求模型预先知道隐藏对象 ID。Home 预览不是行动索引的唯一入口。
 
-组织区域按角色提供选择对象所需的有限摘要：Chief 看部门 Overview + 负责人 Ref；Router 看本团队 Profile 摘要及 Ref；Executor 看自己、直属主管与必要部门信息。已知合适员工时直接委托，无须先搜索或打开 Profile。普通业务更新不主动唤醒全员。
+组织区域按角色提供选择对象所需的有限摘要：Chief 看部门 Overview + 负责人 Ref；Router 看本团队 Profile 摘要及 Ref；Executor 看自己、直属主管与必要部门信息。已知合适员工时直接委托，无须先搜索或打开 Profile。普通业务更新不主动唤醒全员。 Home 和员工搜索只在同一角色目录范围附加当前人作为 reviewer 的现有开放委托数；不按公司总负载、空闲或 Worker 是否运行解释。暂缓仍计入未结责任，但不计作当前可审，单列暂缓数。父任务已取消的旧子任务移出开放委托及其计数；合法取消清理、正式待交付和历史下钻仍是各自单独的事实。
 
 ~~~xml
 <view view_id="home" view_type="Home" view_name="Office · Alex" app_id="office" app_name="office" tools="search,open_detail,create_task,create_reminder,resolve_reminder,submit_knowledge">

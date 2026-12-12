@@ -312,7 +312,9 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
         ...(home.knowledge && knowledge ? renderSection('Knowledge requiring review or revision', home.knowledge, knowledge.link,
           'Use search with scope=actionable and entity_types=[knowledge].') : []),
         ...renderSection('My delegated work', home.delegated, delegated.link, 'Use search with scope=mine and entity_types=[task].'),
-        ...renderSection('People', home.directory, directory.link, 'Use search with entity_types=[employee, department].'),
+        ...renderSection('People', home.directory, directory.link, home.role === 'department_router'
+          ? 'Use search with scope=department and entity_types=[employee].'
+          : 'Use search with entity_types=[employee, department].'),
       ].join('\n') };
     })];
     if (snapshot.search) {
