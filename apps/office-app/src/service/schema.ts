@@ -460,7 +460,7 @@ CREATE TABLE router_handoff_documents (
   incoming_revision INTEGER NOT NULL CHECK (incoming_revision > 0),
   incoming_binding TEXT NOT NULL,
   body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 16384),
-  incoming_notice_id TEXT UNIQUE REFERENCES outbox(request_id),
+  incoming_notice_id TEXT UNIQUE,
   acknowledged_at INTEGER,
   applied_order INTEGER CHECK (applied_order > 0 AND acknowledged_at IS NOT NULL),
   PRIMARY KEY (tenant_id, submission_id),

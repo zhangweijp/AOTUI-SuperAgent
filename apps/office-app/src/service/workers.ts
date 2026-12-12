@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { AppReleaseProof, OfficeAttention, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding } from '../contracts.js';
 import { digest, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
+import { currentRouterHandoffNoticeSql } from './router-handoff.js';
 
 const LEASE_MS = 15_000;
 
@@ -200,9 +201,11 @@ export function readPublishedAttention(db: OfficeDb, options: OfficeServiceOptio
     WHERE l.binding_id = ? AND l.runtime_instance_id = ? AND l.space_id = ? AND l.launch_id = ? AND l.host_epoch = ?
     AND l.released_at IS NULL`, db.now(), filter.bindingId, filter.runtimeInstanceId, options.spaceId, options.launchId, options.hostEpoch);
   if (!publication) return null;
-  const requestIds = [...new Set(filter.requestIds)].filter(id => db.get(`SELECT 1 FROM outbox
+  const handoff = db.hasRouterHandoffs() ? `AND (NOT EXISTS (SELECT 1 FROM router_handoff_documents h
+    WHERE h.incoming_notice_id = o.request_id) OR ${currentRouterHandoffNoticeSql(db)})` : '';
+  const requestIds = [...new Set(filter.requestIds)].filter(id => db.get(`SELECT 1 FROM outbox o
     WHERE request_id = ? AND tenant_id = ? AND employee_id = ? AND installation_id = ? AND incarnation_id = ?
-    AND grant_id = ? AND home_projection_seq <= ? AND accepted_at IS NOT NULL`,
+    AND grant_id = ? AND home_projection_seq <= ? AND accepted_at IS NOT NULL ${handoff}`,
   id, publication.tenant_id, publication.employee_id, publication.installation_id, publication.incarnation_id,
   publication.grant_id, publication.last_published_seq));
   return { requestIds, registrationId: publication.registration_id, homeProjectionSeq: publication.last_published_seq,
@@ -227,7 +230,8 @@ export function pendingAttentions(db: OfficeDb, limit = 32, after?: OfficeAttent
       AND l.incarnation_id = i.incarnation_id AND l.grant_id = i.grant_id AND r.registration_id IS NOT NULL))
     AND (o.subject_type <> 'task' OR EXISTS (SELECT 1 FROM tasks t WHERE t.tenant_id = o.tenant_id AND t.task_id = o.subject_id
       AND (t.assignee_id = o.employee_id OR t.reviewer_id = o.employee_id OR EXISTS (SELECT 1 FROM cleanup_grants g
-        WHERE g.tenant_id = t.tenant_id AND g.task_id = t.task_id AND g.revoked_at IS NULL AND g.substitute = 'employee:' || o.employee_id))))
+        WHERE g.tenant_id = t.tenant_id AND g.task_id = t.task_id AND g.revoked_at IS NULL AND g.substitute = 'employee:' || o.employee_id)
+        OR ${currentRouterHandoffNoticeSql(db)})))
     AND (? IS NULL OR o.created_at > ? OR o.created_at = ? AND o.request_id > ?)
     ORDER BY o.created_at, o.request_id LIMIT ?`, db.now(), requestId ?? null, requestId ?? null, after?.createdAt ?? null, after?.createdAt ?? null,
   after?.createdAt ?? null, after?.requestId ?? null, limit);

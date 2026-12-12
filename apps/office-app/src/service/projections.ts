@@ -10,6 +10,7 @@ import { getDepartment, myRole, organizationDetail } from './organization.js';
 import { assertReference, deliveryReceipt, deliveryStage, getConversation, getVisibleMessage, getTask, isTerminal, openWorkSql, visibleLinks,
   type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
 import { awaitsSubmission, observation, taskCommands, taskDetail } from './tasks.js';
+import { canAcknowledgeRouterHandoff, routerHandoffCandidate, routerHandoffView } from './router-handoff.js';
 
 export interface SearchInput {
   query?: string;
@@ -71,6 +72,7 @@ function taskSignal(db: OfficeDb, actor: EmployeeRow, task: TaskRow) {
     return;
   }
   if (!isTerminal(task) && task.held) return responsible ? 'On hold' : undefined;
+  if (canAcknowledgeRouterHandoff(db, task, actor)) return 'Acknowledge handoff';
   if (task.reviewer_id === actor.employee_id && task.status === 'pending_review') return 'Review';
   if (task.assignee_id === actor.employee_id && awaitsSubmission(task.status))
     return task.status === 'revision_requested' ? 'Revise' : 'Submit';
@@ -94,6 +96,7 @@ function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow & { signal?: s
     ...(task.cleanup_status === 'cleanup_pending' ? ['cleanup pending'] : []),
     ...(needsRevision ? ['Your revision: open with `Home.open_detail` and use the latest review feedback.'] : []),
     ...(signal === 'Cleanup action' ? ['Your cleanup action: open with `Home.open_detail` to check your current responsibility.'] : []),
+    ...(signal === 'Acknowledge handoff' ? ['You are the designated successor. Open this task to read and explicitly acknowledge the current document.'] : []),
     ...(signal === 'Cleanup waiting' ? ['No cleanup action assigned to you now.'] : []),
     ...(signal === 'Check delivery' ? ['Check the original delivery status; do not resend.'] : []),
     ...(signal === 'Deliver' ? ['formal delivery requires attention. Open with `Home.open_detail` and follow the Original Owner message link.'] : []),
@@ -101,10 +104,14 @@ function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow & { signal?: s
 }
 
 function actionableTasks(db: OfficeDb, actor: EmployeeRow) {
+  const handoff = actor.role === 'executor' && db.hasRouterHandoffs() ? ` OR EXISTS (SELECT 1 FROM router_handoff_documents h
+      WHERE h.tenant_id = t.tenant_id AND h.submission_id = t.latest_submission_id
+        AND h.incoming_employee_id = ? AND h.acknowledged_at IS NULL)` : '';
   return db.all<TaskRow>(`SELECT t.* FROM tasks t WHERE t.tenant_id = ? AND
     (t.assignee_id = ? OR t.reviewer_id = ? OR EXISTS (SELECT 1 FROM cleanup_grants g
-      WHERE g.tenant_id = t.tenant_id AND g.task_id = t.task_id AND g.substitute = ? AND g.revoked_at IS NULL))
-    ORDER BY t.updated_at DESC, t.task_id`, actor.tenant_id, actor.employee_id, actor.employee_id, employeePrincipal(actor.employee_id))
+      WHERE g.tenant_id = t.tenant_id AND g.task_id = t.task_id AND g.substitute = ? AND g.revoked_at IS NULL)${handoff})
+    ORDER BY t.updated_at DESC, t.task_id`, actor.tenant_id, actor.employee_id, actor.employee_id,
+    employeePrincipal(actor.employee_id), ...(handoff ? [actor.employee_id] : []))
     .flatMap(task => {
       const signal = taskSignal(db, actor, task);
       return signal ? [{ ...task, signal }] : [];
@@ -432,8 +439,13 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
       const showChildProgress = view.task.childCounts.total > 0 && (
         actor.role === 'chief' && row.reviewer_id === actor.employee_id ||
         actor.role === 'department_router' && row.assignee_id === actor.employee_id);
+      const commands = taskCommands(db, actor, row);
+      const handoff = routerHandoffView(db, row, actor);
+      const handoffCandidate = commands.includes('submit_handoff') ? routerHandoffCandidate(db, row, actor) : undefined;
       return { kind: 'task' as const, target, view, showChildProgress,
-        observation: observation(row), commands: taskCommands(db, actor, row), canDeliver, canSubmitParent,
+        ...(handoff && { handoff: { ...handoff, incomingName: db.employee(row.tenant_id, handoff.incomingEmployeeId, false).name } }),
+        ...(handoffCandidate && { handoffCandidate: db.employee(row.tenant_id, handoffCandidate).name }),
+        observation: observation(row), commands, canDeliver, canSubmitParent,
         cleanupAction: cancellationAction(db, row, principal) ?? null,
         cancellation: cancellationDetail(db, row, principal) };
     }

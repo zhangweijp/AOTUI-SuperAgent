@@ -1,5 +1,5 @@
 import { cancellationDetail } from './cleanup.js';
-import { digest, employeePrincipal, HUMAN, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
+import { employeePrincipal, HUMAN, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 import { getTask, openWorkSql, type TaskRow } from './read-model.js';
 
 export interface RouterHandoffSelection {
@@ -33,11 +33,11 @@ interface HandoffRow {
   applied_order: number | null;
 }
 
-const missing = 'The requested handoff is unavailable.';
+const missing = '当前交接资料不可用，请重新核对任职人员及文档版本。';
 
 function binding(db: OfficeDb, employee: EmployeeRow) {
   const installation = db.installation(employee.tenant_id, employee.employee_id);
-  if (installation) return digest(JSON.stringify([installation.installation_id, installation.incarnation_id, installation.grant_id]));
+  if (installation) return JSON.stringify([installation.installation_id, installation.incarnation_id, installation.grant_id]);
 }
 
 function currentDocument(db: OfficeDb, task: TaskRow): HandoffRow | undefined {
@@ -98,6 +98,33 @@ export function notifyRouterHandoff(db: OfficeDb, task: TaskRow, employeeId: str
   const requestId = db.enqueue(task.tenant_id, employeeId, 'task', task.task_id);
   db.run('UPDATE router_handoff_documents SET incoming_notice_id = ? WHERE tenant_id = ? AND submission_id = ?',
     requestId, task.tenant_id, task.latest_submission_id);
+}
+
+export function currentRouterHandoffNoticeSql(db: OfficeDb): string {
+  if (!db.hasRouterHandoffs()) return '0';
+  return `EXISTS (
+    SELECT 1 FROM router_handoff_documents h
+    JOIN tasks plan ON plan.tenant_id = h.tenant_id AND plan.latest_submission_id = h.submission_id
+    JOIN employees predecessor ON predecessor.tenant_id = h.tenant_id AND predecessor.employee_id = h.outgoing_employee_id
+      AND predecessor.role = 'department_router' AND predecessor.active = 1 AND predecessor.department_id = h.department_id
+      AND predecessor.revision = h.outgoing_revision AND predecessor.employee_id = plan.assignee_id
+    JOIN employees successor ON successor.tenant_id = h.tenant_id AND successor.employee_id = h.incoming_employee_id
+      AND successor.role = 'executor' AND successor.active = 1 AND successor.department_id = h.department_id
+      AND successor.space_id = predecessor.space_id AND successor.revision = h.incoming_revision
+    JOIN installations old_binding ON old_binding.tenant_id = h.tenant_id AND old_binding.employee_id = predecessor.employee_id
+      AND old_binding.revoked_at IS NULL AND old_binding.installation_id = json_extract(h.outgoing_binding,'$[0]')
+      AND old_binding.incarnation_id = json_extract(h.outgoing_binding,'$[1]') AND old_binding.grant_id = json_extract(h.outgoing_binding,'$[2]')
+    JOIN installations new_binding ON new_binding.tenant_id = h.tenant_id AND new_binding.employee_id = successor.employee_id
+      AND new_binding.revoked_at IS NULL AND new_binding.installation_id = json_extract(h.incoming_binding,'$[0]')
+      AND new_binding.incarnation_id = json_extract(h.incoming_binding,'$[1]') AND new_binding.grant_id = json_extract(h.incoming_binding,'$[2]')
+    JOIN employees reviewer ON reviewer.tenant_id = h.tenant_id AND reviewer.employee_id = plan.reviewer_id
+      AND reviewer.active = 1 AND reviewer.role = 'chief' AND reviewer.space_id = predecessor.space_id
+    JOIN installations chief_binding ON chief_binding.tenant_id = h.tenant_id AND chief_binding.employee_id = reviewer.employee_id
+      AND chief_binding.revoked_at IS NULL
+    WHERE h.incoming_notice_id = o.request_id AND h.tenant_id = o.tenant_id AND h.incoming_employee_id = o.employee_id
+      AND plan.task_id = o.subject_id AND plan.status = 'pending_review' AND h.acknowledged_at IS NULL
+      ${db.hasTaskHold() ? 'AND plan.held = 0' : ''}
+  )`;
 }
 
 function visibleDocument(db: OfficeDb, task: TaskRow, actor: EmployeeRow) {
@@ -187,18 +214,18 @@ export function confirmRouterHandoff(db: OfficeDb, tenantId: string, spaceId: st
     const { members, selection } = approvedHandoff(db, tenantId, spaceId, input.taskId);
     requireOffice(Object.keys(submitted).length === Object.keys(selection).length &&
       Object.entries(selection).every(([key, value]) => submitted[key as keyof RouterHandoffSelection] === value),
-    'REVISION_CONFLICT', 'Use the exact current handoff and employee versions.');
+    'REVISION_CONFLICT', '请重新读取交接文档与两位员工的当前版本。');
     const { outgoing, incoming, departmentId, chief } = members;
     const ids = [outgoing.employee_id, incoming.employee_id] as const;
     requireOffice(hostQuiescent === true && !db.get(`SELECT 1 FROM worker_launches
       WHERE tenant_id = ? AND employee_id IN (?, ?) AND released_at IS NULL LIMIT 1`, tenantId, ...ids),
-    'CONFLICT', 'Both employees must have naturally released their current runs and Office Workers.');
+    'CONFLICT', '请等待两位员工的本轮工作自然结束，并确认他们的 Office 资源均已释放。');
     requireOffice(outgoing.position_brief == null && incoming.position_brief == null,
-      'CONFLICT', 'Clear or review both existing Owner position briefs through the trusted position entry first.');
+      'CONFLICT', '两位员工的现任岗位说明不会随交接沿用，请先通过原岗位说明入口处理。');
     requireOffice(![outgoing, incoming].some(employee => hasUnsettledResponsibilities(db, tenantId, employee)) &&
       (!db.knowledgeEnabled || !db.get(`SELECT 1 FROM knowledge
         WHERE tenant_id = ? AND department_id = ? AND status <> 'published' LIMIT 1`, tenantId, departmentId)),
-    'CONFLICT', 'Resolve both employees’ open work, cleanup, and departmental knowledge drafts first.');
+    'CONFLICT', '仍有两位员工的未结任务、清理或本部门知识稿，请先在原权限下办结。');
     requireOffice(!db.get(`SELECT 1 FROM outbox o JOIN tasks t ON t.tenant_id = o.tenant_id AND t.task_id = o.subject_id
       JOIN installations i ON i.tenant_id = o.tenant_id AND i.employee_id = o.employee_id
         AND i.installation_id = o.installation_id AND i.incarnation_id = o.incarnation_id AND i.grant_id = o.grant_id AND i.revoked_at IS NULL
@@ -206,7 +233,7 @@ export function confirmRouterHandoff(db: OfficeDb, tenantId: string, spaceId: st
         AND (t.assignee_id = o.employee_id OR t.reviewer_id = o.employee_id OR EXISTS (SELECT 1 FROM router_handoff_documents h
           WHERE h.tenant_id = t.tenant_id AND h.submission_id = t.latest_submission_id AND h.incoming_notice_id = o.request_id))
       LIMIT 1`, tenantId, ...ids),
-    'CONFLICT', 'An original task notification still needs its verified handoff.');
+    'CONFLICT', '仍有原任务通知未完成认知交接，请先等待或处理。');
 
     const applied = db.get<{ next: number }>('SELECT COALESCE(MAX(applied_order), 0) + 1 AS next FROM router_handoff_documents WHERE tenant_id = ?', tenantId)!.next;
     requireOffice(Number.isSafeInteger(applied), 'OFFICE_STORAGE_ERROR', 'The handoff application sequence is exhausted.');

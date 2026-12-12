@@ -4,8 +4,8 @@ import type { EmployeeOperation } from '../service/employee-operations.js';
 import type { OfficeSnapshot, ResultItem, SearchInput } from '../service/projections.js';
 import type { TaskCommand, TaskObservation } from '../service/tasks.js';
 import { knowledgeViews } from './knowledge-view.js';
-import { cancelSchema, createPrivateChannelSchema, createReminderSchema, createTaskSchema, editSchema, entityRef, entityRefs, holdSchema, homeSchemas, messagesSchema, reassignSchema, requirementsSchema,
-  resolveReminderSchema, reviewSchema, sendSchema, submitKnowledgeSchema, submitSchema } from './schemas.js';
+import { acknowledgeHandoffSchema, cancelSchema, createPrivateChannelSchema, createReminderSchema, createTaskSchema, editSchema, entityRef, entityRefs, holdSchema, homeSchemas, messagesSchema, reassignSchema, requirementsSchema,
+  resolveReminderSchema, reviewSchema, sendSchema, submitHandoffSchema, submitKnowledgeSchema, submitSchema } from './schemas.js';
 
 type DetailContext = { target: EntityRef; revision: number; canEdit: boolean; canOpenDm: boolean };
 type TaskContext = TaskObservation & { commands: readonly TaskCommand['kind'][]; canCancel: boolean };
@@ -199,8 +199,22 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
           ...(input.links === undefined ? {} : { links: input.links }),
         } }),
       },
+      submit_handoff: {
+        description: 'Share a versioned handoff document for the exact successor listed on this task. This does not change roles or copy private sources.',
+        enabled: ({ context }) => context.commands.includes('submit_handoff'), inputSchema: submitHandoffSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
+          kind: 'submit_handoff', operationKey: input.operation_key, body: input.body,
+        } }),
+      },
+      acknowledge_handoff: {
+        description: 'Explicitly accept the exact role handoff document you just read here as the designated successor. This does not change roles.',
+        enabled: ({ context }) => context.commands.includes('acknowledge_handoff'), inputSchema: acknowledgeHandoffSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
+          kind: 'acknowledge_handoff', operationKey: input.operation_key,
+        } }),
+      },
       review_work: {
-        description: 'Accept the currently displayed submission or request a revised result with concrete feedback.',
+        description: 'Accept the currently displayed submission or request a revised result with concrete feedback. For a private handoff, do not quote the document in ordinary feedback.',
         enabled: ({ context }) => context.commands.includes('review_work'), inputSchema: reviewSchema,
         execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
           kind: 'review_work', decision: input.decision, operationKey: input.operation_key,
@@ -427,6 +441,13 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
               ...(requirement.links.length ? [evidenceLinks(requirement.links)] : []), requirement.briefMarkdown]),
             ...view.submissions.flatMap(submission => ['## Submission v' + submission.subVersion,
               ...(submission.evidenceLinks.length ? [evidenceLinks(submission.evidenceLinks)] : []), submission.resultMarkdown]),
+            ...(detail.handoffCandidate ? ['## Designated role handoff', 'Share an approved handoff document only with ' +
+              label(detail.handoffCandidate) + ' and the Chief using the private `submit_handoff` action.'] : []),
+            ...(detail.handoff ? ['## Private role handoff v' + detail.handoff.documentVersion,
+              'Designated successor: ' + label(detail.handoff.incomingName) + '. ' + (detail.handoff.applied ?
+                'Owner applied the role change.' : detail.handoff.acknowledged ?
+                  'The successor acknowledged this version.' : 'Awaiting acknowledgment; the Chief may request revisions but cannot accept yet.'),
+              detail.handoff.body] : []),
           ];
           return { key: target.id, name: task.title, context: { ...observation, commands, canCancel: cleanupAction !== null }, body: lines.join('\n\n') };
         }));

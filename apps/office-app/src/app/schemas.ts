@@ -93,6 +93,14 @@ export const submitSchema = { type: 'object', properties: {
 },
   required: ['result', 'operation_key'], additionalProperties: false } as const;
 
+export const submitHandoffSchema = { type: 'object', properties: {
+  body: { ...markdown, description: 'Write only the approved handoff document. No copied private chat, Memory or Session content.' },
+  operation_key: operationKey,
+}, required: ['body', 'operation_key'], additionalProperties: false } as const;
+
+export const acknowledgeHandoffSchema = { type: 'object', properties: { operation_key: operationKey },
+  required: ['operation_key'], additionalProperties: false } as const;
+
 export const reviewSchema = { type: 'object', properties: {
   decision: { type: 'string', enum: ['accept', 'revise'] }, feedback: reason, operation_key: operationKey,
 }, required: ['decision', 'operation_key'], additionalProperties: false } as const;
