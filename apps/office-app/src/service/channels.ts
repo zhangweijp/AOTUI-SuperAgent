@@ -1,4 +1,5 @@
-import type { ChannelRef, PrivateChannelSeed } from '../contracts.js';
+import { randomUUID } from 'node:crypto';
+import type { ChannelRef, EntityRef, PrivateChannelSeed } from '../contracts.js';
 import { digest, employeePrincipal, OfficeError, requireOffice, text, type EmployeeRow, type OfficeDb } from './database.js';
 
 const missing = 'The requested object is unavailable.';
@@ -16,6 +17,57 @@ export type Room = RoomRow & { readFromSeq: number; displayTitle: string; descri
 
 function requireChannels(db: OfficeDb): void {
   requireOffice(db.channelsEnabled, 'NOT_FOUND', missing);
+}
+
+export interface CreatePrivateChannel {
+  title: string;
+  members: readonly EntityRef[];
+  operationKey: string;
+  observed: Readonly<Record<string, string>>;
+}
+
+export function observeChannelRouter(db: OfficeDb, actor: EmployeeRow, employeeId: string): string | undefined {
+  const router = db.get<Pick<EmployeeRow, 'agent_id' | 'department_id' | 'revision'>>(
+    `SELECT agent_id,department_id,revision FROM employees WHERE tenant_id=? AND space_id=? AND employee_id=?
+      AND role='department_router' AND active=1 AND department_id IS NOT NULL`, actor.tenant_id, actor.space_id, employeeId);
+  const binding = router && db.installation(actor.tenant_id, employeeId);
+  if (router && binding) return digest(JSON.stringify([
+    actor.tenant_id, employeeId, router.agent_id, router.department_id, router.revision,
+    binding.installation_id, binding.incarnation_id, binding.grant_id,
+  ]));
+}
+
+export function createPrivateChannel(db: OfficeDb, actor: EmployeeRow, input: CreatePrivateChannel): { channel: { entity_type: 'channel'; id: string } } {
+  requireChannels(db);
+  requireOffice(actor.role === 'chief', 'NOT_FOUND', missing);
+  const { title, members, operationKey, observed } = input;
+  text(title, 'private channel title', 240);
+  requireOffice(!/[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(title), 'INVALID_INPUT', 'Use a plain, single-line channel title.');
+  text(operationKey, 'operation key', 128);
+  requireOffice(!/[^\x21-\x7e]/u.test(operationKey), 'INVALID_INPUT', 'Choose a visible ASCII operation key.');
+  requireOffice(Array.isArray(members) && members.length >= 2 && members.length <= 8,
+    'INVALID_INPUT', 'Choose two to eight distinct department supervisors.');
+  const ids = members.map(member => {
+    requireOffice(member?.entity_type === 'employee' && Object.keys(member).length === 2, 'NOT_FOUND', missing);
+    text(member.id, 'employee ID');
+    return member.id;
+  }).sort();
+  requireOffice(new Set(ids).size === ids.length, 'INVALID_INPUT', 'Choose each department supervisor once.');
+  const { tenant_id: tenantId, employee_id: chiefId } = actor;
+  const principal = employeePrincipal(chiefId);
+  return db.operation(tenantId, principal, operationKey, { kind: 'create_private_channel', title, members: ids }, () => {
+    for (const id of ids) {
+      const current = observeChannelRouter(db, actor, id);
+      requireOffice(current && observed && Object.hasOwn(observed, id) && observed[id] === current, 'NOT_FOUND', missing);
+    }
+    const id = randomUUID();
+    db.run("INSERT INTO conversations(tenant_id,conversation_id,last_seq,updated_at,kind,title,purpose) VALUES(?,?,0,?,'channel',?,'')",
+      tenantId, id, db.now(), title);
+    const readers = [chiefId, ...ids];
+    for (const reader of readers) db.run('INSERT INTO channel_members VALUES(?,?,?,1)', tenantId, id, reader);
+    db.bumpHome(tenantId, readers);
+    return { channel: { entity_type: 'channel', id } };
+  }, { recheck: saved => { channelScope(db, tenantId, saved.channel.id, principal, 'channel'); } });
 }
 
 export function configurePrivateChannels(db: OfficeDb, spaceId: string, entries: readonly PrivateChannelSeed[]): void {

@@ -1,7 +1,7 @@
 import type { EntityRef } from '../contracts.js';
 import { createReminder, resolveReminder, type CreateReminder, type ResolveReminder } from './calendar.js';
 import { cancelTask, type CancellationInput } from './cleanup.js';
-import { channelScope, isChannelConversation, setSubscription } from './channels.js';
+import { channelScope, createPrivateChannel, isChannelConversation, setSubscription, type CreatePrivateChannel } from './channels.js';
 import { markRead, openEmployeeDm, sendAgentMessage, type AgentMessageInput } from './chat.js';
 import { employeePrincipal, type EmployeeRow, type OfficeDb, requireOffice } from './database.js';
 import { changeKnowledge, submitKnowledge, type KnowledgeCommand, type KnowledgeObservation, type SubmitKnowledge } from './knowledge.js';
@@ -11,6 +11,7 @@ import { createTask, updateTask, type NewTask, type TaskCommand, type TaskObserv
 
 export type EmployeeOperation =
   | { kind: 'create_task'; input: NewTask }
+  | { kind: 'create_private_channel'; input: CreatePrivateChannel }
   | { kind: 'create_reminder'; input: CreateReminder }
   | { kind: 'resolve_reminder'; input: ResolveReminder }
   | { kind: 'submit_knowledge'; input: SubmitKnowledge }
@@ -28,6 +29,8 @@ export function employeeOperation(db: OfficeDb, actor: EmployeeRow, operation: E
   switch (operation.kind) {
     case 'open_dm':
       return { conversationId: openEmployeeDm(db, actor, operation.employeeId) };
+    case 'create_private_channel':
+      return createPrivateChannel(db, actor, operation.input);
     case 'create_task':
       return createTask(db, actor, operation.input);
     case 'create_reminder':

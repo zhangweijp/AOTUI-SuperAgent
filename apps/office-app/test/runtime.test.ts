@@ -146,10 +146,12 @@ async function nativeTool(actor: Actor, viewType: string, name: string) {
   }
 }
 
-async function withOfficeRuntime(run: (runtime: ReturnType<typeof createRuntime>, office: OfficeService, dbPath: string) => Promise<void>) {
+async function withOfficeRuntime(run: (runtime: ReturnType<typeof createRuntime>, office: OfficeService, dbPath: string) => Promise<void>,
+  channelsEnabled?: true) {
   const root = await mkdtemp(join(tmpdir(), 'office-runtime-'));
   const dbPath = join(root, 'office.sqlite');
-  const office = await openOfficeService({ dbPath, spaceId: 'test', launchId: 'test-launch', hostEpoch: 1 });
+  const office = await openOfficeService({ dbPath, spaceId: 'test', launchId: 'test-launch', hostEpoch: 1,
+    ...(channelsEnabled && { channelsEnabled }) });
   const runtime = createRuntime();
   try {
     await office.provisionTenant(company);
@@ -1313,3 +1315,148 @@ it('coordinates a held task across departments without stopping its workers or u
     expect(result.task.originMessageRef).toEqual(beforeRoot.task.originMessageRef);
     expect(result.submissions).toMatchObject([{ submitter: { employeeId: binding.employeeId } }]);
   }), 25_000);
+
+it('lets only an enabled Chief open one empty private channel for current supervisors without moving work or waking anyone', async () => {
+  async function view(actor: Actor, type: string) {
+    const current = await observe(actor);
+    try {
+      return current.observation.views.find(frame => frame.type === type)?.body ?? '';
+    } finally { current.turn.release(); }
+  }
+  async function noCreate(actor: Actor) {
+    const current = await observe(actor);
+    try { expect(locate(current.observation, 'Home', 'create_private_channel')).toBeNull(); }
+    finally { current.turn.release(); }
+  }
+  await withOfficeRuntime(async (runtime, office) => {
+    const chief = await startActor(runtime, office, chiefRoute);
+    await noCreate(chief);
+    expect(await view(chief, 'Home')).toContain('Tasks requiring action');
+  });
+
+  await withOfficeRuntime(async (runtime, office, path) => {
+    const tenantId = chiefRoute.tenantId;
+    const initialOtherRoute = { tenantId, employeeId:'robin', agentId:'second-router', installationId:'office',
+      incarnationId:'first', grantId:'original-grant' };
+    const otherRoute = {...initialOtherRoute, grantId:'restored-grant'};
+    const inactiveRoute = {...otherRoute, employeeId:'inactive-router', agentId:'inactive-agent', grantId:'inactive-grant'};
+    for (const [route, departmentId, name] of [[initialOtherRoute,'risk','Robin'],[inactiveRoute,'another','Inactive']] as const) {
+      await office.addDepartment(tenantId, { operationKey:'department-'+departmentId,
+        department:{departmentId,name:departmentId,overview:''},
+        employee:{employeeId:route.employeeId,agentId:route.agentId,departmentId,role:'department_router',name,profile:''},binding:route });
+    }
+    for (const name of ['Beta','Delta','Echo','Fifth']) {
+      const employeeId='extra-'+name;
+      const route={...otherRoute,employeeId,agentId:employeeId+'-agent'};
+      await office.addDepartment(tenantId,{operationKey:'extra-department-'+name,
+        department:{departmentId:name,name,overview:''},
+        employee:{employeeId,agentId:route.agentId,departmentId:name,role:'department_router',name,profile:''},binding:route});
+    }
+    await office.provisionTenant({...company, tenant:{...company.tenant,tenantId:'foreign'},
+      employees:company.employees.map(e=>({...e,employeeId:'foreign-'+e.employeeId,agentId:'foreign-'+e.agentId}))});
+    const disable = new Database(path);
+    try { // No offboarding command: seed one synthetic inactive employee.
+      disable.prepare('UPDATE employees SET active=0 WHERE tenant_id=? AND employee_id=?').run(tenantId,inactiveRoute.employeeId);
+    } finally { disable.close(); }
+    const chief = await startActor(runtime, office, chiefRoute);
+    const owner = (await office.sendChiefMessage(tenantId,{operationKey:'private-owner-source',content:'Owner-only financial note.'})).message;
+    const employee = (id: string) => ({ entity_type: 'employee', id });
+    const origin = { entity_type:'message', id:owner.messageId };
+    const rootTitle='original-owned-task';
+    const root = await createTask(chief, rootTitle, { assignee:employee(routerRoute.employeeId),origin_message:origin });
+    const title='Private department coordination';
+    const chosen=[employee(routerRoute.employeeId),employee(otherRoute.employeeId)];
+    const fresh=(active: Actor, data: JsonObject, refs: string[] = []) =>
+      turnWithTool(active, 'Home', 'create_private_channel').then(turn=>invoke(turn,data,refs));
+    const command=(operation_key: string, members=chosen) => ({title,members,operation_key});
+    const database=new Database(path,{readonly:true});
+    database.pragma('busy_timeout=3000');
+    const capture=() => Object.fromEntries(['conversations','channel_members','messages','read_states','tasks','outbox','human_deliveries',
+      'operation_receipts'].map(table=>[table,database.prepare('SELECT * FROM '+table).all()]));
+    const memberScope=() => database.prepare('SELECT employee_id, read_from_seq FROM channel_members ORDER BY employee_id').all();
+    try {
+      const baseline=capture();
+      for (const candidate of [chiefRoute.employeeId,executorRoute.employeeId,inactiveRoute.employeeId,'foreign-alex']) {
+        expect(await fresh(chief, command('denied-'+candidate,[chosen[0]!,employee(candidate)])))
+          .toEqual({success:false,error:{code:'NOT_FOUND',message:'The requested object is unavailable.'}});
+      }
+      expect(await fresh(chief,command('duplicate',[chosen[0]!,chosen[0]!])))
+        .toMatchObject({success:false,error:{code:'INVALID_INPUT'}});
+      expect(await fresh(chief,{...command('overlong'),title:'界'.repeat(81)}))
+        .toMatchObject({success:false,error:{code:'INVALID_INPUT'}});
+      expect(await fresh(chief,{...command('linebreak'),title:'Private\nchannel'}))
+        .toMatchObject({success:false,error:{code:'INVALID_INPUT'}});
+      expect(await fresh(chief,command(rootTitle))).toMatchObject({success:false,error:{code:'OPERATION_KEY_CONFLICT'}});
+
+      const search=()=>turnWithTool(chief,'Home','search');
+      expect(await view(chief,'Home')).not.toContain('Robin');
+      expect((await invoke(await search(),{query:'Robin',entity_types:['employee']})).success).toBe(true);
+      const stale=await turnWithTool(chief,'Home','create_private_channel');
+      await office.revokeInstallation(initialOtherRoute);
+      expect(await invoke(stale,command('stale-while-revoked'))).toEqual({
+        success:false,error:{code:'NOT_FOUND',message:'The requested object is unavailable.'},
+      });
+      const missing=await turnWithTool(chief,'Home','create_private_channel');
+      await office.restoreInstallation(otherRoute,initialOtherRoute.grantId);
+      expect(await invoke(missing,command('stale-after-regrant'))).toMatchObject({success:false,error:{code:'NOT_FOUND'}});
+      expect(capture()).toEqual(baseline);
+
+      // Refresh the adopted SearchResults before choosing the sixth supervisor.
+      expect((await invoke(await search(),{query:'Robin',entity_types:['employee']})).success).toBe(true);
+      const mint=await turnWithTool(chief,'Home','create_private_channel');
+      const input={ ...command('new-room'), members:[
+        address(mint.observation,'SearchResults','results[0]'),address(mint.observation,'Home','people[0]'),
+      ] };
+      const minted=await invoke(mint,input,['members[0]','members[1]']);
+      expect(minted).toMatchObject({success:true,data:{channel:{entity_type:'channel',id:expect.stringMatching(/^[0-9a-f-]{36}$/)}}});
+      const channel=minted.success ? minted.data?.channel as unknown as {entity_type:'channel';id:string} : null;
+      if (!channel) throw new Error('No channel Ref.');
+      expect(await fresh(chief,command('new-room'))).toEqual(minted);
+      expect(await fresh(chief,command('new-room',[...chosen].reverse()))).toEqual(minted);
+      expect(await fresh(chief,{...command('new-room'),title:'Different intent'}))
+        .toMatchObject({success:false,error:{code:'OPERATION_KEY_CONFLICT'}});
+      expect(await invoke(await search(),{operation_key:'new-room'})).toMatchObject({success:true});
+      expect(await view(chief,'SearchResults')).toMatch(/committed[\s\S]*Open verified target/);
+      const saved=capture();
+      expect(saved.conversations).toEqual([...baseline.conversations!,expect.objectContaining({conversation_id:channel.id,
+        kind:'channel',title,purpose:'',last_seq:0,participant_a:null,participant_b:null,root_message_id:null})]);
+      expect(saved.operation_receipts).toHaveLength(baseline.operation_receipts!.length+1);
+      expect(memberScope()).toEqual([routerRoute,chiefRoute,otherRoute].map(route=>({employee_id:route.employeeId,read_from_seq:1})));
+      for (const table of ['messages','read_states','tasks','outbox','human_deliveries']) expect(saved[table]).toEqual(baseline[table]);
+      expect((await office.readTask(tenantId,root)).task.originMessageRef?.messageId).toBe(owner.messageId);
+      await expect(office.readAuditMessages(tenantId,channel.id,{})).rejects.toMatchObject({code:'NOT_FOUND'});
+      expect(JSON.stringify(await office.listAuditConversations(tenantId))).not.toContain(channel.id);
+      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+      const [first,second,nonmember]=await Promise.all([routerRoute,otherRoute,executorRoute].map(route=>startActor(runtime,office,route)));
+      const open=(actor: Actor, target: JsonObject)=>turnWithTool(actor,'Home','open_detail').then(active=>invoke(active,{target}));
+      for (const router of [first!,second!]) {
+        await noCreate(router);
+        expect(await open(router,channel)).toMatchObject({success:true});
+        expect(await view(router,'Conversation')).toMatch(/Private department coordination[\s\S]*0\/0 messages shown/);
+        expect(await open(router,origin)).toMatchObject({success:false,error:{code:'NOT_FOUND'}});
+      }
+      await noCreate(nonmember!);
+      expect(await open(nonmember!,channel)).toMatchObject({success:false,error:{code:'NOT_FOUND'}});
+      await invoke(await turnWithTool(nonmember!,'Home','search'),{query:title,entity_types:['channel']});
+      expect(await view(nonmember!,'SearchResults')).toContain('Search results (0/0)');
+
+      const members=(...ids: string[])=>ids.map(employeeId=>({employeeId,readFromSeq:1}));
+      await office.configurePrivateChannels!([{tenantId,channelId:channel.id,title,members:members(chiefRoute.employeeId,otherRoute.employeeId)}]);
+      expect(await fresh(chief,command('new-room'))).toEqual(minted);
+      expect(await open(first!,channel)).toMatchObject({success:false,error:{code:'NOT_FOUND'}});
+      await office.configurePrivateChannels!([{tenantId,channelId:channel.id,title,members:members(otherRoute.employeeId)}]);
+      expect(await fresh(chief,command('new-room'))).toEqual({
+        success:false,error:{code:'NOT_FOUND',message:'The requested object is unavailable.'},
+      });
+      await invoke(await search(),{operation_key:'new-room'});
+      expect(await view(chief,'SearchResults')).toContain('unavailable');
+      expect(await view(chief,'SearchResults')).not.toContain('Open verified target');
+      expect(memberScope()).toEqual(members(otherRoute.employeeId).map(member=>({employee_id:member.employeeId,read_from_seq:1})));
+      const final=capture();
+      expect(final.conversations).toEqual(saved.conversations);
+      expect(final.operation_receipts).toEqual(saved.operation_receipts);
+      expect(final.outbox).toEqual(baseline.outbox);
+    } finally { database.close(); }
+  }, true);
+}, 20000);

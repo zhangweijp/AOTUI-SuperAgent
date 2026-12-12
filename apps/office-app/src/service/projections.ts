@@ -2,7 +2,7 @@ import type { ChannelRef, EntityRef, EntityType, KnowledgeRef, OfficeRef, Remind
 import { ownReminders, readReminder, type ReminderView } from './calendar.js';
 import { cancellationAction, cancellationDetail } from './cleanup.js';
 import { otherEmployee } from './chat.js';
-import { channelScope, isChannelConversation, privateMentions } from './channels.js';
+import { channelScope, isChannelConversation, observeChannelRouter, privateMentions } from './channels.js';
 import { conversationView, emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeePrincipal, HUMAN, OfficeError, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 import { readKnowledge, visibleKnowledge, type KnowledgeView } from './knowledge.js';
@@ -192,7 +192,15 @@ function authorizedReceipt(db: OfficeDb, actor: EmployeeRow, key: string) {
   const receipt = db.receipt(actor.tenant_id, principal, key);
   if (receipt === undefined) return { state: 'not_recorded' as const };
   if (!receipt || typeof receipt !== 'object') return { state: 'committed' as const };
-  const value = receipt as Partial<{ reminderId: string; knowledgeId: string; taskId: string; messageId: string; revision: number; reqVersion: number; seq: number; receiptId: string }>;
+  const value = receipt as Partial<{ channel: ChannelRef; reminderId: string; knowledgeId: string; taskId: string; messageId: string; revision: number; reqVersion: number; seq: number; receiptId: string }>;
+  if (value.channel) {
+    try { channelScope(db, actor.tenant_id, value.channel.id, principal, 'channel'); }
+    catch (error) {
+      if (error instanceof OfficeError && error.code === 'NOT_FOUND') return { state: 'unavailable' as const };
+      throw error;
+    }
+    return { state: 'committed' as const, target: value.channel };
+  }
   if (value.reminderId && db.calendarEnabled) {
     const reminder = readReminder(db, actor, value.reminderId);
     return reminder.note === undefined ? { state: 'unavailable' as const } :
@@ -404,11 +412,19 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
 
 export function officeSnapshot(db: OfficeDb, actor: EmployeeRow, navigation: Navigation) {
   requireOffice(Array.isArray(navigation.details) && navigation.details.length <= 64, 'SNAPSHOT_CAPACITY', 'Close an open detail to inspect another.');
+  const currentHome = home(db, actor);
+  const currentSearch = navigation.search ? search(db, actor, navigation.search) : null;
+  const channelCandidates = db.channelsEnabled && actor.role === 'chief' ? Object.fromEntries(
+    [...currentHome.directory.items, ...(currentSearch?.items ?? [])].flatMap(({ ref }) => {
+      const observed = ref.entity_type === 'employee' && observeChannelRouter(db, actor, ref.id);
+      return observed ? [[ref.id, observed]] : [];
+    })) : undefined;
   return {
     asOfSeq: actor.home_projection_seq,
-    home: home(db, actor),
+    home: currentHome,
     vstatic: myRole(db, actor),
-    search: navigation.search ? search(db, actor, navigation.search) : null,
+    search: currentSearch,
+    ...(channelCandidates && { channelCandidates }),
     details: navigation.details.map(item => detailView(db, actor, item)),
   };
 }

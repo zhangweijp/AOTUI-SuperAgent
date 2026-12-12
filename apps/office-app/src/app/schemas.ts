@@ -42,6 +42,13 @@ export function homeSchemas(calendar: boolean, knowledge: boolean, channels: boo
 }
 
 const reminderKey = { ...operationKey, maxLength: 128, description: 'Choose a visible ASCII operation key.' } as const;
+const channelRouter = { ...entityRef, properties: { ...entityRef.properties, entity_type: { type: 'string', enum: ['employee'] } } } as const;
+export const createPrivateChannelSchema = { type: 'object', properties: {
+  title: { type: 'string', minLength: 1, maxLength: 240, description: 'A plain, single-line title, up to 240 UTF-8 bytes.' },
+  members: { type: 'array', minItems: 2, maxItems: 8, items: channelRouter,
+    description: 'Select two to eight distinct current department supervisors from Home or SearchResults. Do not select yourself.' },
+  operation_key: reminderKey,
+}, required: ['title', 'members', 'operation_key'], additionalProperties: false } as const;
 const taskSource = { ...entityRef, properties: { ...entityRef.properties, entity_type: { type: 'string', enum: ['task'] } } } as const;
 const reminderRef = { ...entityRef,
   properties: { ...entityRef.properties, entity_type: { type: 'string', enum: ['reminder'] } } } as const;

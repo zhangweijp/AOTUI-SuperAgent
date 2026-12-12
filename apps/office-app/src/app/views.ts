@@ -4,7 +4,7 @@ import type { EmployeeOperation } from '../service/employee-operations.js';
 import type { OfficeSnapshot, ResultItem, SearchInput } from '../service/projections.js';
 import type { TaskCommand, TaskObservation } from '../service/tasks.js';
 import { knowledgeViews } from './knowledge-view.js';
-import { cancelSchema, createReminderSchema, createTaskSchema, editSchema, entityRef, entityRefs, holdSchema, homeSchemas, messagesSchema, reassignSchema, requirementsSchema,
+import { cancelSchema, createPrivateChannelSchema, createReminderSchema, createTaskSchema, editSchema, entityRef, entityRefs, holdSchema, homeSchemas, messagesSchema, reassignSchema, requirementsSchema,
   resolveReminderSchema, reviewSchema, sendSchema, submitKnowledgeSchema, submitSchema } from './schemas.js';
 
 type DetailContext = { target: EntityRef; revision: number; canEdit: boolean; canOpenDm: boolean };
@@ -68,10 +68,11 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
       'Use search with an operation key to check a previous write. If the service reports a conflict, inspect the current task or conversation.',
     ].join('\n\n'),
   });
-  const Home = defineViewType<{ canCreateTask: boolean; canSubmitKnowledge?: boolean; reminders?: Record<string, number> }>()<'single', {
+  const Home = defineViewType<{ canCreateTask: boolean; channelCandidates?: Record<string, string>; canSubmitKnowledge?: boolean; reminders?: Record<string, number> }>()<'single', {
     search: typeof schemas.search;
     open_detail: typeof schemas.detail;
     create_task: typeof createTaskSchema;
+    create_private_channel?: typeof createPrivateChannelSchema;
     create_reminder?: typeof createReminderSchema;
     resolve_reminder?: typeof resolveReminderSchema;
     submit_knowledge?: typeof submitKnowledgeSchema;
@@ -80,6 +81,7 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
     tools: {
       search: {
         description: 'Find authorized employees, departments, tasks, conversations, or messages.' +
+          (channelsEnabled ? ' Search channel to find private channels you can open.' : '') +
           (calendarEnabled ? ' Search reminder to find your own calendar entries.' : '') +
           (knowledgeEnabled ? ' Search knowledge to find current authorized departmental materials.' : '') +
           ' Use the actionable or unread scopes for more items, or an operation key by itself to check your earlier write.',
@@ -96,6 +98,22 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
         description: 'Open an Office task, conversation, employee, or department using its complete EntityRef. A message opens its original conversation around that message.' + (knowledgeEnabled ? ' Open a Knowledge link to review or read it.' : ''),
         inputSchema: schemas.detail, execute: ({ input }) => actions.open(input.target),
       },
+      ...(channelsEnabled ? {
+        create_private_channel: {
+          description: 'Create an empty private channel for yourself and two to eight department supervisors. ' +
+            'Select complete employee refs from the current Home or SearchResults. This does not move work, import messages, or wake anyone.',
+          enabled: ({ context }) => context.channelCandidates !== undefined,
+          inputSchema: createPrivateChannelSchema,
+          execute: ({ input, context }) => {
+            const members = input.members as readonly EntityRef[];
+            return actions.execute({ kind: 'create_private_channel', input: {
+              title: input.title, members, operationKey: input.operation_key,
+              observed: Object.fromEntries(members.flatMap(({ id }) =>
+                context.channelCandidates && Object.hasOwn(context.channelCandidates, id) ? [[id, context.channelCandidates[id]!]] : [])),
+            } });
+          },
+        },
+      } : {}),
       ...(calendarEnabled ? {
         create_reminder: {
           description: 'Arrange one future reminder for yourself. A task link does not grant access or change the task. Use a new operation key.',
@@ -281,7 +299,8 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
         [...home.reminders.items, ...(snapshot.search?.items ?? [])].flatMap(item =>
           item.reminder?.note !== undefined ? [[item.ref.id, item.reminder.revision]] : []));
       return { context: { canCreateTask: home.canCreateTask, ...(home.knowledge ? { canSubmitKnowledge: home.role === 'executor' } : {}),
-        ...(reminderRevisions ? { reminders: reminderRevisions } : {}) }, body: [
+        ...(reminderRevisions ? { reminders: reminderRevisions } : {}),
+        ...(snapshot.channelCandidates && { channelCandidates: snapshot.channelCandidates }) }, body: [
         '# Office · ' + label(home.actorName), '',
         ...(mentions && home.privateMentions ? renderSection('Private mentions requiring attention', home.privateMentions,
           mentions.link, 'Use search with scope=actionable and entity_types=[message].') : []),
