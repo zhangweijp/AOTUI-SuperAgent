@@ -63,24 +63,34 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
   const system = createCompanies({ store, office, vault, events });
   const supportsModelCutover=typeof scheduler?.modelCutoverQuiescent==='function' &&
     ['modelCutoverState','stageModelCutover','restoreModelCutover'].every(method=>typeof store?.[method]==='function');
+  const supportsModelValidation=supportsModelCutover && scheduler.supportsIsolatedModelValidation===true &&
+    typeof store.validateModelCutover==='function';
   const availableModel = candidate => vault.available(candidate.credentialRef);
-  async function changeModelCutover({tenantId,employeeId}, body, restoring) {
+  async function changeModelCutover({tenantId,employeeId}, body, action) {
     system.company(tenantId);
-    if (!supportsModelCutover) throw apiError('NOT_FOUND','Isolated model preparation unavailable.');
-    const allowed=['operationKey','expectedControlRevision',...(!restoring?['modelProfileId','expectedProfileRevision']:[])];
-    const {operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision}=body;
+    const restoring=action==='restore', validating=action==='validate';
+    if (!supportsModelCutover || validating&&!supportsModelValidation)
+      throw apiError('NOT_FOUND','Isolated model action unavailable.');
+    const allowed=['operationKey','expectedControlRevision',...(!restoring?['modelProfileId','expectedProfileRevision']:[]),
+      ...(validating?['content']:[])];
+    const {operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision,content}=body;
     if (Object.keys(body).some(key=>!allowed.includes(key)) ||
         !Number.isSafeInteger(expectedControlRevision)||expectedControlRevision<1 ||
         !restoring && (typeof modelProfileId!=='string'||modelProfileId.trim()!==modelProfileId||!modelProfileId.length||
           modelProfileId.length>200||/[\x00-\x1f]/.test(modelProfileId)||!Number.isSafeInteger(expectedProfileRevision)||expectedProfileRevision<1))
       throw apiError('VALIDATION_ERROR','Select the current employee control and model configuration revisions.');
+    if (validating && (typeof content!=='string'||!content.trim()||Buffer.byteLength(content)>2048||content.includes('\0')))
+      throw apiError('VALIDATION_ERROR','Enter one fresh plain text request of at most 2048 UTF-8 bytes.');
     const org=await office.readOrganization(tenantId);
     const employee=org.employees.find(row=>row.active&&row.employeeId===employeeId);
     if (!employee) throw apiError('NOT_FOUND','Employee unavailable.');
     const {agentId}=employee, state={tenantId,agentId,operationKey,expectedControlRevision};
-    const quiescent=scheduler.modelCutoverQuiescent(agentId);
+    const quiescent=scheduler.modelCutoverQuiescent(agentId,restoring&&supportsModelValidation);
+    const selection={...state,modelProfileId,expectedProfileRevision};
     const result=restoring ? store.restoreModelCutover(state,availableModel,quiescent) :
-      store.stageModelCutover({...state,modelProfileId,expectedProfileRevision},availableModel,quiescent);
+      validating ? store.validateModelCutover({...selection,content},availableModel,quiescent) :
+      store.stageModelCutover(selection,availableModel,quiescent);
+    if (validating) scheduler.wake();
     events.invalidate(tenantId,['overview','organization','governance_host']);
     return result;
   }
@@ -198,7 +208,7 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const work = await officeCall('getEmployeeWork', tenantId, employeeId);
       const initialModelControlRevision=member.active&&store.initialModelControlRevision?.(tenantId,member.agentId);
       const modelCutover=member.active&&supportsModelCutover&&store.modelCutoverState(tenantId,member.agentId,
-        scheduler.modelCutoverQuiescent(member.agentId),availableModel);
+        scheduler.modelCutoverQuiescent(member.agentId,supportsModelValidation),availableModel,supportsModelValidation);
       const positionBrief=member.active&&system.supportsStaffingPositionBrief&&await officeCall('readPositionBrief',tenantId,member.agentId);
       return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}),
           ...(initialModelControlRevision && {initialModelControlRevision}), ...(positionBrief && {positionBrief}),
@@ -246,8 +256,9 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       events.invalidate(tenantId,['overview','organization','tasks','governance_host']);
       return result;
     },
-    stageModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,false),
-    restoreModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,true),
+    stageModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'stage'),
+    restoreModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'restore'),
+    validateModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'validate'),
     async setInitialEmployeeModel({tenantId,employeeId}, _q, {operationKey,modelProfileId,expectedControlRevision,expectedProfileRevision}) {
       system.company(tenantId);
       const org=await office.readOrganization(tenantId);

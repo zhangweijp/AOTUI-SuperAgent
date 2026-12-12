@@ -47,6 +47,7 @@ const routes = [
   ['POST','tenants/:tenantId/organization/employees/:employeeId/position-brief','editPositionBrief'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover','stageModelCutover'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover/restore','restoreModelCutover'],
+  ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover/validate','validateModelCutover'],
   ['GET','tenants/:tenantId/organization/published-knowledge','listOwnerPublishedKnowledge'],
   ['GET','tenants/:tenantId/organization/published-knowledge/:knowledgeId','readOwnerPublishedKnowledge'],
   ['POST','tenants/:tenantId/organization/published-knowledge/:knowledgeId/company-release','publishCompanyKnowledge'],
