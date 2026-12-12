@@ -5,6 +5,7 @@ import { bindRuntimeJournal } from './runtime-journal.mjs';
 import { openRouterBaseURL, readFreeModel, freeModelInputLimits } from '../model/free-openrouter.mjs';
 import { providerRefusalPolicy } from '../storage/registry.mjs';
 import { prepareHandoff } from '../model/handoff.mjs';
+import { checkSwitchWire, switchProof } from '../model/switch.mjs';
 import { hashValue } from '../storage/files.mjs';
 
 const validCode = err => /^[A-Z][A-Z0-9_]{1,80}$/.test(err?.code) ? err.code : 'APP_UNAVAILABLE';
@@ -61,18 +62,30 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     return definition(inst)?.syncGrant && (inst.grantStatus !== 'active' || inst.grantRevision > 1) &&
       appliedGrants.get(grantKey(inst))?.stamp !== grantStamp(inst);
   }
+  const supportsSwitch = !freeModelsOnly && typeof store.stageModelSwitch==='function' && typeof vault?.switchLimits==='function';
+  function outstandingChoice(agentId) {
+    if (!supportsSwitch) return;
+    const choice=store.getModelSwitch(agentId);
+    if (choice?.status==='pending' || choice?.status==='blocked') return choice;
+  }
+  const samePlan = (plan,pack) => sameBinding(plan?.target,pack.target) &&
+    plan.selection?.operationKey===pack.selection?.operationKey;
   function planFor(agent,pack,installations = installed(agent.agentId)) {
     const id = agent.agentId, pending = store.listEligibleAttention(id,256);
     const facts = store.listPendingCrashFacts(id,128), session = store.getSession(id);
     const followup = session?.continuation === 'followup_pending' && session.sourceRequestId;
     if (!pending.length && !facts.length && !followup) return;
+    const choice = outstandingChoice(id);
+    // Follow-ups and recovery belong to the current model, never consume new queued work with them.
+    const selection = !followup && !facts.length ? choice : undefined;
+    if (selection && (selection.status!=='pending' || !store.modelSwitchReady(id))) return;
     const choices = new Map(installations.filter(inst => enabled(inst) && definition(inst) &&
       !needsGrantSync(inst) && !backoff(agent,inst)).map(inst => [inst.installationId,inst]));
     const forMember = member => {
       const inst = choices.get(member.installationId);
       return sameBinding(inst,member) && inst;
     };
-    const eligible = pending.filter(m => definition(forMember(m))?.readPublication);
+    const eligible = choice && !selection ? [] : pending.filter(m => definition(forMember(m))?.readPublication);
     const origins = followup ? store.getContinuationInstallations?.(id) ?? [] : [];
     const primary = origins.filter(row => row.covered);
     let target = primary.map(forMember).find(Boolean);
@@ -87,7 +100,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     }
     if (!target) return;
     const attention = eligible.find(row => row.installationId === target.installationId);
-    return {target,stamp:JSON.stringify([attention?.attentionId,facts[0]?.operationId,facts[0]?.factVersion,followup])};
+    return {target,selection,stamp:JSON.stringify([attention?.attentionId,facts[0]?.operationId,facts[0]?.factVersion,followup])};
   }
   const packs = new Map(), desktops = new Map(), faults = new Map(), appFaults = new Map(), permits = new Set();
   // One FIFO for both cold activations and later Run admissions. Waiting does not reserve a Worker or a permit.
@@ -259,9 +272,9 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       return {status:'granted',permit};
     }
     if (!current(pack) || signal.aborted || backoff(pack.agent)) {pack.parked = true; return parked();}
-    const next = planFor(pack.agent,pack)?.target;
-    if (!next) {pack.parked = true;return parked();}
-    if (!sameBinding(next,pack.target)) {
+    const next = planFor(pack.agent,pack);
+    if (!next && !pack.initialPermit) {pack.parked = true;return parked();}
+    if (!samePlan(next,pack)) {
       pack.parked = true;
       setImmediate(() => closePack(pack).catch(() => {}));
       return parked();
@@ -293,8 +306,8 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       if (stopped || permits.size >= maxConcurrentRuns) break;
       if (scopedChanges.has(id)) continue;
       if (item.pack) {
-        const next = !item.signal.aborted && current(item.pack) && !backoff(item.pack.agent) && planFor(item.pack.agent,item.pack)?.target;
-        if (!sameBinding(next,item.pack.target)) {
+        const next = !item.signal.aborted && current(item.pack) && !backoff(item.pack.agent) && planFor(item.pack.agent,item.pack);
+        if (!samePlan(next,item.pack)) {
           item.finish();
           if (next) closePack(item.pack).catch(() => {});
           continue;
@@ -306,12 +319,12 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       if (packs.has(id) || (item.validationId ? validation?.id!==item.validationId||validation.claimed : !runnable(agent)||backoff(agent))) {
         queue.delete(id);continue;
       }
-      const target = !validation&&planFor(agent)?.target;
+      const {target,selection} = !validation && planFor(agent) || {};
       if (!validation&&!target) {queue.delete(id);continue;}
       if (!validation&&workerCount() >= maxWorkers) continue;
       queue.delete(id);
       if (validation&&!store.claimModelValidation(id,validation.id)) continue;
-      const pack = {agent,target,validation,launches:new Map(),profileRevision:store.getModelProfile(agent.modelProfileId)?.revision,activationId:randomUUID(),
+      const pack = {agent,target,selection,validation,launches:new Map(),profileRevision:store.getModelProfile(agent.modelProfileId)?.revision,activationId:randomUUID(),
         installations:new Map(),resourceIds:new Set(),lastActive:Date.now(),activating:true,abort:new AbortController()};
       packs.set(id,pack);
       pack.initialPermit = newPermit(pack);
@@ -326,7 +339,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       if (validation) pack.validationDeadline=guard;
       pack.setup.then(() => { pack.activating = false; if (current(pack)) dispatch(pack); }, err => {
         pack.activating = false;
-        if (!validation&&!pack.sealed&&!stopped) markFailure(agent,err,pack.target);
+        if (!validation&&!pack.sealed&&!stopped && !pack.selectionBlocked) markFailure(agent,err,pack.target);
         closePack(pack).catch(() => {});
       }).catch(() => {}).finally(() => {if (!validation) clearTimeout(guard);wake();});
     }
@@ -589,7 +602,8 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       a.registrationId === slot.registrationId && a.instanceId === slot.instanceId);
     const source = app && sourceBinding(pack,app);
     if (!source || slot.released) throw blocked('HOST_APP_NOT_READY','The original App Worker is unavailable.');
-    const candidates = store.listEligibleAttention(pack.agent.agentId,256).filter(member =>
+    const candidates = !pack.selection && outstandingChoice(pack.agent.agentId) ? [] :
+      store.listEligibleAttention(pack.agent.agentId,256).filter(member =>
       member.installationId === installationId && member.incarnationId === source.sourceRef && member.grantId === source.authorizationProof.grantId);
     if (candidates.length && spec.readPublication) {
       const expanded = await pack.source.prepareAttentionTarget({target:{desktopId:pack.desktop.id,...app},source,permitId:run.permitId},signal);
@@ -666,6 +680,46 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       prepareRun:()=>({status:'ready'}),onWorkChanged:state=>{pack.work=state;invalidate(agent.tenantId);}});
     pack.driver.start();
   }
+  function blockSelection(pack,reason) {
+    if (store.blockModelSwitch(pack.agent.agentId,pack.selection.operationKey,reason)) invalidate(pack.agent.tenantId);
+    pack.selectionBlocked=true;
+    wake();
+  }
+  async function prepareSwitch(pack) {
+    const {agent,selection} = pack;
+    const source=store.getModelProfile(agent.modelProfileId), target=store.getModelProfile(selection.modelProfileId);
+    function verify() {
+      try { return switchProof(vault,source,target,selection.proofDigest); }
+      catch (error) { blockSelection(pack,error.message); throw error; }
+    }
+    const limits=verify();
+    const llm=await modelFor({modelProfileId:target.profileId});
+    // The pinned Driver fits/omits payloads before the transport gate. Request the complete
+    // encoding with the actual output cap, not a fitted view. Only authorize() can admit it.
+    llm.inputBudget=({providerId,modelId})=>providerId===target.providerId && modelId===target.modelId ?
+      (pack.selection ? {contextWindow:Number.MAX_SAFE_INTEGER,maxOutputTokens:limits.maxOutputTokens} : limits) : undefined;
+    return {llm,modelSwitch:{source,target,
+      authorize(wire) {
+        const now=verify();
+        if (llm.apiKey!==vault.resolve(target.credentialRef)) {
+          blockSelection(pack,'目标配置凭据已变化，请重新选择模型。');
+          throw cancelled();
+        }
+        try { checkSwitchWire(wire.encodedBody,target.modelId,now); }
+        catch (error) {
+          blockSelection(pack,error.code==='HOST_CONFLICT' ? error.message : '无法核实完整业务请求，未发送。');
+          throw error;
+        }
+        return {operationKey:selection.operationKey,proofDigest:now.proofDigest,
+          allowedResourceRunIds:[...pack.resourceIds].filter(id=>store.getResource(id)?.status!=='released')};
+      },
+      applied(controlRevision) {
+        agent.modelProfileId=target.profileId;
+        agent.controlRevision=controlRevision;
+        pack.profileRevision=target.revision;
+        pack.selection=undefined;
+      }}};
+  }
   async function activate(pack) {
     if (hasRouterPosition) {
       pack.agent=await syncRouterPosition(pack.agent);
@@ -678,7 +732,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     const positionBrief = readPositionBrief ? await readPositionBrief(agent) : null;
     if (positionBrief === undefined) throw blocked('OFFICE_POSITION_UNAVAILABLE','The approved position brief could not be read.');
     check(pack);
-    const llm = await modelFor(agent);
+    const {llm,modelSwitch}=pack.selection ? await prepareSwitch(pack) : {llm:await modelFor(agent)};
     check(pack);
     const desktopId = api.createDesktopId(agent.desktopId);
     pack.desktop = await kernel.createDesktop({id:desktopId});
@@ -695,7 +749,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     check(pack);
     pack.source = new api.SemanticAOTUIDrivenSource(pack.desktop,{toolEntrances:['native'],managed:{
       resolveSourceBinding:a => sourceBinding(pack,a),localExecution:api.managedExecution}});
-    pack.driver = api.createManagedDriver({store,agent,llm,positionBrief,sources:[pack.source],acquireRunPermit:signal => ticket(pack,signal),
+    pack.driver = api.createManagedDriver({store,agent,llm,modelSwitch,positionBrief,sources:[pack.source],acquireRunPermit:signal => ticket(pack,signal),
       prepareRun:(run,signal) => prepareRun(pack,run,signal),
       onWorkChanged:state => {pack.work = state; invalidate(agent.tenantId); wake();},
       resolveToolBinding:({contributions,call}) => {
@@ -711,6 +765,11 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       onHandoff:() => { wake(); return handoffBridge(); },
       onRunFailure:result => {
         if (!current(pack) || stopped) return;
+        if (pack.selection || result.issue?.code==='HOST_MODEL_SWITCH_PENDING') {
+          if (pack.selection && !pack.selectionBlocked) blockSelection(pack,'新模型请求未通过最终核对，请检查选择或继续当前模型。');
+          setImmediate(()=>closePack(pack).catch(()=>{}));
+          return;
+        }
         const gate = store.getProviderRetry?.(agent.agentId);
         if (gate && gate.runId === result.runId && gate.permitId === result.permitId) {
           faults.delete(agent.agentId);
@@ -862,9 +921,9 @@ export function createScheduler({ store, office, vault, events, root, applicatio
         if (!queue.has(id)) queue.set(id,{agentId:id,validationId:validation.id});
         continue;
       }
-      const target = !journalBlock && runnable(agent) && !backoff(agent) && planFor(agent,pack,installs)?.target;
-      const eligible = !!target;
-      if (pack && target && !sameBinding(target,pack.target) && !working(pack.work) && !pack.permit) {
+      const plan = !journalBlock && runnable(agent) && !backoff(agent) && planFor(agent,pack,installs);
+      const eligible = !!plan;
+      if (pack && plan && !samePlan(plan,pack) && !working(pack.work) && !pack.permit) {
         closePack(pack).catch(() => {});continue;
       }
       if (!pack) {
@@ -900,6 +959,15 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       pendingAttentionCount:pending,associatedTasks:[],asOf:new Date().toISOString()};
   }
   return {wake,activity,modelCutoverQuiescent,withQuiescentAgent,supportsIsolatedModelValidation:!freeModelsOnly,
+    ...(supportsSwitch && {
+      modelSwitchState:agent=>store.modelSwitchState(agent.tenantId,agent.agentId),
+      requestModelSwitch(agent,input) {
+        const receipt=store.stageModelSwitch({...input,tenantId:agent.tenantId,agentId:agent.agentId},
+          (source,target)=>switchProof(vault,source,target).proofDigest);
+        wake();
+        return receipt;
+      }
+    }),
     ...(hasRouterPosition && {syncRouterPosition,isChangingPosition:agentId=>scopedChanges.has(agentId)}),
     async start() { if (!stopped && !pulse) {pulse = setInterval(wake,1000); pulse.unref(); wake();} },
     capacity:() => ({maxConcurrentRuns,activeRuns:permits.size,queuedRuns:queue.size,maxWorkers,

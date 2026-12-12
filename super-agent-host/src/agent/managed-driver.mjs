@@ -83,14 +83,14 @@ function manifestMessages(store, agentId, session, checkpoint) {
 
 /** Host-owned journal, history and Note source attached to the public managed Driver. */
 export function createManagedDriver({ store, agent, sources, llm, positionBrief = null, acquireRunPermit, prepareRun, onWorkChanged, onHandoff,
-  onRunFailure, maxWaitMs = 500, selectAttention, resolveOfficeCoverage, resolveAttentionCoverage = resolveOfficeCoverage, resolveToolBinding, budgetRecovery, validation }) {
+  onRunFailure, maxWaitMs = 500, selectAttention, resolveOfficeCoverage, resolveAttentionCoverage = resolveOfficeCoverage, resolveToolBinding, budgetRecovery, validation, modelSwitch }) {
   requireFact(typeof AgentDriver.prototype.closeAndDrain === 'function', 'HOST_DRIVER_CONTRACT_UNAVAILABLE', 'The installed Driver must support managed execution.');
   requireFact(llm?.credentialMode === 'explicit', 'HOST_MODEL_CONFIGURATION', 'The Host requires an explicit model credential and endpoint.');
   const { agentId } = agent;
   const isolatedInstruction = validation?.handoff ? handoffSystem : isolatedSystem;
   requireFact(positionBrief === null || typeof positionBrief === 'string' && positionBrief.trim() && Buffer.byteLength(positionBrief) <= 2048 &&
     !positionBrief.includes('\0'), 'OFFICE_POSITION_UNAVAILABLE', 'The approved position brief could not be read.');
-  const profile = store.getModelProfile(agent.modelProfileId);
+  const profile = modelSwitch?.target ?? store.getModelProfile(agent.modelProfileId);
   requireFact(profile && profile.providerId === llm.provider.id && profile.modelId === llm.model &&
     profile.baseURL.replace(/\/$/, '') === llm.provider.baseURL.replace(/\/$/, ''), 'HOST_MODEL_CONFIGURATION', 'The current model profile does not match the Driver.');
   requireFact(!validation || !sources.length && positionBrief===null && profile.providerId==='compatible' &&
@@ -101,9 +101,10 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
 
   function live(snapshot) {
     const current = store.getAgent(agentId), model = current && store.getModelProfile(current.modelProfileId);
+    const bound=modelSwitch?.source ?? profile;
     const validControl=validation ? store.getModelValidation(agentId)?.id===validation.id : !current?.paused;
     requireFact(current?.enabled && validControl && !current.recoveryBlocked && current.controlRevision === agent.controlRevision &&
-      model?.profileId === profile.profileId && model.revision === profile.revision, 'HOST_CONTROL_CHANGED', 'The current Agent or model authorization changed.');
+      model?.profileId === bound.profileId && model.revision === bound.revision, 'HOST_CONTROL_CHANGED', 'The current Agent or model authorization changed.');
     const session = store.getSession(agentId);
     requireFact(session && (!snapshot || session.sessionId === snapshot.sessionId && session.publicationSeq === snapshot.publicationSeq &&
       (!Object.hasOwn(snapshot, 'checkpointId') || (store.getActiveCheckpoint?.(agentId)?.checkpointId ?? null) === snapshot.checkpointId)),
@@ -259,7 +260,12 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
               permitId: attempt.run.permitId, attemptOrdinal: attempt.attemptOrdinal, purpose: attempt.purpose, mode: attempt.mode,
               inputDigest: attempt.inputDigest, inputBytes: wire.inputBytes, attentionIds: context.submitted.map(row => row.attentionId),
               controlRevision: agent.controlRevision, profileRevision: profile.revision, sessionId: sampled.sessionId, publicationSeq: sampled.publicationSeq, checkpointId: sampled.checkpointId ?? null,
+              ...(modelSwitch && {modelSwitch:modelSwitch.authorize(wire)}),
               ...(validation&&{validationId:validation.id}) });
+            if (modelSwitch) {
+              modelSwitch.applied(c.controlRevision);
+              modelSwitch=undefined;
+            }
             requireFact(c.recordRef, 'HOST_C_UNCONFIRMED', 'The actual transport has no durable permit.');
             requests.set(attempt.requestCorrelation, context);
             return { status: 'armed', authorizationRef: c.recordRef };
@@ -451,6 +457,7 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
     rebuildPresentation:noValidationRecovery,compactHistory:noValidationRecovery,
   } : budgetRecovery ?? {
     choose({ run, normalAttempt, reason }) {
+      if (modelSwitch) return {kind:'no_progress',issue:issue('HOST_MODEL_SWITCH_UNVERIFIED','A model selection cannot shorten its first request.')};
       if (reason === 'source-presentation-rebuild')
         return sources.some(s => typeof s.resetStaticPresentation === 'function') ? { kind: 'presentation_rebuild', hint: {} } :
           { kind: 'no_progress', issue: issue('HOST_PRESENTATION_BLOCKED', 'The captured source requires a rebuild it cannot perform.') };
