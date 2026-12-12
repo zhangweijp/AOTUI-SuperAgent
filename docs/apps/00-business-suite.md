@@ -156,6 +156,7 @@ None.
 | Home.search | query?, entity_types?, scope?, within?, operation_key? | 普通搜索 / actionable 浏览，或仅查询当前主体自己的 operation receipt；两种模式互斥。打开 SearchResults。 |
 | Home.open_detail | target: EntityRef | 打开/复用相应业务详情；message 定位所属 Conversation 并加入中心窗口；无业务写入。 |
 | Home.create_task | title, assignee, brief, parent_task?, origin_message?, internal_only?, due_at?, operation_key | 创建正式委托；root Task 必须关联 Human 来源或明确 internal_only；reviewer 由当前可信委托人派生。 |
+| Home.create_private_channel | title, members: EmployeeRef[2..8], operation_key | 仅启用 E1 私有频道时，当前 Chief 选不同部门且仍合法的当前主管，新建空频道并返回 `{channel:{entity_type:"channel",id}}`；权限和原键重试见 A02，不添加消息、任务、订阅或 Attention。 |
 | Home.create_reminder | trigger_at, note, linked_entity?, operation_key | E1，创建本人单次安排；到期再请求 Attention。 |
 | Home.resolve_reminder | target, decision: cancel/acknowledge, operation_key | E1，取消未来安排 / 确认到期项；不完成所关联 Task。 |
 | Home.submit_knowledge | title, body, source_tasks?, operation_key | E1，一次完整初投直接待审，不建空草稿。 |
@@ -175,7 +176,7 @@ None.
 | KnowledgeDetail.review_knowledge | decision: publish/revise, feedback?, audience?, operation_key | E1，当前审核人审定/退回；版本来自冻结 KnowledgeDetail context。 |
 | KnowledgeDetail.submit_for_review | operation_key | E1，编辑完成后的明确送审；不自动发布。 |
 
-**计数：** 完整 Office 8 类呈现（2 静态 + 6 动态），21 个 View.Tool 挂载入口、20 个逻辑 Tool 契约（通用 edit 在两个详情 View 复用）；C0 含 cancel_task 为 7 类、14 个挂载入口。数量不是目标上限；同一 Turn 实际暴露的 Schema 随已启用切片、角色、状态和当前打开 View 变化。Home 不枚举 EditableResourceRef；edit 只在正文完整且当前可编辑的详情 View 中启用。Memory 和 Host 系统工具另计。
+**计数：** 完整 Office 8 类呈现（2 静态 + 6 动态），21 个 View.Tool 挂载入口、20 个逻辑 Tool 契约（通用 edit 在两个详情 View 复用）；启用私有频道时，仅 Chief 再增加上述一个新建入口。C0 含 cancel_task 为 7 类、14 个挂载入口。数量不是目标上限；同一 Turn 实际暴露的 Schema 随已启用切片、角色、状态和当前打开 View 变化。Home 不枚举 EditableResourceRef；edit 只在正文完整且当前可编辑的详情 View 中启用。Memory 和 Host 系统工具另计。
 
 **Task 版本规则：** TaskDetail 的 ViewContext 固定 taskId、observedTaskRevision、observedReqVersion、observedSubmissionVersion 及必要状态。submit_work / review_work / update_requirements / reassign / cancel_task 均在执行端校验 Task.revision 与当前状态；任何并发状态、提交、责任或要求变化都会拒绝旧 Turn，要求重新观察。模型不传 expectedTaskRevision。
 
@@ -316,7 +317,7 @@ Helper 在原授权/请求绑定及 H04 有限受理/重试窗口内重试；过
 
 ### 5.4 业务版本、幂等与 unknown
 
-所有非天然幂等业务写 Tool 都必须在参数 Schema 中显式声明 operation_key，长度 1–128 个 ASCII 字符；App Service 再校验字符集与作用域。当前写 Tool 包括 create_task、edit、create_reminder、resolve_reminder、submit_knowledge、submit_work、review_work、update_requirements、reassign、cancel_task、send_message、review_knowledge、submit_for_review。edit 在两个 ViewType 复用同一参数契约。mark_read 是基于冻结水位的单调推进，set_subscription 是 desired-state 设置；二者天然幂等，不要求 operation_key。search、open_detail、load_more 是读/导航操作，不要求 key。
+所有非天然幂等业务写 Tool 都必须在参数 Schema 中显式声明 operation_key，长度 1–128 个 ASCII 字符；App Service 再校验字符集与作用域。当前写 Tool 包括 create_task、create_private_channel、edit、create_reminder、resolve_reminder、submit_knowledge、submit_work、review_work、update_requirements、reassign、cancel_task、send_message、review_knowledge、submit_for_review。edit 在两个 ViewType 复用同一参数契约。mark_read 是基于冻结水位的单调推进，set_subscription 是 desired-state 设置；二者天然幂等，不要求 operation_key。search、open_detail、load_more 是读/导航操作，不要求 key。
 
 operation_key 是 App 业务幂等键，不是 Host operation_id、Turn invocationId 或 Attention requestId。Agent 在首次 Tool 调用时生成唯一 key，并随原始 Tool 参数进入 H04 已持久化的 Tool intent。H04 在真实派发前保存原始调用参数；若尚无 durable intent，则不能发生真实派发。崩溃恢复时，原 assistant/tool intent 或 H04 恢复事实应提供原 operation_key；不能让 Agent 猜测或另造 key 重试未知操作。
 
