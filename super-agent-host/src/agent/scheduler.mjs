@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { staffInstructions } from '../human-api/companies.mjs';
 import { productApplications } from './product-applications.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { bindRuntimeJournal } from './runtime-journal.mjs';
@@ -34,7 +33,7 @@ function untilAborted(work,signal) {
   return Promise.race([work,aborted]).finally(() => signal.removeEventListener('abort',cancel));
 }
 
-export function createScheduler({ store, office, vault, events, root, applications = [], readPositionBrief, freeModelsOnly = false, maxConcurrentRuns = 2,
+export function createScheduler({ store, office, vault, events, root, applications = [], readPositionBrief, readRouterPosition, freeModelsOnly = false, maxConcurrentRuns = 2,
   maxWorkers = 6, idleTimeoutMs = 30000, drainTimeoutMs = 15000, platformFactory = importPlatform }) {
   if (![maxConcurrentRuns,maxWorkers,idleTimeoutMs,drainTimeoutMs].every(n => Number.isSafeInteger(n) && n > 0))
     throw new TypeError('Positive scheduler limits are required.');
@@ -130,12 +129,11 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     try {return await apply(true);}
     finally {scopedChanges.delete(agentId);wake();}
   }
-  const hasRouterPosition=office && Object.hasOwn(office,'readRouterPosition') &&
-    typeof office.readRouterPosition==='function' && typeof store.adoptRouterPosition==='function';
+  const hasRouterPosition=typeof readRouterPosition==='function' && typeof store.adoptRouterPosition==='function';
   async function syncRouterPosition(agent) {
     const {tenantId,agentId}=agent;
-    const position=await office.readRouterPosition(tenantId,agentId);
-    const instructions=position===null ? agent.instructions : staffInstructions(agent,position?.role);
+    const position=await readRouterPosition(agent);
+    const instructions=position===null ? agent.instructions : position?.instructions;
     if (position!==null && !instructions) throw blocked('OFFICE_POSITION_UNAVAILABLE','无法核对主管交接后的岗位指令。');
     const revision=store.adoptRouterPosition(tenantId,agentId,position);
     return {...agent,instructions,controlRevision:revision ?? agent.controlRevision};

@@ -6,6 +6,7 @@ import { openOfficeService } from '@aotui/office-app/service';
 import { openHostFromParent } from './storage/index.mjs';
 import { modelKeyFiles } from './model/profiles.mjs';
 import { TenantEvents } from './human-api/tenant-events.mjs';
+import { staffInstructions } from './human-api/companies.mjs';
 import { createHumanService } from './human-api/service.mjs';
 import { listenHumanApi } from './human-api/http.mjs';
 import { createScheduler } from './agent/scheduler.mjs';
@@ -60,7 +61,11 @@ async function run() {
       ...(channels && { channelsEnabled: true, channelSeeds: channels }) });
     const events = new TenantEvents();
     scheduler = createScheduler({ store, office, events, vault, root, freeModelsOnly: values['free-model-test'] === true,
-      readPositionBrief: agent => office.readPositionBrief(agent.tenantId,agent.agentId) });
+      readPositionBrief: agent => office.readPositionBrief(agent.tenantId,agent.agentId),
+      readRouterPosition: async agent => {
+        const position = await office.readRouterPosition(agent.tenantId,agent.agentId);
+        return position && { ...position, instructions: staffInstructions(agent,position.role) };
+      } });
     const api = createHumanService({ store, office, events, vault, scheduler });
     await scheduler.start();
     endpoint = await listenHumanApi({ api, events });

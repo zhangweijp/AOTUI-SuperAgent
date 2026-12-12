@@ -53,6 +53,8 @@ async function child(root, endpoint, scenario) {
     const {openOfficeService}=await import('@aotui/office-app/service');
     office = await openOfficeService({dbPath:join(root,'office.sqlite'),spaceId:store.spaceId,launchId:store.launchId,hostEpoch:store.hostEpoch});
     // No Office roster exists. A failed Office preparation and a revoked Office binding must not globally gate Probe.
+    // A generic Host did not opt into product staffing and must not need its authority to run unrelated Apps.
+    office = { ...office, readRouterPosition: async () => { throw Error('Office staffing is unavailable.'); } };
     unavailableOffice = accept(installed('alpha','office','office'));
     const oldOffice = installed('beta','office','office');
     priorOffice = accept(oldOffice);
