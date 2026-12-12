@@ -944,6 +944,7 @@ Tenant 取当前受信路径，主体只取已认证本机 Owner；跨租户、�
 - `POST .../organization/published-knowledge/:knowledgeId/company-release`，输入准确 `{operationKey,expectedRevision,publishedVersion}`，回执 `{knowledgeId,publishedVersion,revision,audience:"company"}`。只可批准读过的正文、版本和受众，不编辑正文、不广播、不自动推广后续版本；未知结果保留原键、目标和版本，不保存正文为浏览器草稿。明确过期要重新读，不用新版本替换原意图。
 
 **Owner 准备已用员工的隔离模型切换。** 员工详情可读 `profile.modelCutover?: {status:"available"|"awaiting_source_approval",controlRevision,modelProfileId,canRestore?}`；详情同时有独立的 `supportsModelCutover?: true`，用于已经失去当前资格却只回读旧操作；可用性来自当前 Host 与原配置，不把休眠当作已完成资源释放。
+- 普通 `POST /api/v1/system/model-profiles` 更新共享配置时遵从 H03 的既有请求和隔离恢复保护。禁止的执行收件方变更返回 `CONFLICT`，不保存新凭据；原精确回执和非执行标签可继续。不要把新建配置或重新保存凭据理解为批准把现有业务源发送给它。
 - `POST .../organization/employees/:employeeId/model-cutover` 原参 `{operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision}`。原会话和事实保留归档，原收件配置先经旧真实接纳记录验证，在没有在飞、未知状态或未交接原责任时才建隔离后继。结果 `{agentId,modelProfileId,controlRevision,status:"awaiting_source_approval"}`。仍暂停，普通 Resume 不能给新配置打开既有内容。
 - `POST .../organization/employees/:employeeId/model-cutover/restore` 原参 `{operationKey,expectedControlRevision}`。只有当原接收配置、原会话、授予且后继未发都可证，才能显式恢复到原会话与精确原配置，仍暂停；回执 status 为 `restored`，不自动发新请求。两路原操作只读重放均不重新变更，不接受客户端声称的静默、受权或授权来源。
 - `POST .../organization/employees/:employeeId/model-cutover/validate` 仅在真实 Host 明确 `modelCutover.canValidate === true` 且目标版本仍精确、兼容的纯文本传输可验证时接受。输入 `{operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision,content}`，其中 content 是 Owner 此次手动明确交给已选收件方的一段新文本，非空、最多 2048 UTF-8 字节、不含 NUL。回执 `{agentId,modelProfileId,controlRevision,status:"queued"}` 不提升控制版本，也不是实际已发；真正状态从员工详情读回，`validation.status` 分为 queued、sent-unconfirmed、answered、not-sent、rejected，只有实际接纳纯文本响应才返回 text。浏览器不持久化新正文、不自动重发；失联只核对已存事实。实际发送准入之后不能再用原恢复入口。该单次验证不恢复员工运行，不启用旧 Session、Office、Memory、App、Tool 或自动回放。
@@ -1191,6 +1192,7 @@ export interface WatchdogReportsResponse {
 ```
 
 **Governance 前端强纪律**：
+- App 授予为 `revoking` 时只显示「撤权中」，只有当前 Host 明确给 `revoked` 才可提供原安装「恢复授权」；不是增加安装入口。
 - 严禁对 `executeHostControl` 做乐观假装成功；`pause` / `revoke_app_grant` 后必须如实区分“控制门禁已拒绝新派发”与“`CloseReport.resourcesReleased === true` 旧资源已释放”。
 - Watchdog 视图必须常驻只读声明，并把 `asOfSeq`、`coverageStatus`、`excludedCount` 与 `coverageGaps` 置于报告列表顶部：**0 条报告 + 存在 `coverageGaps` 或 `excludedCount > 0` 时，必须提示“仅代表可比对范围内未发现模式，不等于全量无异常”**。
 
