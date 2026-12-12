@@ -90,6 +90,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
   const packs = new Map(), desktops = new Map(), faults = new Map(), appFaults = new Map(), permits = new Set();
   // One FIFO for both cold activations and later Run admissions. Waiting does not reserve a Worker or a permit.
   const queue = new Map(), workerBindings = new Map(), grantSync = new Map(), appliedGrants = new Map();
+  const scopedChanges = new Set();
   let stopped = false, pulse, pumping, scheduled = false, dirty = false, loading, kernel;
   let journalBlock, journalRetryAt = 0, journalAttempts = 0;
   const invalidate = tenantId => events.invalidate(tenantId, ['overview','governance_host','governance_watchdog','organization','tasks','conversations','chief_messages']);
@@ -109,8 +110,22 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       }).finally(() => { pumping = undefined; if (dirty) wake(); });
     });
   }
+  function modelCutoverQuiescent(agentId) {
+    if (stopped || journalBlock || scopedChanges.has(agentId) || packs.has(agentId) || queue.has(agentId)) return false;
+    const agent=store.getAgent(agentId);
+    return Boolean(agent?.enabled && !agent.recoveryBlocked && !agent.revocationConverging &&
+      !installed(agentId).some(inst=>grantSync.has(grantKey(inst))) &&
+      store.listResources?.(agentId).every(row=>row.status==='released'));
+  }
+  async function withQuiescentAgent(agentId,apply) {
+    if (!modelCutoverQuiescent(agentId)) return apply(false);
+    // This is an admission guard for one commit after real release, not a Pause or a reason to close live work.
+    scopedChanges.add(agentId);
+    try {return await apply(true);}
+    finally {scopedChanges.delete(agentId);wake();}
+  }
   function current(pack) {
-    if (stopped || journalBlock || pack.sealed || packs.get(pack.agent.agentId) !== pack) return false;
+    if (stopped || journalBlock || scopedChanges.has(pack.agent.agentId) || pack.sealed || packs.get(pack.agent.agentId) !== pack) return false;
     const live = store.getAgent(pack.agent.agentId);
     return runnable(live) && live.controlRevision === pack.agent.controlRevision && live.modelProfileId === pack.agent.modelProfileId &&
       store.getModelProfile(live.modelProfileId)?.revision === pack.profileRevision;
@@ -250,6 +265,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     if (journalBlock) return;
     for (const [id,item] of queue) {
       if (stopped || permits.size >= maxConcurrentRuns) break;
+      if (scopedChanges.has(id)) continue;
       if (item.pack) {
         const next = !item.signal.aborted && current(item.pack) && !backoff(item.pack.agent) && planFor(item.pack.agent,item.pack)?.target;
         if (!sameBinding(next,item.pack.target)) {
@@ -756,7 +772,9 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     for (const app of definitions.values()) if (app.listOutbox) bridge('outbox/'+app.appDefinitionId,() => acceptOutbox(app)).catch(() => {});
     if (stopped) return;
     for (const agent of store.listAgents()) {
-      const id = agent.agentId, pack = packs.get(id), installs = installed(id);
+      const id = agent.agentId;
+      if (scopedChanges.has(id)) continue;
+      const pack = packs.get(id), installs = installed(id);
       for (const inst of installs) {
         const key = grantKey(inst);
         if (needsGrantSync(inst) && !grantSync.has(key) && !(appliedGrants.get(key)?.retryAt > Date.now()))
@@ -808,7 +826,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       blockingSince:fault?.since ?? null,nextRetryAt:fault?.retryAt ? new Date(fault.retryAt).toISOString() : null,
       pendingAttentionCount:pending,associatedTasks:[],asOf:new Date().toISOString()};
   }
-  return {wake,activity,
+  return {wake,activity,modelCutoverQuiescent,withQuiescentAgent,
     async start() { if (!stopped && !pulse) {pulse = setInterval(wake,1000); pulse.unref(); wake();} },
     capacity:() => ({maxConcurrentRuns,activeRuns:permits.size,queuedRuns:queue.size,maxWorkers,
       activeWorkers:[...packs.values()].reduce((n,p) => n+(p.desktop?.listApps().filter(a => a.status !== 'registered').length ?? 0),0),

@@ -143,6 +143,32 @@ test('concurrent cold activations share one Kernel, use one FIFO across activati
   await f.scheduler.close();
 });
 
+test('a short naturally released scope change fences only that Agent and leaves other work running',async()=>{
+  const f=fixture(['a','b']), committed=gate();
+  const one=f.scheduler.withQuiescentAgent('a',async eligible=>{
+    assert.equal(eligible,true);
+    await committed.promise;
+    throw problem('SYNTHETIC_COMMIT_LOSS');
+  });
+  try {
+    assert.equal(await f.scheduler.withQuiescentAgent('a',async eligible=>eligible),false);
+    await f.scheduler.start();
+    await until(()=>f.log.some(r=>r[0]==='run'&&r[1]==='b'));
+    assert.equal(f.pending.get('a').length,1);
+    assert.ok(!f.log.some(r=>r[1]==='a'));
+    assert.equal(f.agents.get('a').paused,undefined);
+    committed.open();
+    await assert.rejects(one,{code:'SYNTHETIC_COMMIT_LOSS'});
+    await until(()=>f.log.some(r=>r[0]==='run'&&r[1]==='a'));
+    assert.equal(await f.scheduler.withQuiescentAgent('a',async eligible=>eligible),false,'a real existing pack cannot be closed by the change');
+    assert.equal(f.agents.get('a').controlRevision,1);
+  } finally {
+    committed.open();
+    await one.catch(()=>{});
+    await f.scheduler.close();
+  }
+});
+
 test('pause during the Office reservation seals before return, discards the unstarted launch and schedules no late Worker',async()=>{
   const pending=gate(),entered=gate();
   const f=fixture(['a'],{prepare:()=>{entered.open();return pending.promise;}});
