@@ -4,7 +4,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { EmployeeRole, OfficeWorkerBinding } from '../contracts.js';
 import { CALENDAR_MIGRATION, CALENDAR_SCHEMA, CALENDAR_SCHEMA_VERSION, FIRST_KNOWLEDGE_SCHEMA_VERSION, GRANT_HISTORY,
   KNOWLEDGE_MIGRATION, KNOWLEDGE_SCHEMA_VERSION, KNOWLEDGE_V8_MIGRATION, SCHEMA, SCHEMA_VERSION,
-  STAFFING_POSITION_MIGRATION, STAFFING_POSITION_SCHEMA_VERSION } from './schema.js';
+  COMPANY_KNOWLEDGE_MIGRATION, COMPANY_KNOWLEDGE_SCHEMA_VERSION, STAFFING_POSITION_MIGRATION, STAFFING_POSITION_SCHEMA_VERSION,
+  TASK_HOLD_MIGRATION, TASK_HOLD_SCHEMA_VERSION } from './schema.js';
 
 export const HUMAN = 'human';
 export const employeePrincipal = (employeeId: string) => 'employee:' + employeeId;
@@ -102,19 +103,23 @@ export class OfficeDb {
       this.write(() => {
         const supportedVersion = channelsEnabled ? CHANNEL_SCHEMA_VERSION : knowledgeEnabled ? KNOWLEDGE_SCHEMA_VERSION : calendarEnabled ? CALENDAR_SCHEMA_VERSION : SCHEMA_VERSION;
         const version = this.database.pragma('user_version', { simple: true });
-        const hasStaffingPosition = version === STAFFING_POSITION_SCHEMA_VERSION;
-        requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 && (version <= supportedVersion || hasStaffingPosition),
+        const additiveVersion = Math.max(
+          this.hasColumn('employees','position_brief') ? STAFFING_POSITION_SCHEMA_VERSION : 0,
+          this.hasColumn('tasks','held') ? TASK_HOLD_SCHEMA_VERSION : 0,
+          this.hasCompanyKnowledge() ? COMPANY_KNOWLEDGE_SCHEMA_VERSION : 0);
+        const hasAdditions = additiveVersion > 0;
+        requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 &&
+          (hasAdditions ? version === additiveVersion : version <= supportedVersion),
           'OFFICE_SCHEMA_VERSION',
           'Office storage uses an unsupported schema version for this startup configuration.');
         const hasTable = (name: string) => Boolean(this.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", name));
         const hasCalendar = hasTable('reminders'), hasKnowledge = hasTable('knowledge'), hasChannels = hasTable('channel_members');
-        requireOffice(hasStaffingPosition === Boolean(this.get("SELECT 1 FROM pragma_table_info('employees') WHERE name='position_brief'")) &&
-          (!hasCalendar || (calendarEnabled && version >= CALENDAR_SCHEMA_VERSION)) &&
+        requireOffice((!hasCalendar || (calendarEnabled && version >= CALENDAR_SCHEMA_VERSION)) &&
           (version !== CALENDAR_SCHEMA_VERSION || hasCalendar) &&
           (!hasKnowledge || knowledgeEnabled) &&
-          (hasStaffingPosition || version === CHANNEL_SCHEMA_VERSION || hasKnowledge === (version >= FIRST_KNOWLEDGE_SCHEMA_VERSION)) &&
+          (hasAdditions || version === CHANNEL_SCHEMA_VERSION || hasKnowledge === (version >= FIRST_KNOWLEDGE_SCHEMA_VERSION)) &&
           hasKnowledge === hasTable('knowledge_versions') && (!hasChannels || channelsEnabled) &&
-          (hasStaffingPosition || (version === CHANNEL_SCHEMA_VERSION) === hasChannels),
+          (hasAdditions || (version === CHANNEL_SCHEMA_VERSION) === hasChannels),
         'OFFICE_SCHEMA_VERSION', 'Stored Office domains do not match this startup configuration.');
         if (version === 0) {
           this.database.exec(SCHEMA);
@@ -142,7 +147,7 @@ export class OfficeDb {
           if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_SCHEMA);
         } else if (calendarEnabled && !hasCalendar) this.database.exec(CALENDAR_MIGRATION);
         if (channelsEnabled && !hasChannels) migrateChannelSchema(this.database);
-        if (!hasStaffingPosition && version !== supportedVersion) this.database.pragma('user_version = ' + supportedVersion);
+        if (!hasAdditions && version !== supportedVersion) this.database.pragma('user_version = ' + supportedVersion);
         initialize?.(this);
       });
     } catch (error) {
@@ -151,12 +156,34 @@ export class OfficeDb {
     }
   }
 
+  private hasColumn(table: string, column: string): boolean {
+    return Boolean(this.get('SELECT 1 FROM pragma_table_info(?) WHERE name=?',table,column));
+  }
+
+  private ensureAdditiveColumn(table: string, column: string, version: number, migration: string): void {
+    requireOffice(this.database.inTransaction,'OFFICE_STORAGE_CONFIG','Schema changes must be part of the original committed operation.');
+    if (this.hasColumn(table,column)) return;
+    const current = this.database.pragma('user_version', {simple:true}) as number;
+    this.database.exec(migration);
+    this.database.pragma('user_version = ' + Math.max(current,version));
+  }
+
   seedPositionBrief(tenantId: string, employeeId: string, brief: string): void {
-    if (this.database.pragma('user_version', { simple: true }) !== STAFFING_POSITION_SCHEMA_VERSION) {
-      this.database.exec(STAFFING_POSITION_MIGRATION);
-      this.database.pragma('user_version = ' + STAFFING_POSITION_SCHEMA_VERSION);
-    }
+    this.ensureAdditiveColumn('employees','position_brief',STAFFING_POSITION_SCHEMA_VERSION,STAFFING_POSITION_MIGRATION);
     this.run('UPDATE employees SET position_brief = ? WHERE tenant_id = ? AND employee_id = ?', brief, tenantId, employeeId);
+  }
+
+  ensureTaskHold(): void {
+    this.ensureAdditiveColumn('tasks','held',TASK_HOLD_SCHEMA_VERSION,TASK_HOLD_MIGRATION);
+  }
+
+  hasCompanyKnowledge(): boolean {
+    return this.hasColumn('knowledge','company_version');
+  }
+
+  ensureCompanyKnowledge(): void {
+    requireOffice(this.knowledgeEnabled,'NOT_FOUND','Knowledge is not enabled in this space.');
+    this.ensureAdditiveColumn('knowledge','company_version',COMPANY_KNOWLEDGE_SCHEMA_VERSION,COMPANY_KNOWLEDGE_MIGRATION);
   }
 
   get<Row>(sql: string, ...params: unknown[]): Row | undefined {

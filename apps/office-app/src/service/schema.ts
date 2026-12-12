@@ -440,3 +440,9 @@ DROP TABLE previous_knowledge;
 export const STAFFING_POSITION_SCHEMA_VERSION = 10;
 export const STAFFING_POSITION_MIGRATION = `ALTER TABLE employees ADD COLUMN position_brief TEXT
   CHECK (position_brief IS NULL OR length(CAST(position_brief AS BLOB)) BETWEEN 1 AND 2048)`;
+
+export const TASK_HOLD_SCHEMA_VERSION = 11;
+export const TASK_HOLD_MIGRATION = 'ALTER TABLE tasks ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))';
+
+export const COMPANY_KNOWLEDGE_SCHEMA_VERSION = 12;
+export const COMPANY_KNOWLEDGE_MIGRATION = 'ALTER TABLE knowledge ADD COLUMN company_version INTEGER CHECK (company_version > 0)';
