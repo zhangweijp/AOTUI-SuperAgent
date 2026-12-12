@@ -123,7 +123,7 @@ async function openFrom(actor: Actor, slot: string) {
 async function taskAction(actor: Actor, name: string, title: string, args: JsonObject) {
   const active = await turnWithTool(actor, 'TaskDetail', name, title);
   const result = await invoke(active, args);
-  expect(result.success).toBe(true);
+  expect(result.success, JSON.stringify(result)).toBe(true);
   return result;
 }
 
@@ -794,6 +794,173 @@ it.each(['root', 'child'] as const)('keeps %s responsibility when a replacement 
         .toEqual({ status: 'ready', value: { entity_type: 'task', id: sharedId } });
     } finally { next.turn.release(); }
   }), 25_000);
+
+it('exchanges same-department roles only after a private, current handoff is acknowledged and accepted',
+  () => withOfficeRuntime(async (runtime, office, dbPath) => {
+    const tenant = 'test';
+    const chief = await startActor(runtime, office, chiefRoute);
+    const outgoing = await startActor(runtime, office, routerRoute);
+    const incoming = await startActor(runtime, office, executorRoute);
+    const colleague = await startAdditionalExecutor(runtime, office, 'casey', 'Casey');
+    const staff = (actor: Actor) => ({ entity_type: 'employee', id: actor.route.employeeId });
+    const title = 'Finance supervisor transition';
+    const plan = { title, brief: 'Review the shared role procedures.', internal_only: true,
+      assignee: staff(outgoing), handoff_to: staff(incoming), operation_key: 'create-transition' };
+    const create = await nativeTool(chief, 'Home', 'create_task');
+    let taskId: string;
+    try {
+      const receipt = await create.invoke({ args: plan, refSlots: [] });
+      if (receipt.kind !== 'invocation' || receipt.result.status !== 'completed' || !receipt.result.result.success ||
+        typeof receipt.result.result.data?.taskId !== 'string') throw new Error(JSON.stringify(receipt));
+      taskId = receipt.result.result.data.taskId;
+      expect(await create.invoke({ args: { ...plan, handoff_to: staff(colleague) }, refSlots: [] })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: false, error: { code: 'OPERATION_KEY_CONFLICT' } } },
+      });
+    } finally { create.turn.release(); }
+    expect((await office.readTask(tenant, taskId)).requirements).toMatchObject([{ reqVersion: 1, links: [staff(incoming)] }]);
+    expect(await office.readRouterPosition(tenant, outgoing.route.agentId)).toBeNull();
+    await expect(office.readRouterHandoff(tenant, taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await openTask(chief, taskId);
+    await openTask(outgoing, taskId);
+    const stale = await nativeTool(outgoing, 'TaskDetail', 'submit_handoff');
+    try {
+      expect(stale.view.body).toContain('David');
+      await office.renameOrganization(tenant, { operationKey: 'rename-successor', target: { entity_type: 'employee', id: incoming.route.employeeId },
+        expectedRevision: 1, name: 'David Updated' });
+      expect(await stale.invoke({ view_id: stale.view.id, refSlots: [],
+        args: { body: 'WRONG-CURRENT-IDENTITY', operation_key: 'stale-successor' } })).toMatchObject({
+        kind: 'invocation', result: { status: 'completed', result: { success: false, error: { code: 'REVISION_CONFLICT' } } },
+      });
+    } finally { stale.turn.release(); }
+    expect((await office.readTask(tenant, taskId)).submissions).toEqual([]);
+
+    const privateDm = 'OUTGOING-DM-ONLY: no document or new role may inherit this.';
+    await sendEmployeeDm(outgoing, colleague.route.employeeId, 'old-private-dm', privateDm);
+    const dm = await turnWithTool(outgoing, 'Conversation', 'send_message', privateDm);
+    const oldMessage = dm.turn.inspectRef(address(dm.observation, 'Conversation', 'messages[0]', privateDm), 'value');
+    dm.turn.release();
+    if (oldMessage.status !== 'ready') throw new Error('The private DM reference was not adopted.');
+
+    const body1 = 'RESTRICTED-V1: Validate the Finance checklist.';
+    const body2 = 'RESTRICTED-V2: 复核 Finance checklist and sign the monthly register.';
+    await taskAction(outgoing, 'submit_handoff', 'David Updated', { operation_key: 'share-first', body: body1 });
+    const home = await turnWithTool(incoming, 'Home', 'open_detail', 'You are the designated successor');
+    const incomingHome = await invoke(home, { target: address(home.observation, 'Home', 'tasks[0]') }, ['target']);
+    expect(incomingHome.success).toBe(true);
+    const candidates = async () => (await office.listPendingAttentions()).filter(item => item.employeeId === incoming.route.employeeId);
+    const [first] = await candidates();
+    expect(first?.requestId).toBeTypeOf('string');
+    await office.acknowledgeAttention(first!.requestId);
+    const publication = { bindingId: incoming.bindingId, runtimeInstanceId: incoming.app.instanceId, requestIds: [first!.requestId] };
+    expect(await office.readPublishedAttention(publication)).toMatchObject({ requestIds: [first!.requestId] });
+    const approveEarly = async (body: string, key: string) => {
+      const review = await turnWithTool(chief, 'TaskDetail', 'review_work', body);
+      expect(review.view.body).toContain('cannot accept yet');
+      expect(await invoke(review, { decision: 'accept', operation_key: key })).toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+    };
+    await approveEarly(body1, 'too-soon-first');
+    await openTask(colleague, taskId);
+    const other = await adopt(colleague);
+    try {
+      const view = other.observation.views.find(view => view.type === 'TaskDetail' && view.name === title);
+      expect(view?.body).toContain('A restricted role handoff document was submitted.');
+      expect(view?.body).not.toContain(body1);
+      expect(locate(other.observation, 'TaskDetail', 'acknowledge_handoff', title)).toBeNull();
+    } finally { other.turn.release(); }
+    expect(JSON.stringify(await office.readTask(tenant, taskId))).not.toContain(body1);
+    expect(JSON.stringify((await office.readModelHandoffSource(chiefRoute, taskId)).source)).not.toContain(body1);
+
+    const ack1 = await turnWithTool(incoming, 'TaskDetail', 'acknowledge_handoff', body1);
+    expect(ack1.view.body).toContain('does not write to Memory');
+    expect((await invoke(ack1, { operation_key: 'acknowledge-first' })).success).toBe(true);
+    await taskAction(chief, 'review_work', 'The successor acknowledged this version.',
+      { operation_key: 'revise-first', decision: 'revise', feedback: 'Include the monthly register.' });
+    expect(await office.readPublishedAttention(publication)).toMatchObject({ requestIds: [] });
+    await taskAction(outgoing, 'submit_handoff', title, { operation_key: 'share-second', body: body2 });
+    await approveEarly(body2, 'old-consent-is-not-current');
+    const ack2 = await turnWithTool(incoming, 'TaskDetail', 'acknowledge_handoff', body2);
+    const [second] = await candidates();
+    expect(second?.requestId).toBeTypeOf('string');
+    expect(second?.requestId).not.toBe(first!.requestId);
+    expect(ack2.view.body).not.toContain(body1);
+    expect((await invoke(ack2, { operation_key: 'acknowledge-second' })).success).toBe(true);
+    await expect(office.readRouterHandoff(tenant, taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await taskAction(chief, 'review_work', 'The successor acknowledged this version.', { operation_key: 'accept-second', decision: 'accept' });
+    const { body, ...selection } = await office.readRouterHandoff(tenant, taskId);
+    expect(body).toBe(body2);
+    expect(selection).toMatchObject({ departmentId: 'finance', taskId, documentVersion: 2,
+      outgoingEmployeeId: outgoing.route.employeeId, outgoingRevision: 1, incomingEmployeeId: incoming.route.employeeId, incomingRevision: 2 });
+
+    const leftoverTitle = 'Unfinished ordinary Finance work';
+    const leftover = await createTask(chief, leftoverTitle, { internal_only: true, assignee: staff(outgoing) });
+    await openTask(outgoing, leftover);
+    await openTask(chief, leftover);
+    await taskAction(outgoing, 'submit_work', leftoverTitle, { operation_key: 'work-result', result: 'Ordinary result awaits review.' });
+    const confirm = { operationKey: 'owner-confirm-transition', ...selection };
+    await expect(office.confirmRouterHandoff(tenant, confirm, true)).rejects.toMatchObject({
+      code: 'CONFLICT', message: expect.stringContaining('Office 资源均已释放'),
+    });
+    await releaseActor(office, outgoing);
+    await releaseActor(office, incoming);
+    await expect(office.confirmRouterHandoff(tenant, confirm, true)).rejects.toMatchObject({
+      code: 'CONFLICT', message: expect.stringContaining('未结任务'),
+    });
+    await taskAction(chief, 'review_work', leftoverTitle, { operation_key: 'accept-ordinary-work', decision: 'accept' });
+    await expect(office.confirmRouterHandoff(tenant, { ...confirm, documentVersion: 1 }, true)).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    const taskNotices = () => {
+      const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+      try {
+        return db.prepare<[string, string], { request_id: string; employee_id: string; handed_off_at: number | null }>(
+          "SELECT request_id, employee_id, handed_off_at FROM outbox WHERE tenant_id = 'test' AND subject_type = 'task' AND subject_id IN (?, ?)"
+        ).all(taskId, leftover);
+      } finally { db.close(); }
+    };
+    const before = taskNotices();
+    expect(new Set(before.map(row => row.employee_id))).toEqual(new Set(['maya', 'alex', 'david']));
+    await expect(office.confirmRouterHandoff(tenant, confirm, true)).rejects.toMatchObject({
+      code: 'CONFLICT', message: expect.stringContaining('原任务通知未完成'),
+    });
+    // Simulate trusted Host receipts only for original, current work, never for the superseded v1 notice.
+    for (const { request_id, employee_id } of before) {
+      if (employee_id !== outgoing.route.employeeId && request_id !== second!.requestId) continue;
+      await office.acknowledgeAttention(request_id);
+      await office.acknowledgeHandoff(request_id);
+    }
+    const afterReceipts = taskNotices();
+    const applied = await office.confirmRouterHandoff(tenant, confirm, true);
+    expect(applied).toEqual({ ...selection, outgoingRevision: 2, incomingRevision: 3 });
+    expect(taskNotices()).toEqual(afterReceipts);
+    expect(afterReceipts.find(row => row.request_id === first!.requestId)?.handed_off_at).toBeNull();
+    expect(await office.confirmRouterHandoff(tenant, confirm, false)).toEqual(applied);
+    await expect(office.confirmRouterHandoff(tenant, { ...confirm, documentVersion: 1 }, true))
+      .rejects.toMatchObject({ code: 'OPERATION_KEY_CONFLICT' });
+    const marker = { role: 'department_router', submissionId: selection.submissionId };
+    expect(await office.readRouterPosition(tenant, incoming.route.agentId)).toEqual(marker);
+    expect(await office.readRouterPosition(tenant, outgoing.route.agentId)).toEqual({ ...marker, role: 'executor' });
+    await expect(office.readRouterHandoff(tenant, taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    await releaseActor(office, chief);
+    await releaseActor(office, colleague);
+    await office.close();
+    const upgraded = await openOfficeService({ dbPath, spaceId: tenant, launchId: 'after-app-enablement', hostEpoch: 2,
+      calendarEnabled: true, knowledgeEnabled: true });
+    try {
+      expect(await upgraded.confirmRouterHandoff(tenant, confirm, false)).toEqual(applied);
+      expect(await upgraded.readRouterPosition(tenant, incoming.route.agentId)).toEqual(marker);
+      const successor = await startActor(runtime, upgraded, incoming.route);
+      const fresh = await adopt(successor);
+      try { expect(fresh.observation.vstatic?.entries[0]?.content).toContain('David Updated · department router'); }
+      finally { fresh.turn.release(); }
+      const homeTool = await turnWithTool(successor, 'Home', 'open_detail');
+      expect(await invoke(homeTool, { target: oldMessage.value })).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+      await openTask(successor, taskId);
+      const history = await adopt(successor);
+      try {
+        expect(history.observation.views.find(view => view.type === 'TaskDetail' && view.name === title)?.body).toContain(body2);
+      } finally { history.turn.release(); }
+      expect((await successor.app.beginClose().completion).resourcesReleased).toBe(true);
+    } finally { await upgraded.close(); }
+  }), 35_000);
 
 it('rejects a requirement evidence link its assignee cannot read and allows explicitly shared rows',
   () => withOfficeRuntime(async (runtime, office) => {
