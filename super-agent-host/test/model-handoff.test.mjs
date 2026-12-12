@@ -34,7 +34,7 @@ const listen = async server => {
   return 'http://127.0.0.1:' + server.address().port;
 };
 
-for (const scenario of ['answered', 'limits-changed-in-queue', 'partial']) {
+for (const scenario of ['answered', 'limits-changed-in-queue', 'grant-revoked-in-queue', 'partial']) {
   test('Owner-approved read-only Office handoff: ' + scenario, { timeout: 65000 }, t => exerciseHandoff(t, scenario));
 }
 
@@ -187,39 +187,59 @@ async function exerciseHandoff(t, scenario) {
       const preview = await api(route + '/handoff/preview', input);
       assert.deepEqual(JSON.parse(preview.content), { task: input.task });
       const intent = { ...input, approval: preview.approval };
-      const changing = scenario === 'limits-changed-in-queue';
-      const holders = changing ? ['Hold1', 'Hold2'] : [];
+      const blocked = scenario !== 'partial';
+      const holders = blocked ? ['Hold1', 'Hold2'] : [];
       for (const name of holders) {
         const { tenantId } = await api('companies', { ...seed, operationKey: name, employeeNames: { ...seed.employeeNames, chief: name } });
         await api('tenants/' + tenantId + '/chief/messages', { operationKey: 'hold', content: 'Hold one ordinary permit.' });
         await model.actor(name).take();
       }
       assert.deepEqual(await api(route + '/handoff', intent), queued);
-      if (changing) {
+      let resumeRevision = expectedControlRevision;
+      if (blocked) {
         assert.deepEqual((await status()).handoff, { status: 'queued' });
-        // Still fits; a different approved budget must nevertheless block the old request.
-        await setLimits({ ...baseLimits, maxInputTokens: baseLimits.maxInputTokens + 1 });
+        assert.equal(packets.length, 0);
+        if (scenario === 'grant-revoked-in-queue') {
+          const { agents, capacity } = await api(governance);
+          assert.equal(capacity.activeRuns, holders.length);
+          const officeGrant = agents.find(a => a.agentId === employee.agentId).appGrants
+            .find(grant => grant.appDefinitionId === 'office' && grant.status === 'active');
+          assert.ok(officeGrant);
+          const { agent } = await api(governance + '/actions', { action: 'revoke_app_grant', operationKey: 'revoke-queued-handoff-source',
+            expectedControlRevision, agentId: employee.agentId, reason: 'Withdraw the already queued synthetic task source.',
+            installationId: officeGrant.installationId, grantId: officeGrant.grantId });
+          assert.equal(agent.operationalControl.paused, true);
+          assert.equal(agent.appGrants.find(grant =>
+            grant.installationId === officeGrant.installationId && grant.grantId === officeGrant.grantId)?.status, 'revoked');
+          resumeRevision = agent.operationalControl.controlRevision;
+          assert.equal(resumeRevision, expectedControlRevision + 1);
+        } else {
+          // Still fits; a different approved budget must nevertheless block the old request.
+          await setLimits({ ...baseLimits, maxInputTokens: baseLimits.maxInputTokens + 1 });
+        }
         for (const name of holders) await model.actor(name).finish();
       }
-      const expected = { status: changing ? 'not-sent' : 'sent-unconfirmed' };
+      const expected = { status: blocked ? 'not-sent' : 'sent-unconfirmed' };
       await until(status, s => s?.handoff?.status === expected.status);
       await until(() => api(governance), view => view.capacity.activeRuns === 0);
       assert.deepEqual((await status()).handoff, expected);
       assert.equal((await status()).validation, undefined);
       assert.deepEqual(await detail(primaryId), primaryBefore);
-      await control('resume', 'still-isolated', expectedControlRevision, 409);
+      const denied = await control('resume', 'still-isolated', resumeRevision, 409);
+      assert.equal(denied.error.code, 'CONFLICT');
+      assert.match(denied.error.message, /仍与旧数据隔离/);
       await stop();
       await start();
       assert.deepEqual(await api(route + '/handoff', intent), queued);
-      await api(route + '/handoff', { ...intent, operationKey: 'another-attempt' }, 409);
+      await api(route + '/handoff', { ...intent, operationKey: 'another-attempt', expectedControlRevision: resumeRevision }, 409);
       assert.deepEqual((await status()).handoff, expected);
       await delay(500);
       await stop();
-      assert.equal(packets.length, changing ? 0 : 1);
-      if (!changing) assert.equal(JSON.parse(packets[0].raw).messages[1].content, preview.content);
+      assert.equal(packets.length, blocked ? 0 : 1);
+      if (!blocked) assert.equal(JSON.parse(packets[0].raw).messages[1].content, preview.content);
       ledger(db => {
         const requests = db.prepare('SELECT requestId,status FROM modelRequests WHERE modelProfileId=?').all(alternative.profileId);
-        assert.deepEqual(requests.map(row => row.status), changing ? [] : ['interrupted']);
+        assert.deepEqual(requests.map(row => row.status), blocked ? [] : ['interrupted']);
         for (const { requestId } of requests) {
           for (const table of ['operations', 'interactionUnits', 'requestMembers'])
             assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table + ' WHERE requestId=?').get(requestId).n, 0);
