@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openOfficeService, type OfficeService, type OfficeWorkerBinding, type OfficeWorkerLaunch,
   type EntityRef, type ProvisionTenantInput } from '../dist/service/index.js';
-import { digest, OfficeDb } from '../dist/service/database.js';
+import { digest, HUMAN, OfficeDb } from '../dist/service/database.js';
 import { sendChiefMessage } from '../dist/service/chat.js';
 import { provisionTenant } from '../dist/service/organization.js';
 import type { OfficeSnapshot } from '../dist/service/projections.js';
@@ -360,6 +360,78 @@ describe('Office service consumer', () => {
     expect(await asChief('execute', edit)).toMatchObject({ ok: true, result: { revision: employee.revision + 1 } });
     expect((await office.readOrganization('test')).employees.find(row => row.employeeId === employee.employeeId))
       .toMatchObject({ role: employee.role, profile: edit.input.newText, revision: employee.revision + 1 });
+  });
+
+  it.each(['pending', 'unknown'] as const)('tells only the Chief to check a %s delivery without resending', async status => {
+    await office.provisionTenant(seed);
+    const router = { ...chief, employeeId: 'router', agentId: 'agent-r', installationId: 'office-r', grantId: 'grant-r' };
+    let asChief = await registeredWorker(office, chief);
+    let asRouter = await registeredWorker(office, router);
+    const acceptRoot = async (key: string) => {
+      const { message } = await office.sendChiefMessage('test', { operationKey: key + '-request', content: 'Review ' + key });
+      const task = (await asChief<Observation>('execute', { kind: 'create_task', input: {
+        operationKey: key + '-root', title: key, brief: 'Compare the approved records.',
+        assignee: { entity_type: 'employee', id: 'router' }, originMessage: { entity_type: 'message', id: message.messageId },
+      } })).result!;
+      const submitted = (await asRouter<Observation>('execute', { kind: 'update_task', observed: task,
+        command: { kind: 'submit_work', operationKey: key + '-submit', result: 'The records agree.' } })).result!;
+      const accepted = (await asChief<Observation>('execute', { kind: 'update_task', observed: submitted,
+        command: { kind: 'review_work', operationKey: key + '-accept', decision: 'accept' } })).result!;
+      return { message, accepted, ref: { entity_type: 'task' as const, id: task.taskId } };
+    };
+    const snapshot = async (call: typeof asChief, ref: EntityRef) => {
+      const view = await call<OfficeSnapshot>('snapshot', { details: [{ ref }],
+        search: { generation: 'deliveries', visible: 10, input: { scope: 'actionable', entityTypes: ['task'] } } });
+      expect(view.ok).toBe(true);
+      return view.result!;
+    };
+
+    const normal = await acceptRoot('Normal delivery');
+    const ready = await snapshot(asChief, normal.ref);
+    expect(ready.home.tasks.signals).toContain('Deliver: 1');
+    expect(ready.details).toMatchObject([{ kind: 'task', canDeliver: true }]);
+    expect(await asChief<SendReceipt>('execute', { kind: 'send_message', conversationId: normal.message.conversationId,
+      observed: normal.message.seq, input: { operationKey: 'formal-result', content: 'The records agree.',
+        requestAttention: false, deliveryFor: normal.ref } }))
+      .toMatchObject({ ok: true, result: { receiptId: expect.any(String) } });
+    const delivered = await snapshot(asChief, normal.ref);
+    expect(delivered.home.tasks.signals ?? '').not.toMatch(/(?:Deliver|Check delivery):/);
+    expect(delivered.home.tasks.items).not.toContainEqual(expect.objectContaining({ ref: normal.ref }));
+    expect(delivered.search?.items).not.toContainEqual(expect.objectContaining({ ref: normal.ref }));
+
+    const unresolved = await acceptRoot('Unresolved delivery');
+    for (const worker of [chief, router]) {
+      await office.onAppInstanceReleased({ reason: 'close_released', hostEpoch: 1, agentId: worker.agentId,
+        installationId: worker.installationId, incarnationId: worker.incarnationId,
+        runtimeInstanceId: 'runtime-' + worker.employeeId, releasedAtMs: Date.now() });
+    }
+    await office.close();
+    const storage = new OfficeDb(options().dbPath);
+    try {
+      storage.write(() => storage.run(`INSERT INTO human_deliveries
+        (tenant_id, root_task_id, terminal_revision, human_target, receipt_id, operation_key, status, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, 'test', unresolved.ref.id, unresolved.accepted.revision, HUMAN,
+      'fixture-unresolved-receipt', 'fixture-unresolved-delivery', status, storage.now()));
+    } finally { storage.close(); }
+    office = await openOfficeService({ ...options(), hostEpoch: 2, launchId: 'delivery-check' });
+    asChief = await registeredWorker(office, chief);
+    asRouter = await registeredWorker(office, router);
+    const waiting = await snapshot(asChief, unresolved.ref);
+    expect(waiting.home.tasks.signals).toContain('Check delivery: 1');
+    expect(waiting.home.tasks.signals).not.toContain('Deliver:');
+    for (const items of [waiting.home.tasks.items, waiting.search?.items]) {
+      const item = items?.find(row => row.ref.id === unresolved.ref.id);
+      expect(item?.summary).toContain('do not resend');
+      expect(item?.summary).not.toContain('follow the Original Owner message link');
+    }
+    expect(waiting.details).toMatchObject([{ kind: 'task', canDeliver: false, view: { task: {
+      deliveryStage: 'delivery_' + status, deliveryReceipt: { status, deliveryMessageId: null },
+    } } }]);
+    const teammate = await snapshot(asRouter, unresolved.ref);
+    expect(teammate.home.tasks.signals ?? '').not.toMatch(/(?:Deliver|Check delivery):/);
+    expect(teammate.home.tasks.items).not.toContainEqual(expect.objectContaining({ ref: unresolved.ref }));
+    expect(teammate.search?.items).not.toContainEqual(expect.objectContaining({ ref: unresolved.ref }));
+    expect(teammate.details).toMatchObject([{ kind: 'task', canDeliver: false }]);
   });
 
   it('recovers old send receipts using the stored message, attention and delivery after reopening the database', async () => {

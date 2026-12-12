@@ -87,6 +87,11 @@ function address(observation: AppObservation, viewType: string, slot: string, co
   return [observation.appId, view.id, slot].join('.');
 }
 
+function taskSignals(body: string | undefined) {
+  const prefix = 'My task signals: ';
+  return body?.split('\n').find(line => line.startsWith(prefix))?.slice(prefix.length).split(' · ').sort();
+}
+
 async function turnWithTool(actor: Actor, viewType: string, name: string, containing?: string) {
   const end = performance.now() + 5000;
   do {
@@ -478,6 +483,7 @@ it('drives three Office Workers through cold Chief review, long Markdown deliver
       expect(messageHeader).toContain('[Invoice review](delivery_tasks[0]:EntityRef)');
       expect(messageHeader).toContain('receipt `' + sent.data?.receiptId + '`');
       expect(replay.view.body.includes(report)).toBe(true);
+      expect(taskSignals(replay.observation.views.find(view => view.type === 'Home')?.body)).toBeUndefined();
       const completed = replay.observation.views.find(view => view.type === 'TaskDetail');
       expect(completed?.body.split('## Requirements v')[0]).toContain('**Formal delivery:** delivered');
       expect(completed?.body).not.toContain('delivery_task:EntityRef');
@@ -554,7 +560,7 @@ it('opens and reviews the sixth pending task through actionable SearchResults',
     const search = await nativeTool(reviewer, 'Home', 'search');
     try {
       expect(search.view.body).toContain('## Tasks requiring action (5/6)');
-      expect(search.view.body).toContain('1 more. Use search with scope=actionable and entity_types=[task].');
+      expect(search.view.body).toMatch(/1 more\. Use search with scope=actionable and entity_types=\[task\]\.\n+My task signals: Review: 6\n/);
       expect(search.view.body).not.toContain(title);
       expect(await search.invoke({ args: { scope: 'actionable', entity_types: ['task'] }, refSlots: [] }))
         .toMatchObject({ kind: 'invocation', result: { status: 'completed', result: { success: true } } });
@@ -585,6 +591,7 @@ it('opens and reviews the sixth pending task through actionable SearchResults',
     });
     const mixed = await nativeTool(reviewer, 'Home', 'open_detail');
     try {
+      expect(taskSignals(mixed.view.body)).toEqual(['Deliver: 1', 'Review: 5']);
       const results = mixed.observation.views.find(view => view.type === 'SearchResults');
       const rows = mixed.modelViews.find(view => view.viewId === results?.id)?.content.split('\n') ?? [];
       const delivery = rows.find(row => row.includes('[Overflow invoice review]'));
@@ -894,10 +901,14 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     const cancelled = await createTask(chief, 'Cancelled invoice work', { internal_only: true, assignee: assignee(routerRoute.employeeId) });
     const orphan = await createTask(router, 'Still open child under a cancelled parent',
       { parent_task: parent(cancelled), assignee: assignee(executorRoute.employeeId) });
+    await openTask(executor, orphan);
+    await taskAction(executor, 'submit_work', 'Still open child under a cancelled parent', {
+      operation_key: 'submit-before-parent-cancel', result: 'A draft that cannot now be accepted.',
+    });
     await openTask(chief, cancelled);
     await taskAction(chief, 'cancel_task', 'Cancelled invoice work',
       { operation_key: 'cancel-dashboard-parent', reason: 'Owner withdrew the assignment.', external_effects: 'none' });
-    expect((await office.readTask('test', orphan)).task.status).toBe('assigned');
+    expect((await office.readTask('test', orphan)).task.status).toBe('pending_review');
 
     async function home(actor: Actor, containing: string) {
       const active = await turnWithTool(actor, 'Home', 'open_detail', containing);
@@ -905,9 +916,11 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     }
     const person = (body: string, name: string) => body.split('\n').find(line => line.startsWith('- [' + name + '](people['));
     const chiefHome = await home(chief, 'Open tasks you delegated: 1 · Awaiting your review: 0');
+    expect(taskSignals(chiefHome)).toEqual(['Cleanup waiting: 1']);
     expect(person(chiefHome, 'Alex')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
     expect(person(chiefHome, 'David')).toBeUndefined();
     const beforeHold = await home(router, 'Open tasks you delegated: 1 · Awaiting your review: 1');
+    expect(taskSignals(beforeHold)).toEqual(['Cleanup action: 2', 'Review: 1', 'Submit: 1']);
     expect(person(beforeHold, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 1');
     expect(person(beforeHold, 'Nina')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
     expect(beforeHold).toContain('## My delegated work (3/3)');
@@ -916,6 +929,7 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     await openTask(router, pending);
     await taskAction(router, 'set_hold', 'Pending current review', { operation_key: 'hold-current-review', held: true });
     const held = await home(router, 'Awaiting your review: 0 · On hold: 1');
+    expect(taskSignals(held)).toEqual(['Cleanup action: 2', 'On hold: 1', 'Submit: 1']);
     expect(person(held, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0 · On hold: 1');
     expect(held).not.toContain('Your review: submission');
     expect((await office.readTask('test', pending)).task.status).toBe('pending_review');
@@ -948,7 +962,9 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
       expect((await searchEmployee(chief, 'Alex', 'all', '[Alex]')).body).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
       expect(rows.all()).toEqual(beforeSearch);
     } finally { persisted.close(); }
-    expect(await home(executor, '# Office · David')).not.toContain('Open tasks you delegated:');
+    const executorHome = await home(executor, '# Office · David');
+    expect(executorHome).not.toContain('Open tasks you delegated:');
+    expect(taskSignals(executorHome)).toBeUndefined();
     await releaseActor(office, chief);
 
     // Reused employee IDs in another tenant must not change these counts or notify the original reviewer.
@@ -963,6 +979,7 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     const otherRoot = await createTask(otherChief, 'Other tenant root', { internal_only: true, assignee: assignee(routerRoute.employeeId) });
     await createTask(otherRouter, 'Other tenant child', { parent_task: parent(otherRoot), assignee: assignee(executorRoute.employeeId) });
     const otherHome = await home(otherRouter, 'Open tasks you delegated: 1 · Awaiting your review: 0');
+    expect(taskSignals(otherHome)).toEqual(['Submit: 1']);
     expect(person(otherHome, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0');
     expect(await home(router, '# Office · Alex')).toBe(routerHome);
     expect((await office.listPendingAttentions()).filter(item => item.tenantId === 'test')).toEqual(originalNotices);
@@ -1048,10 +1065,11 @@ it('offers the parent submission after child acceptance only to the current assi
     expect((await office.readTask('test', rootId)).task.status).toBe('assigned');
     expect(await office.listPendingAttentions()).toEqual(pendingBeforeReview);
 
-    async function parentLine(actor: Actor) {
+    async function parentLine(actor: Actor, expectedSignal?: string) {
       await openTask(actor, childId);
       const snapshot = await actor.app.preview();
       if (snapshot.status !== 'previewed') throw new Error(snapshot.issue.code);
+      if (expectedSignal) expect(taskSignals(snapshot.views.find(view => view.type === 'Home')?.body)).toEqual([expectedSignal]);
       const child = snapshot.views.find(view => view.type === 'TaskDetail' && view.name === childTitle);
       return child?.body.split('\n## ')[0]?.split('\n').find(line => line.startsWith(parentLink));
     }
@@ -1062,7 +1080,7 @@ it('offers the parent submission after child acceptance only to the current assi
     expect(await parentLine(router)).toBe(parentLink);
     await openTask(chief, rootId);
     await taskAction(chief, 'review_work', rootTitle, { operation_key: 'revise-inventory', decision: 'revise', feedback: 'Cite the ledger.' });
-    expect(await parentLine(router)).toBe(handoff);
+    expect(await parentLine(router, 'Revise: 1')).toBe(handoff);
     await taskAction(router, 'submit_work', rootTitle, { operation_key: 'resubmit-inventory', result: 'Ledger L-4 reconciles.' });
     await openTask(chief, rootId);
     await taskAction(chief, 'review_work', rootTitle, { operation_key: 'accept-inventory', decision: 'accept' });
@@ -1170,6 +1188,11 @@ it('V10-EXT-02 replaces the departed Router’s root reporting and child confirm
     });
     expect(await office.readTask('test', rootId)).toMatchObject({ task: { cancellationCleanupStatus: 'cleanup_pending' },
       cancellationRecord: { ownCleanupConfirmed: true, waitingOnChildren: true } });
+    const waiting = await nativeTool(chief, 'Home', 'open_detail');
+    try {
+      expect(taskSignals(waiting.view.body)).toEqual(['Cleanup waiting: 1']);
+      expect(locate(waiting.observation, 'TaskDetail', 'cancel_task', rootTitle)).toBeNull();
+    } finally { waiting.turn.release(); }
 
     await taskAction(confirmer, 'cancel_task', childTitle, {
       operation_key: 'cancel-expense-child', reason: 'Stop the child after the root was cancelled.', external_effects: 'unknown',
