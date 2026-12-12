@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useId, useState } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { TaskStatus, TaskTreeItem } from '../../contracts/api';
 import { formatUtcTime } from '../../contracts/status-mapping';
@@ -21,30 +21,44 @@ const STATUS_FILTERS: { id: TaskStatus | 'all'; label: string }[] = [
   { id: 'cancelled', label: '已取消' },
 ];
 
-export const TasksPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
+export const TasksPage: React.FC<{ tenantId: string }> = ({ tenantId }) =>
+  <CompanyTasks key={tenantId} tenantId={tenantId} />;
+
+const CompanyTasks: React.FC<{ tenantId: string }> = ({ tenantId }) => {
   const { client, getTenantSignal } = useAppRuntime();
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
 
-  const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
+  const [filter, setFilter] = useState<{ status: TaskStatus | 'all'; visit: number }>({ status: 'all', visit: 0 });
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const statusFilter = filter.status;
+  const viewKey = useId() + ':' + filter.visit;
 
-  const tasksQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, 'tasks', statusFilter),
+  const tasksQuery = useInfiniteQuery({
+    queryKey: tenantQueryKey(tenantId, 'tasks', 'root-pages', statusFilter, viewKey),
     enabled: Boolean(client && tenantId),
-    queryFn: ({ signal }) =>
+    gcTime: 0,
+    initialPageParam: undefined as string | undefined,
+    retry: false,
+    queryFn: ({ signal, pageParam }) =>
       client!.listTaskTree(
         tenantId,
         {
           status: statusFilter === 'all' ? undefined : statusFilter,
           rootOnly: true,
           limit: 100,
+          cursor: pageParam,
         },
         { signal: signal ?? getTenantSignal() },
       ),
+    getNextPageParam: ({ hasMore, nextCursor }, _pages, _previous, pageParams) =>
+      hasMore && nextCursor && !pageParams.includes(nextCursor) ? nextCursor : undefined,
   });
 
-  const roots = tasksQuery.data?.items ?? [];
+  const roots = new Map<string, TaskTreeItem>();
+  for (const page of tasksQuery.data?.pages ?? []) {
+    for (const root of page.items) if (!roots.has(root.taskId)) roots.set(root.taskId, root);
+  }
 
   return (
     <div className="flex h-full flex-col min-h-0">
@@ -57,12 +71,14 @@ export const TasksPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
               ariaLabel="按任务状态筛选"
               size="sm"
               value={statusFilter}
-              onChange={setStatusFilter}
+              onChange={(status) => setFilter(current => status === current.status ? current :
+                { status, visit: current.visit + 1 })}
               options={STATUS_FILTERS}
             />
             <GlassButton
               variant="glass"
               size="icon"
+              disabled={tasksQuery.isFetching}
               onClick={() => void tasksQuery.refetch()}
               aria-label="刷新任务树"
               title="刷新"
@@ -77,12 +93,12 @@ export const TasksPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
         }
       />
 
-      <div className="scroll-edge-mask flex-1 overflow-y-auto px-8 pb-28">
+      <div key={viewKey} className="scroll-edge-mask flex-1 overflow-y-auto px-8 pb-28">
         <div className="scroll-edge-fade-top" aria-hidden="true" />
         <div className="mx-auto max-w-[1040px] pt-5">
-          {tasksQuery.isError && (
+          {tasksQuery.isError && !tasksQuery.isFetchNextPageError && (
             <FailClosedBanner
-              title="任务列表不可用"
+              title={tasksQuery.data ? '未能刷新任务列表（保留已加载任务）' : '任务列表不可用'}
               error={{
                 code: 'HOST_UNAVAILABLE',
                 message: tasksQuery.error instanceof Error ? tasksQuery.error.message : '读取失败',
@@ -97,7 +113,7 @@ export const TasksPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
             </div>
           )}
 
-          {!tasksQuery.isLoading && !tasksQuery.isError && roots.length === 0 && (
+          {!tasksQuery.isLoading && !tasksQuery.isError && roots.size === 0 && (
             <div
               className="apple-grouped-list-subtle px-6 py-12 text-center text-[13px]"
               style={{ color: 'var(--text-secondary)' }}
@@ -106,9 +122,9 @@ export const TasksPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
             </div>
           )}
 
-          {roots.length > 0 && (
+          {roots.size > 0 && (
             <div className="apple-grouped-list divide-y" style={{ borderColor: 'var(--canvas-hairline)' }}>
-              {roots.map((root) => (
+              {Array.from(roots.values(), (root) => (
                 <RootTaskRow
                   key={root.taskId}
                   root={root}
@@ -120,6 +136,18 @@ export const TasksPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
                   onSelectTask={openTaskDrawer}
                 />
               ))}
+            </div>
+          )}
+          {tasksQuery.hasNextPage && (
+            <div className="mt-3 flex flex-col items-center gap-2">
+              {tasksQuery.isFetchNextPageError && (
+                <p role="alert" className="text-[13px]">未能加载更多任务。已加载的任务仍可查看。</p>
+              )}
+              <GlassButton variant="ghost" size="sm" disabled={tasksQuery.isFetching}
+                onClick={() => void tasksQuery.fetchNextPage({ cancelRefetch: false })}>
+                {tasksQuery.isFetchingNextPage ? '正在加载更多任务…' :
+                  tasksQuery.isFetchNextPageError ? '重试加载更多任务' : '加载更多任务'}
+              </GlassButton>
             </div>
           )}
         </div>
