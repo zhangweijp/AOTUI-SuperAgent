@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AgentDriver } from '@aotui/agent-driver';
+import { handoffSystem } from '../model/handoff.mjs';
 import { declaredFunctionNames, describeToolCallMismatch, isHttpStatus, isModelInputBudgetError,
   isResponseValidationReason } from './provider-diagnostics.mjs';
 
@@ -86,6 +87,7 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
   requireFact(typeof AgentDriver.prototype.closeAndDrain === 'function', 'HOST_DRIVER_CONTRACT_UNAVAILABLE', 'The installed Driver must support managed execution.');
   requireFact(llm?.credentialMode === 'explicit', 'HOST_MODEL_CONFIGURATION', 'The Host requires an explicit model credential and endpoint.');
   const { agentId } = agent;
+  const isolatedInstruction = validation?.handoff ? handoffSystem : isolatedSystem;
   requireFact(positionBrief === null || typeof positionBrief === 'string' && positionBrief.trim() && Buffer.byteLength(positionBrief) <= 2048 &&
     !positionBrief.includes('\0'), 'OFFICE_POSITION_UNAVAILABLE', 'The approved position brief could not be read.');
   const profile = store.getModelProfile(agent.modelProfileId);
@@ -119,7 +121,7 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
       if (validation) {
         const snapshot={sessionId:session.sessionId,publicationSeq:session.publicationSeq,attention:[],recovery:[],captureRef};
         hostCaptures.set(captureRef,snapshot);
-        const messages=[{role:'system',region:'static',timestamp:0,content:isolatedSystem},
+        const messages=[{role:'system',region:'static',timestamp:0,content:isolatedInstruction},
           {role:'user',region:'session',timestamp:1,content:validation.content}];
         return {messages,tools:{},sidecar:{captureRef,messages:messages.map((_,index)=>({index,proof:Object.freeze({}),retention:'protected'})),
           isCurrent() {try {live(snapshot);return true;} catch {return false;}}}};
@@ -211,7 +213,7 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
   }
 
   const execution = {
-    transportGate(wire, signal) {
+    async transportGate(wire, signal) {
       try {
         signal.throwIfAborted();
         const { attempt } = wire;
@@ -225,10 +227,13 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
           requireFact(attempt.purpose==='business'&&attempt.mode==='normal'&&attempt.attemptOrdinal===1&&
             captures.length===1&&wire.sources.length===2&&wire.sources.every(s=>s.captureRef===captures[0])&&
             body.model===profile.modelId&&Array.isArray(messages)&&messages.length===2&&
-            messages.every((m,i)=>Object.keys(m).length===2&&m.role===(i===0?'system':'user')&&m.content===(i===0?isolatedSystem:validation.content))&&
+            messages.every((m,i)=>Object.keys(m).length===2&&m.role===(i===0?'system':'user')&&m.content===(i===0?isolatedInstruction:validation.content))&&
             Object.keys(body).every(k=>['model','temperature','messages','stream','stream_options','max_tokens'].includes(k)),
             'HOST_ISOLATION_FAILED','The actual validation request would include data beyond the confirmed new text.');
         }
+        const handoff = validation?.handoff && await validation.recheckHandoff();
+        if (validation?.handoff) requireFact(handoff?.preview.approval===validation.handoff.approval &&
+          handoff.wire===wire.encodedBody, 'HOST_ISOLATION_FAILED','The approved source or actual handoff encoding changed.');
         const snapshot = captures.map(ref => hostCaptures.get(ref)).find(Boolean);
         requireFact(snapshot || attempt.purpose === 'compaction', 'HOST_SESSION_UNVERIFIED', 'Business input lacks its original Host capture.');
         const summarySample = attempt.purpose === 'compaction' && wire.sources.length === 1 && summaryInputs.get(wire.sources[0].proof);
@@ -237,6 +242,7 @@ export function createManagedDriver({ store, agent, sources, llm, positionBrief 
         const sampled = snapshot ?? summarySample ?? actual.session;
         const check = () => {
           signal.throwIfAborted(); live(sampled);
+          if (handoff) requireFact(handoff.check(), 'HOST_CONTROL_CHANGED','Handoff authorization changed before send.');
           if (validation) requireFact(validation.checkRecipient(), 'HOST_CONTROL_CHANGED','The isolated model recipient or credential changed.');
           for (const ref of captures) if (!hostCaptures.has(ref)) verifySource(ref, wire.sources);
         };

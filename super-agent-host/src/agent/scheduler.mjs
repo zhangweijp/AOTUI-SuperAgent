@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { bindRuntimeJournal } from './runtime-journal.mjs';
 import { openRouterBaseURL, readFreeModel, freeModelInputLimits } from '../model/free-openrouter.mjs';
 import { providerRefusalPolicy } from '../storage/registry.mjs';
+import { prepareHandoff } from '../model/handoff.mjs';
 import { hashValue } from '../storage/files.mjs';
 
 const validCode = err => /^[A-Z][A-Z0-9_]{1,80}$/.test(err?.code) ? err.code : 'APP_UNAVAILABLE';
@@ -632,8 +633,14 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     const keyDigest=hashValue(llm.apiKey);
     const checkRecipient=()=>profile.baseURL===llm.provider.baseURL&&profile.providerId==='compatible'&&
       hashValue(vault.resolve(profile.credentialRef))===keyDigest;
+    if (validation.handoff) {
+      llm.inputBudget=({providerId,modelId})=>providerId===profile.providerId && modelId===profile.modelId
+        ? vault.handoffLimits(profile) ?? undefined : undefined;
+    }
+    const recheckHandoff=()=>prepareHandoff({store,office,vault},agent,
+      validation.handoff.employeeId,JSON.parse(validation.content));
     pack.driver=createManagedDriver({store,agent,llm:{...llm,modelCapabilities:{toolCall:false}},sources:[],
-      validation:{...validation,checkRecipient},acquireRunPermit:signal=>ticket(pack,signal),
+      validation:{...validation,checkRecipient,recheckHandoff},acquireRunPermit:signal=>ticket(pack,signal),
       prepareRun:()=>({status:'ready'}),onWorkChanged:state=>{pack.work=state;invalidate(agent.tenantId);}});
     pack.driver.start();
   }

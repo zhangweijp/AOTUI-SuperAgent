@@ -1,6 +1,7 @@
 import { companySummary, createCompanies, hasOfficeGrant, now } from './companies.mjs';
 import { apiError } from './http.mjs';
 import { publicProfile } from '../model/profiles.mjs';
+import { prepareHandoff, readHandoffSource } from '../model/handoff.mjs';
 
 function queryValues(query) {
   const result = { ...query };
@@ -66,6 +67,54 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
   const supportsModelValidation=supportsModelCutover && scheduler.supportsIsolatedModelValidation===true &&
     typeof store.validateModelCutover==='function';
   const availableModel = candidate => vault.available(candidate.credentialRef);
+  const supportsHandoff = supportsModelValidation && typeof store.modelHandoffReceipt==='function' &&
+    typeof vault.handoffLimits==='function' && office && Object.hasOwn(office,'readModelHandoffSource') &&
+    typeof office.readModelHandoffSource==='function';
+  async function handoff({tenantId,employeeId,taskId}, body, submit=false) {
+    system.company(tenantId);
+    if (!supportsHandoff) throw apiError('NOT_FOUND','此 Host 无法核对只读交接。');
+    const org = await office.readOrganization(tenantId);
+    const member = org.employees.find(row=>row.active && row.employeeId===employeeId);
+    if (!member) throw apiError('NOT_FOUND','Employee unavailable.');
+    const {agentId} = member;
+    const input = {employeeId,agentId,...body};
+    if (body) {
+      const allowed=['operationKey','expectedControlRevision','modelProfileId','expectedProfileRevision','task','evidence',
+        ...(submit ? ['approval'] : [])];
+      if (Object.keys(body).some(key=>!allowed.includes(key)) || !body.task ||
+          submit && (typeof body.approval!=='string'|| !/^[0-9a-f]{64}$/.test(body.approval)))
+        throw apiError('VALIDATION_ERROR','请选择当前任务和已核对的交接片段。');
+      if (submit) {
+        const receipt=store.modelHandoffReceipt(tenantId,body.operationKey,input);
+        if (receipt) return receipt;
+      }
+    }
+    const current = () => store.modelCutoverState(tenantId,agentId,scheduler.modelCutoverQuiescent(agentId),
+      availableModel,true,true);
+    const requireReady = () => {
+      const state = current();
+      if (!state?.canHandoff || body && (state.modelProfileId!==body.modelProfileId ||
+          state.targetProfileRevision!==body.expectedProfileRevision || state.controlRevision!==body.expectedControlRevision))
+        throw apiError('REVISION_CONFLICT','员工、模型或交接资格已变化，请重新读取。');
+    };
+    requireReady();
+    const agent = store.getAgent(agentId);
+    if (!body) {
+      const {source} = await readHandoffSource({store,office},agent,employeeId,taskId);
+      requireReady();
+      return source;
+    }
+    const {preview,check} = await prepareHandoff({store,office,vault},agent,employeeId,body);
+    requireReady();
+    if (!check() || submit && body.approval!==preview.approval)
+      throw apiError('REVISION_CONFLICT','原批准的材料、目标或预算已变化，请重新预览。');
+    if (!submit) return preview;
+    const result = store.validateModelCutover({...input,tenantId,content:preview.content},availableModel,
+      scheduler.modelCutoverQuiescent(agentId),input);
+    scheduler.wake();
+    events.invalidate(tenantId,['organization','governance_host']);
+    return result;
+  }
   async function changeModelCutover({tenantId,employeeId}, body, action) {
     system.company(tenantId);
     const restoring=action==='restore', validating=action==='validate';
@@ -211,7 +260,7 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const work = await officeCall('getEmployeeWork', tenantId, employeeId);
       const initialModelControlRevision=member.active&&store.initialModelControlRevision?.(tenantId,member.agentId);
       const modelCutover=member.active&&supportsModelCutover&&store.modelCutoverState(tenantId,member.agentId,
-        scheduler.modelCutoverQuiescent(member.agentId,supportsModelValidation),availableModel,supportsModelValidation);
+        scheduler.modelCutoverQuiescent(member.agentId,supportsModelValidation),availableModel,supportsModelValidation,supportsHandoff);
       const positionBrief=member.active&&system.supportsStaffingPositionBrief&&await officeCall('readPositionBrief',tenantId,member.agentId);
       return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}),
           ...(initialModelControlRevision && {initialModelControlRevision}), ...(positionBrief && {positionBrief}),
@@ -259,6 +308,9 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       events.invalidate(tenantId,['overview','organization','tasks','governance_host']);
       return result;
     },
+    modelHandoffSource: scope=>handoff(scope),
+    previewModelHandoff: (scope,_q,body)=>handoff(scope,body),
+    submitModelHandoff: (scope,_q,body)=>handoff(scope,body,true),
     stageModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'stage'),
     restoreModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'restore'),
     validateModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'validate'),

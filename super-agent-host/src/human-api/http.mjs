@@ -5,7 +5,7 @@ const statusCodes = { VALIDATION_ERROR:400, FORBIDDEN:403, NOT_FOUND:404, CONFLI
   IDEMPOTENCY_CONFLICT:409, OPERATION_KEY_CONFLICT:409, PROVISIONING_CONFLICT:409, CLEANUP_SEPARATION_VIOLATION:409,
   CLEANUP_EVIDENCE_REQUIRED:409, HOST_UNAVAILABLE:503, STORAGE_UNAVAILABLE:503, CREDENTIAL_UNAVAILABLE:503 };
 const domainErrors = { HOST_INVALID_INPUT:'VALIDATION_ERROR', INVALID_INPUT:'VALIDATION_ERROR', INVALID_ORGANIZATION:'VALIDATION_ERROR',
-  HOST_CONFLICT:'CONFLICT', HOST_FORBIDDEN:'FORBIDDEN', HOST_NOT_FOUND:'NOT_FOUND', HOST_STORAGE_UNAVAILABLE:'STORAGE_UNAVAILABLE',
+  HOST_CONFLICT:'CONFLICT', INSTALLATION_UNAVAILABLE:'FORBIDDEN', HOST_FORBIDDEN:'FORBIDDEN', HOST_NOT_FOUND:'NOT_FOUND', HOST_STORAGE_UNAVAILABLE:'STORAGE_UNAVAILABLE',
   HOST_SEALED:'HOST_UNAVAILABLE', OFFICE_WORKER_FAILED:'STORAGE_UNAVAILABLE', OFFICE_CLOSED:'HOST_UNAVAILABLE',
   OFFICE_STORAGE_BUSY:'STORAGE_UNAVAILABLE', OFFICE_STORAGE_ERROR:'STORAGE_UNAVAILABLE',
   CLEANUP_SEPARATION:'CLEANUP_SEPARATION_VIOLATION', CLEANUP_REPORT_REQUIRED:'CLEANUP_EVIDENCE_REQUIRED',
@@ -48,6 +48,9 @@ const routes = [
   ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover','stageModelCutover'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover/restore','restoreModelCutover'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover/validate','validateModelCutover'],
+  ['GET','tenants/:tenantId/organization/employees/:employeeId/model-cutover/handoff/source/:taskId','modelHandoffSource'],
+  ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover/handoff/preview','previewModelHandoff'],
+  ['POST','tenants/:tenantId/organization/employees/:employeeId/model-cutover/handoff','submitModelHandoff'],
   ['GET','tenants/:tenantId/organization/published-knowledge','listOwnerPublishedKnowledge'],
   ['GET','tenants/:tenantId/organization/published-knowledge/:knowledgeId','readOwnerPublishedKnowledge'],
   ['POST','tenants/:tenantId/organization/published-knowledge/:knowledgeId/company-release','publishCompanyKnowledge'],

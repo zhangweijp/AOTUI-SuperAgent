@@ -119,6 +119,13 @@ function validationResult(db, validation, hostEpoch, target) {
   return {status:refused?'rejected':'sent-unconfirmed'};
 }
 
+function mayHandoff(db, agent, proof, hostEpoch) {
+  const office = findInstallation(db,agent.agentId,'office');
+  return !!office?.enabled && office.appDefinitionId === 'office' && office.grantStatus === 'active' &&
+    grantDigest(db,agent.agentId) === proof.grantDigest && !proof.validation?.handoff &&
+    (!proof.validation || validationResult(db,proof.validation,hostEpoch,true).status === 'answered');
+}
+
 function requireRunnableSession(db, agent) {
   const current = currentSession(db, agent.agentId);
   if (!current) conflict('The current Session is unavailable.');
@@ -512,7 +519,7 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
         });
       });
     },
-    modelCutoverState(tenantId, agentId, quiescent, availableProfile = () => false, exposeValidation = false) {
+    modelCutoverState(tenantId, agentId, quiescent, availableProfile = () => false, exposeValidation = false, exposeHandoff = false) {
       return read(db => {
         const agent = getAgent(db,agentId);
         if (!agent || agent.tenantId !== tenantId) return null;
@@ -520,11 +527,15 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
         const state = {controlRevision:agent.controlRevision,modelProfileId:agent.modelProfileId};
         if (proof?.status === 'awaiting_source_approval') {
           const target=exposeValidation&&validationProfile(db,agent,proof);
+          const ready = target && cutoverReady(db,agent,session,quiescent,false) && availableProfile(target);
+          const probe = proof.validation?.handoff ? proof.probe : proof.validation;
           return {...state,status:proof.status,originalModelProfileId:proof.original.profileId,
             canRestore:!!canRestoreModel(db,agent,session,proof,quiescent,availableProfile),
-            ...(exposeValidation&&proof.validation&&{validation:validationResult(db,proof.validation,hostEpoch,target)}),
-            ...(!proof.validation&&target&&cutoverReady(db,agent,session,quiescent,false)&&availableProfile(target)&&
-              {canValidate:true,targetProfileRevision:target.revision})};
+            ...(exposeValidation && probe && {validation:validationResult(db,probe,hostEpoch,target)}),
+            ...(exposeHandoff && proof.validation?.handoff && {handoff:validationResult(db,proof.validation,hostEpoch,target)}),
+            ...(ready && !proof.validation && {canValidate:true,targetProfileRevision:target.revision}),
+            ...(ready && exposeHandoff && mayHandoff(db,agent,proof,hostEpoch) &&
+              {canHandoff:true,targetProfileRevision:target.revision})};
         }
         const original = cutoverReady(db,agent,session,quiescent) && originalProfile(db,agent,session);
         return original && availableProfile(original) ? {...state,status:'available'} : null;
@@ -562,24 +573,36 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
         });
       });
     },
-    validateModelCutover({tenantId,agentId,operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision,content}, availableProfile, quiescent) {
+    modelHandoffReceipt(tenantId,operationKey,input) {
+      return read(db=>{
+        const scope='model-handoff:'+id(tenantId);
+        if (!db.prepare('SELECT 1 FROM managementOps WHERE scope=? AND operationKey=?').get(scope,id(operationKey))) return null;
+        return managementResult(db,scope,operationKey,input,unavailable);
+      });
+    },
+    validateModelCutover({tenantId,agentId,operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision,content}, availableProfile, quiescent, handoffInput) {
       [tenantId,agentId,modelProfileId].forEach(value=>id(value));
-      if (!string(content,'new validation text',2048).trim() ||
+      if (!string(content,'isolated input',handoffInput ? 49152 : 2048).trim() ||
           ![expectedControlRevision,expectedProfileRevision].every(v=>Number.isSafeInteger(v)&&v>0))
         invalid('An explicit new text and current configuration revisions are required.');
       return write(db=>{
         const agent=getAgent(db,agentId);
         if (!agent || agent.tenantId!==tenantId) unavailable();
-        const scope='validate-model-cutover:'+tenantId;
-        return managementResult(db,scope,operationKey,{agentId,expectedControlRevision,modelProfileId,expectedProfileRevision,content},()=>{
+        const scope=(handoffInput ? 'model-handoff:' : 'validate-model-cutover:')+tenantId;
+        return managementResult(db,scope,operationKey,handoffInput ?? {agentId,expectedControlRevision,modelProfileId,expectedProfileRevision,content},()=>{
           const session=currentSession(db,agentId), proof=modelCutover(session);
           const target=validationProfile(db,agent,proof);
           if (agent.controlRevision!==expectedControlRevision || agent.modelProfileId!==modelProfileId ||
               !target || target.revision!==expectedProfileRevision)
             conflict('The selected model or control configuration changed.','REVISION_CONFLICT');
-          if (proof.validation || !cutoverReady(db,agent,session,quiescent,false) || !availableProfile(target))
+          if ((handoffInput ? !mayHandoff(db,agent,proof,hostEpoch) : proof.validation) ||
+              !cutoverReady(db,agent,session,quiescent,false) || !availableProfile(target))
             conflict('The employee is not available for an isolated model validation.');
           const validation={id:randomUUID(),hostEpoch,content,requestId:null};
+          if (handoffInput) {
+            validation.handoff={employeeId:handoffInput.employeeId,approval:handoffInput.approval};
+            if (proof.validation) proof.probe={requestId:proof.validation.requestId};
+          }
           db.prepare('UPDATE sessions SET modelCutover=? WHERE sessionId=?').run(json({...proof,validation}),session.sessionId);
           return {agentId,modelProfileId,controlRevision:expectedControlRevision,status:'queued'};
         });
