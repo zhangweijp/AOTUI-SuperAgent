@@ -553,9 +553,10 @@ describe('Office service consumer', () => {
     await expect(office.readModelHandoffSource(executor, otherChild.taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
-  it('requires the exact active binding and invalidates a handoff source on dispatch and close', async () => {
+  it('keeps a handoff source through polling but invalidates it on task edits, grant changes and close', async () => {
     await office.provisionTenant(seed);
-    const asChief = await employeeWorker(office, chief);
+    const poll = await registeredWorker(office, chief);
+    const asChief = <T>(operation: unknown) => poll<T>('execute', operation);
     const router = { ...chief, employeeId: 'router', agentId: 'agent-r', installationId: 'office-r', grantId: 'grant-r' };
     await office.configureInstallation(router);
     const task = await asChief<Observation>({ kind: 'create_task', input: { operationKey: 'handoff-root', title: 'One task',
@@ -575,6 +576,14 @@ describe('Office service consumer', () => {
     const duringPolling = await pending;
     await laterReads;
     expect(duringPolling.isCurrent()).toBe(true);
+    expect(await poll('renew')).toMatchObject({ ok: true });
+    expect(await poll('snapshot', { details: [] })).toMatchObject({ ok: true });
+    expect(await poll('projection', { attemptNo: 1, asOfSeq: 0, healthy: true })).toMatchObject({ ok: true });
+    expect(duringPolling.isCurrent()).toBe(true);
+    expect(await asChief({ kind: 'update_task', observed: task.result!,
+      command: { kind: 'update_requirements', operationKey: 'edit', brief: 'Changed source.', reason: 'Corrected amount.' } }))
+      .toMatchObject({ ok: true });
+    expect(duringPolling.isCurrent()).toBe(false);
     const observed = await office.readModelHandoffSource(router, taskId);
     expect(observed.isCurrent()).toBe(true);
     const revocation = office.revokeInstallation(router);

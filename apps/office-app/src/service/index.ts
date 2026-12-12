@@ -18,10 +18,14 @@ export { OfficeError };
 
 const MAX_WORKER_BODY = 128 * 1024;
 const methods = new Set<string>(workerMethods);
-// These Inspector and Host polls are read-only. All other dispatches, including
-// unrecognized future methods, conservatively invalidate an in-flight source read.
-const handoffPolls = new Set<OfficeMethod>(['readOrganization', 'getEmployeeWork', 'readPositionBrief',
-  'readCompany', 'readModelHandoffSource', 'listPendingAttentions', 'canForwardAttention', 'readPublishedAttention']);
+// Inspector reads, worker polls and delivery bookkeeping cannot change the
+// employee, installation or task sources. Unknown operations invalidate the read.
+const handoffPolls = new Set<OfficeMethod>([
+  'readOrganization', 'getEmployeeWork', 'readPositionBrief', 'readCompany', 'readModelHandoffSource',
+  'listTasks', 'readTask', 'overviewTasks', 'listChiefMessages', 'listPendingAttentions',
+  'canForwardAttention', 'readPublishedAttention', 'acknowledgeAttention', 'acknowledgeHandoff',
+  'snapshot', 'open_detail', 'conversation_window', 'renew', 'projection',
+]);
 
 async function decodeRequest(request: IncomingMessage): Promise<{ method: OfficeMethod; args: unknown[] }> {
   const chunks: Buffer[] = [];
