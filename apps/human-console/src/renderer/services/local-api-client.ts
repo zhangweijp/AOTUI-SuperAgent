@@ -30,7 +30,11 @@ import type {
   HostControlActionResult,
   HumanApiClient,
   ModelCutoverResult,
+  ModelHandoffExcerpt,
+  ModelHandoffPreview,
+  ModelHandoffSource,
   OrganizationSnapshot,
+  PreviewModelHandoffInput,
   PublishedKnowledgeDetail,
   PublishedKnowledgePage,
   PublishedKnowledgeSummary,
@@ -46,6 +50,7 @@ import type {
   StageModelCutoverInput,
   StaffingOptions,
   SubmitAuthorizedCleanupActionInput,
+  SubmitModelHandoffInput,
   TaskDetailResponse,
   TaskTreeFilter,
   TaskTreeItem,
@@ -99,13 +104,13 @@ function knowledgeRoute(tenantId: string, knowledgeId?: string): string {
   return knowledgeId === undefined ? root : `${root}/${encodeURIComponent(knowledgeId)}`;
 }
 
-function knowledgeVersion(value: number): boolean {
+function positiveVersion(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
 }
 
 function validKnowledgeSummary(item: PublishedKnowledgeSummary): boolean {
   return receiptId(item?.knowledgeId) && receiptId(item.title) && receiptId(item.departmentId) &&
-    knowledgeVersion(item.publishedVersion) && (item.audience === 'department' || item.audience === 'company');
+    positiveVersion(item.publishedVersion) && (item.audience === 'department' || item.audience === 'company');
 }
 
 function unreadableKnowledge(): ApiClientError {
@@ -114,6 +119,23 @@ function unreadableKnowledge(): ApiClientError {
 
 function unconfirmedAddition() {
   return new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '新增结果未确认，请按原参数重试。', retryable: true });
+}
+
+function modelHandoffRoute(tenantId: string, employeeId: string): string {
+  return '/tenants/' + encodeURIComponent(tenantId) + '/organization/employees/' +
+    encodeURIComponent(employeeId) + '/model-cutover/handoff';
+}
+
+function selectedHandoffExcerpts(
+  { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision, task, evidence }: PreviewModelHandoffInput,
+): PreviewModelHandoffInput {
+  const pick = ({ taskId, revision, reqVersion, excerpt }: ModelHandoffExcerpt) => ({ taskId, revision, reqVersion, excerpt });
+  return { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision,
+    task: pick(task), ...(evidence && { evidence: pick(evidence) }) };
+}
+
+function unreadableHandoff(message: string): ApiClientError {
+  return new ApiClientError(502, { code: 'INTERNAL_ERROR', message });
 }
 
 export function createOperationKey(): string {
@@ -451,7 +473,7 @@ export class LocalHumanApiClient implements HumanApiClient {
 
   async readOwnerPublishedKnowledge(tenantId: string, knowledgeId: string, opts?: RequestOptions): Promise<PublishedKnowledgeDetail> {
     const result = await this.requestJson<PublishedKnowledgeDetail>('GET', knowledgeRoute(tenantId, knowledgeId), undefined, opts);
-    if (!validKnowledgeSummary(result) || result.knowledgeId !== knowledgeId || !knowledgeVersion(result.revision) ||
+    if (!validKnowledgeSummary(result) || result.knowledgeId !== knowledgeId || !positiveVersion(result.revision) ||
         typeof result.body !== 'string' || !receiptId(result.publishedAt) || !Array.isArray(result.sourceTasks) ||
         !result.sourceTasks.every(source => source?.entity_type === 'task' && receiptId(source.id))) throw unreadableKnowledge();
     return result;
@@ -466,7 +488,7 @@ export class LocalHumanApiClient implements HumanApiClient {
     const receipt = await this.requestJson<CompanyKnowledgeReleaseResult>('POST', knowledgeRoute(tenantId, knowledgeId) + '/company-release',
       { operationKey, expectedRevision, publishedVersion }, opts);
     if (receipt?.knowledgeId !== knowledgeId || receipt.publishedVersion !== publishedVersion ||
-        receipt.audience !== 'company' || !knowledgeVersion(receipt.revision) ||
+        receipt.audience !== 'company' || !positiveVersion(receipt.revision) ||
         ![expectedRevision, expectedRevision + 1].includes(receipt.revision)) {
       throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '发布结果未确认，请按原版本重试。', retryable: true });
     }
@@ -639,6 +661,51 @@ export class LocalHumanApiClient implements HumanApiClient {
     }
     const { agentId, controlRevision } = result;
     return { agentId, modelProfileId, controlRevision, status:'queued' };
+  }
+
+  async readModelHandoffSource(
+    tenantId: string, employeeId: string, taskId: string, opts?: RequestOptions,
+  ): Promise<ModelHandoffSource> {
+    const source = await this.requestJson<ModelHandoffSource>('GET',
+      modelHandoffRoute(tenantId, employeeId) + '/source/' + encodeURIComponent(taskId), undefined, opts);
+    const validBrief = (entry: ModelHandoffSource['evidence'][number]) => receiptId(entry?.taskId) &&
+      positiveVersion(entry.revision) && positiveVersion(entry.reqVersion) && typeof entry.brief === 'string';
+    if (source?.taskId !== taskId || !validBrief(source) || !Array.isArray(source.evidence) ||
+        !source.evidence.every(validBrief) || source.evidence.some(entry => entry.taskId === taskId) ||
+        new Set(source.evidence.map(entry => entry.taskId)).size !== source.evidence.length) {
+      throw unreadableHandoff('未能核对当前任务来源。');
+    }
+    return source;
+  }
+
+  async previewModelHandoff(
+    tenantId: string, employeeId: string, input: PreviewModelHandoffInput, opts?: RequestOptions,
+  ): Promise<ModelHandoffPreview> {
+    const preview = await this.requestJson<ModelHandoffPreview>('POST',
+      modelHandoffRoute(tenantId, employeeId) + '/preview', selectedHandoffExcerpts(input), opts);
+    const target = preview?.target;
+    const budget = preview?.budget;
+    if (!receiptId(preview?.approval) || !receiptId(preview.system) || !receiptId(preview.content) ||
+        target?.profileId !== input.modelProfileId || target.configurationRevision !== input.expectedProfileRevision ||
+        target.providerId !== 'compatible' || !receiptId(target.modelId) || !receiptId(target.baseURL) ||
+        !budget || ![budget.estimated, budget.inputLimit, budget.outputReserved, budget.contextWindow].every(positiveVersion) ||
+        budget.estimated > budget.inputLimit || budget.inputLimit > budget.contextWindow - budget.outputReserved) {
+      throw unreadableHandoff('未能核对预览的收件方、出站文字或上下文上限，不能发送。');
+    }
+    return preview;
+  }
+
+  async submitModelHandoff(
+    tenantId: string, employeeId: string, input: SubmitModelHandoffInput, opts?: RequestOptions,
+  ): Promise<ValidateModelCutoverResult> {
+    const result = await this.requestJson<ValidateModelCutoverResult>('POST', modelHandoffRoute(tenantId, employeeId),
+      { ...selectedHandoffExcerpts(input), approval: input.approval }, opts);
+    if (!receiptId(result?.agentId) || result.status !== 'queued' || result.modelProfileId !== input.modelProfileId ||
+        result.controlRevision !== input.expectedControlRevision) {
+      throw unreadableHandoff('未能核对交接排队回执，请读取当前状态。');
+    }
+    const { agentId, modelProfileId, controlRevision } = result;
+    return { agentId, modelProfileId, controlRevision, status: 'queued' };
   }
 
   getGovernanceSnapshot(

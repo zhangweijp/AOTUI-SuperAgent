@@ -818,6 +818,8 @@ export interface EmployeeModelCutover {
   canValidate?: boolean;
   targetProfileRevision?: number;
   validation?: IsolatedModelValidation;
+  canHandoff?: true;
+  handoff?: IsolatedModelValidation;
 }
 
 export interface IsolatedModelValidation {
@@ -832,6 +834,42 @@ export interface ValidateModelCutoverInput extends SetInitialEmployeeModelInput 
 export interface ValidateModelCutoverResult extends SetInitialEmployeeModelResult {
   status: 'queued';
 }
+
+export const MODEL_HANDOFF_EXCERPT_MAX_BYTES = 4096;
+
+interface ModelHandoffBrief {
+  taskId: string;
+  revision: number;
+  reqVersion: number;
+  brief: string;
+}
+
+export interface ModelHandoffSource extends ModelHandoffBrief {
+  evidence: ModelHandoffBrief[];
+}
+
+export type ModelHandoffExcerpt = Omit<ModelHandoffBrief, 'brief'> & { excerpt: string };
+
+export interface PreviewModelHandoffInput extends SetInitialEmployeeModelInput {
+  task: ModelHandoffExcerpt;
+  evidence?: ModelHandoffExcerpt;
+}
+
+export interface ModelHandoffPreview {
+  approval: string;
+  target: {
+    profileId: string;
+    configurationRevision: number;
+    providerId: string;
+    baseURL: string;
+    modelId: string;
+  };
+  system: string;
+  content: string;
+  budget: { estimated: number; inputLimit: number; outputReserved: number; contextWindow: number };
+}
+
+export type SubmitModelHandoffInput = PreviewModelHandoffInput & Pick<ModelHandoffPreview, 'approval'>;
 
 export type StageModelCutoverInput = SetInitialEmployeeModelInput;
 export type RestoreModelCutoverInput = Pick<StageModelCutoverInput, 'operationKey' | 'expectedControlRevision'>;
@@ -1225,6 +1263,25 @@ export interface HumanApiClient {
     tenantId: string,
     employeeId: string,
     input: ValidateModelCutoverInput,
+    opts?: RequestOptions,
+  ): Promise<ValidateModelCutoverResult>;
+
+  readModelHandoffSource?(
+    tenantId: string,
+    employeeId: string,
+    taskId: string,
+    opts?: RequestOptions,
+  ): Promise<ModelHandoffSource>;
+  previewModelHandoff?(
+    tenantId: string,
+    employeeId: string,
+    input: PreviewModelHandoffInput,
+    opts?: RequestOptions,
+  ): Promise<ModelHandoffPreview>;
+  submitModelHandoff?(
+    tenantId: string,
+    employeeId: string,
+    input: SubmitModelHandoffInput,
     opts?: RequestOptions,
   ): Promise<ValidateModelCutoverResult>;
 

@@ -11,6 +11,7 @@ import {
 
 import { matchesModelCutoverReceipt, positiveRevision, versionedModelOptions } from './model-cutover';
 import { ModelCutoverValidationControl } from './ModelCutoverValidationControl';
+import { ModelCutoverHandoffControl } from './ModelCutoverHandoffControl';
 
 export function ModelCutoverControl({ tenantId, inspector, modelProfiles, disabled }: {
   tenantId: string;
@@ -157,6 +158,10 @@ export function ModelCutoverControl({ tenantId, inspector, modelProfiles, disabl
           tenantId={tenantId} employeeId={employeeId} agentId={agentId} cutover={state}
           disabled={disabled || !!pending || visible} />
       )}
+      {state?.status === 'awaiting_source_approval' &&
+        <ModelCutoverHandoffControl key={JSON.stringify([state.modelProfileId, state.controlRevision])}
+          tenantId={tenantId} inspector={inspector} cutover={state}
+          disabled={disabled || !!pending || visible} />}
       {!visible && notice && <p role="status" className="text-xs">{notice}</p>}
       {visible && (
         <dialog ref={modal} aria-labelledby="model-cutover-title"
