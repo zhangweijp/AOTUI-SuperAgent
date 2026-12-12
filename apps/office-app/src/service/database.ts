@@ -5,7 +5,7 @@ import type { EmployeeRole, OfficeWorkerBinding } from '../contracts.js';
 import { CALENDAR_MIGRATION, CALENDAR_SCHEMA, CALENDAR_SCHEMA_VERSION, FIRST_KNOWLEDGE_SCHEMA_VERSION, GRANT_HISTORY,
   KNOWLEDGE_MIGRATION, KNOWLEDGE_SCHEMA_VERSION, KNOWLEDGE_V8_MIGRATION, SCHEMA, SCHEMA_VERSION,
   COMPANY_KNOWLEDGE_MIGRATION, COMPANY_KNOWLEDGE_SCHEMA_VERSION, STAFFING_POSITION_MIGRATION, STAFFING_POSITION_SCHEMA_VERSION,
-  TASK_HOLD_MIGRATION, TASK_HOLD_SCHEMA_VERSION } from './schema.js';
+  ROUTER_HANDOFF_MIGRATION, ROUTER_HANDOFF_SCHEMA_VERSION, TASK_HOLD_MIGRATION, TASK_HOLD_SCHEMA_VERSION } from './schema.js';
 
 export const HUMAN = 'human';
 export const employeePrincipal = (employeeId: string) => 'employee:' + employeeId;
@@ -106,7 +106,8 @@ export class OfficeDb {
         const additiveVersion = Math.max(
           this.hasColumn('employees','position_brief') ? STAFFING_POSITION_SCHEMA_VERSION : 0,
           this.hasColumn('tasks','held') ? TASK_HOLD_SCHEMA_VERSION : 0,
-          this.hasCompanyKnowledge() ? COMPANY_KNOWLEDGE_SCHEMA_VERSION : 0);
+          this.hasCompanyKnowledge() ? COMPANY_KNOWLEDGE_SCHEMA_VERSION : 0,
+          this.hasRouterHandoffs() ? ROUTER_HANDOFF_SCHEMA_VERSION : 0);
         const hasAdditions = additiveVersion > 0;
         requireOffice(typeof version === 'number' && Number.isInteger(version) && version >= 0 &&
           (hasAdditions ? version === additiveVersion : version <= supportedVersion),
@@ -190,6 +191,17 @@ export class OfficeDb {
     this.ensureAdditiveColumn('knowledge','company_version',COMPANY_KNOWLEDGE_SCHEMA_VERSION,COMPANY_KNOWLEDGE_MIGRATION);
   }
 
+  hasRouterHandoffs(): boolean {
+    return Boolean(this.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'router_handoff_documents'"));
+  }
+
+  ensureRouterHandoffs(): void {
+    requireOffice(this.database.inTransaction, 'OFFICE_STORAGE_CONFIG', 'Schema changes must be part of the original committed operation.');
+    if (this.hasRouterHandoffs()) return;
+    this.database.exec(ROUTER_HANDOFF_MIGRATION);
+    this.database.pragma('user_version = ' + ROUTER_HANDOFF_SCHEMA_VERSION);
+  }
+
   get<Row>(sql: string, ...params: unknown[]): Row | undefined {
     return this.database.prepare<unknown[], Row>(sql).get(...params);
   }
@@ -235,7 +247,7 @@ export class OfficeDb {
     }
   }
 
-  enqueue(tenantId: string, employeeId: string, kind: 'task' | 'message' | 'reminder' | 'knowledge', subjectId: string, revision?: number): void {
+  enqueue(tenantId: string, employeeId: string, kind: 'task' | 'message' | 'reminder' | 'knowledge', subjectId: string, revision?: number): string {
     const employee = this.employee(tenantId, employeeId);
     const installation = this.installation(tenantId, employeeId);
     requireOffice(installation, 'INSTALLATION_UNAVAILABLE', 'The recipient has no current Office installation.');
@@ -249,6 +261,7 @@ export class OfficeDb {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${this.knowledgeEnabled ? ', ?' : ''})`, requestId, tenantId, employeeId, installation.installation_id,
     installation.incarnation_id, installation.grant_id, employee.home_projection_seq, kind, subjectId, now,
     ...(this.knowledgeEnabled ? [revision ?? null] : []));
+    return requestId;
   }
 
   configureInstallation(binding: OfficeWorkerBinding): void {

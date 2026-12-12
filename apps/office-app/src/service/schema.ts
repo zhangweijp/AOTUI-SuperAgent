@@ -446,3 +446,29 @@ export const TASK_HOLD_MIGRATION = 'ALTER TABLE tasks ADD COLUMN held INTEGER NO
 
 export const COMPANY_KNOWLEDGE_SCHEMA_VERSION = 12;
 export const COMPANY_KNOWLEDGE_MIGRATION = 'ALTER TABLE knowledge ADD COLUMN company_version INTEGER CHECK (company_version > 0)';
+
+export const ROUTER_HANDOFF_SCHEMA_VERSION = 13;
+export const ROUTER_HANDOFF_MIGRATION = `
+CREATE TABLE router_handoff_documents (
+  tenant_id TEXT NOT NULL,
+  submission_id TEXT NOT NULL,
+  department_id TEXT NOT NULL,
+  outgoing_employee_id TEXT NOT NULL,
+  outgoing_revision INTEGER NOT NULL CHECK (outgoing_revision > 0),
+  outgoing_binding TEXT NOT NULL,
+  incoming_employee_id TEXT NOT NULL,
+  incoming_revision INTEGER NOT NULL CHECK (incoming_revision > 0),
+  incoming_binding TEXT NOT NULL,
+  body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 16384),
+  incoming_notice_id TEXT UNIQUE REFERENCES outbox(request_id),
+  acknowledged_at INTEGER,
+  applied_order INTEGER CHECK (applied_order > 0 AND acknowledged_at IS NOT NULL),
+  PRIMARY KEY (tenant_id, submission_id),
+  UNIQUE (tenant_id, applied_order),
+  FOREIGN KEY (tenant_id, submission_id) REFERENCES submissions(tenant_id, submission_id),
+  FOREIGN KEY (tenant_id, department_id) REFERENCES departments(tenant_id, department_id),
+  FOREIGN KEY (tenant_id, outgoing_employee_id) REFERENCES employees(tenant_id, employee_id),
+  FOREIGN KEY (tenant_id, incoming_employee_id) REFERENCES employees(tenant_id, employee_id),
+  CHECK (outgoing_employee_id <> incoming_employee_id)
+) STRICT;
+`;

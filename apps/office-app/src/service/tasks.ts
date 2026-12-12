@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { EntityRef, TaskStatus } from '../contracts.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, OfficeError, parseTime, requireOffice, text } from './database.js';
 import { checkedLinks, childCounts, deliveryReceipt, deliveryStage, getMessage, getTask, isTerminal, visibleLinks, type TaskRow } from './read-model.js';
+import { acknowledgeRouterHandoff, canAcknowledgeRouterHandoff, notifyRouterHandoff, requireRouterHandoffAcknowledgment,
+  routerHandoffCandidate, saveRouterHandoffDocument } from './router-handoff.js';
 
 export interface NewTask {
   operationKey: string;
@@ -23,6 +25,8 @@ export interface TaskObservation {
 
 export type TaskCommand =
   | { kind: 'submit_work'; operationKey: string; result: string; links?: readonly EntityRef[] }
+  | { kind: 'submit_handoff'; operationKey: string; body: string }
+  | { kind: 'acknowledge_handoff'; operationKey: string }
   | { kind: 'review_work'; operationKey: string; decision: 'accept' | 'revise'; feedback?: string }
   | { kind: 'update_requirements'; operationKey: string; brief: string; reason: string; links?: readonly EntityRef[] }
   | { kind: 'reassign'; operationKey: string; assignee: EntityRef; reason: string }
@@ -195,8 +199,12 @@ export function taskCommands(db: OfficeDb, actor: EmployeeRow, current: TaskRow)
   const isAssignee = current.assignee_id === actor.employee_id;
   const isReviewer = current.reviewer_id === actor.employee_id;
   if (!current.held) {
-    if (isAssignee && awaitsSubmission(current.status)) available.push('submit_work');
+    if (isAssignee && awaitsSubmission(current.status)) {
+      available.push('submit_work');
+      if (routerHandoffCandidate(db, current, actor)) available.push('submit_handoff');
+    }
     if (isReviewer && current.status === 'pending_review') available.push('review_work');
+    if (canAcknowledgeRouterHandoff(db, current, actor)) available.push('acknowledge_handoff');
   }
   if (isReviewer) available.push('set_hold');
   if (isReviewer && !unresolvedChildren(db, current)) {
@@ -217,11 +225,23 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
   const tenantId = actor.tenant_id;
   const principal = employeePrincipal(actor.employee_id);
   const current = getTask(db, tenantId, observed.taskId);
-  const required = command.kind === 'submit_work' ? current.assignee_id : current.reviewer_id;
-  requireOffice(actor.employee_id === required, 'FORBIDDEN', 'The employee does not hold this task responsibility.');
+  const required = command.kind === 'submit_work' || command.kind === 'submit_handoff' ? current.assignee_id : current.reviewer_id;
+  requireOffice(command.kind === 'acknowledge_handoff' || actor.employee_id === required,
+    'FORBIDDEN', 'The employee does not hold this task responsibility.');
   const links = 'links' in command ? checkedLinks(db, tenantId, principal, command.links) : [];
   return db.operation(tenantId, principal, command.operationKey, { observed, command, links }, () => {
     requireObservation(current, observed);
+    if (command.kind === 'acknowledge_handoff') {
+      requireOffice(Object.keys(command).every(key => key === 'kind' || key === 'operationKey'),
+        'INVALID_INPUT', 'Acknowledge only the handoff shown on this task.');
+      if (!acknowledgeRouterHandoff(db, current, actor)) return observation(current);
+      db.run('UPDATE tasks SET revision = revision + 1, updated_at = ? WHERE tenant_id = ? AND task_id = ?',
+        db.now(), tenantId, current.task_id);
+      const result = getTask(db, tenantId, current.task_id);
+      touchTaskParties(db, result, [actor.employee_id]);
+      notifyTaskParty(db, result, result.reviewer_id);
+      return observation(result);
+    }
     requireOffice(taskCommands(db, actor, current).includes(command.kind), 'TASK_ACTION_UNAVAILABLE',
       'This action is unavailable in the current task state.');
     const now = db.now();
@@ -242,27 +262,36 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
     const latest = current.latest_submission_id ? db.get<SubmissionRow>(
       'SELECT * FROM submissions WHERE tenant_id = ? AND submission_id = ?', tenantId, current.latest_submission_id) : undefined;
     let notify: string | undefined;
+    let handoffRecipient: string | undefined;
     let status = current.status;
     let reqVersion = current.req_version;
     let submissionId = current.latest_submission_id;
     let assigneeId = current.assignee_id;
     let history: { kind: ChangeRow['kind']; feedback: string | null; newAssignee: string | null } | undefined;
     switch (command.kind) {
+      case 'submit_handoff':
       case 'submit_work': {
-        text(command.result, 'submitted work', 16384);
+        if (command.kind === 'submit_handoff') {
+          requireOffice(Object.keys(command).every(key => ['kind', 'operationKey', 'body'].includes(key)),
+            'INVALID_INPUT', 'Submit only the handoff document for the designated executor.');
+        }
+        const resultText = command.kind === 'submit_work' ? command.result : 'A restricted role handoff document was submitted.';
+        text(resultText, 'submitted work', 16384);
         const latestVersion = db.get<{ version: number }>(`SELECT COALESCE(MAX(sub_version), 0) AS version FROM submissions
           WHERE tenant_id = ? AND task_id = ?`, tenantId, current.task_id)?.version ?? 0;
         submissionId = randomUUID();
         db.run(`INSERT INTO submissions (tenant_id, task_id, submission_id, sub_version, req_version, submitter_id, result, links,
           created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, tenantId, current.task_id, submissionId, latestVersion + 1,
-        reqVersion, actor.employee_id, command.result, JSON.stringify(links), now);
+        reqVersion, actor.employee_id, resultText, JSON.stringify(links), now);
         status = 'pending_review';
-        notify = current.reviewer_id;
+        if (command.kind === 'submit_handoff') handoffRecipient = saveRouterHandoffDocument(db, current, submissionId, command.body);
+        else notify = current.reviewer_id;
         break;
       }
       case 'review_work':
         requireOffice(latest?.req_version === reqVersion, 'REVISION_CONFLICT', 'The current submission or requirement changed.');
         requireOffice(command.decision === 'accept' || command.decision === 'revise', 'INVALID_INPUT', 'Select accept or revise.');
+        if (command.decision === 'accept') requireRouterHandoffAcknowledgment(db, current);
         if (command.decision === 'revise' || command.feedback !== undefined) text(command.feedback, 'review feedback', 8192);
         status = command.decision === 'accept' ? 'accepted' : 'revision_requested';
         history = { kind: command.decision, feedback: command.feedback ?? null, newAssignee: null };
@@ -304,7 +333,8 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
     tenantId, current.task_id, nextRev, history.kind, reqVersion, latest?.sub_version ?? null, actor.employee_id, history.feedback,
     history.newAssignee === null ? null : current.assignee_id, history.newAssignee, now);
     const result = getTask(db, tenantId, current.task_id);
-    touchTaskParties(db, result, [current.assignee_id]);
+    touchTaskParties(db, result, handoffRecipient ? [current.assignee_id, handoffRecipient] : [current.assignee_id]);
+    if (handoffRecipient) notifyRouterHandoff(db, result, handoffRecipient);
     if (notify) notifyTaskParty(db, result, notify);
     return observation(result);
   });

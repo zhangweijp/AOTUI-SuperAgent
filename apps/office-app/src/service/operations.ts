@@ -13,6 +13,7 @@ import { employeeOperation, type EmployeeOperation } from './employee-operations
 import { currentKnowledgeNotice } from './knowledge.js';
 import { listOwnerPublishedKnowledge, publishCompanyKnowledge, readOwnerPublishedKnowledge, type CompanyKnowledgeReleaseInput } from './knowledge.js';
 import { transferExecutor, type TransferExecutorInput } from './executor-transfer.js';
+import { confirmRouterHandoff, readRouterHandoff, readRouterPosition, type ConfirmRouterHandoffInput } from './router-handoff.js';
 import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, editPositionBrief, getOrganization, getPositionBrief, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
 import { officeSnapshot, privateMentionHome, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { readModelHandoffSource } from './tasks.js';
@@ -56,6 +57,10 @@ export function officeOperations(options: OfficeServiceOptions) {
     readOrganization: (tenantId: string) => db.read(() => getOrganization(db, tenantId)),
     transferExecutor: (tenantId:string, employeeId:string, input:TransferExecutorInput, hostQuiescent:boolean) =>
       db.write(() => transferExecutor(db,tenantId,options.spaceId,employeeId,input,hostQuiescent)),
+    readRouterHandoff: (tenantId: string, taskId: string) => db.read(() => readRouterHandoff(db, tenantId, options.spaceId, taskId)),
+    readRouterPosition: (tenantId: string, agentId: string) => db.read(() => readRouterPosition(db, tenantId, options.spaceId, agentId)),
+    confirmRouterHandoff: (tenantId: string, input: ConfirmRouterHandoffInput, hostQuiescent: boolean) =>
+      db.write(() => confirmRouterHandoff(db, tenantId, options.spaceId, input, hostQuiescent)),
     listOwnerPublishedKnowledge: (tenantId:string, query?: {limit?:number; cursor?:string}) =>
       db.read(() => listOwnerPublishedKnowledge(db,tenantId,options.spaceId,query)),
     readOwnerPublishedKnowledge: (tenantId:string, knowledgeId:string) =>

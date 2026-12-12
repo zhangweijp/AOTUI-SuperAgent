@@ -5,6 +5,7 @@ import type { PrivateChannelSeed, AddExecutorInput, AppReleaseProof, ChiefMessag
 import { OfficeError, requireOffice } from './database.js';
 import { type OfficeMethod, type OfficeOperations, type Reply, type Request, workerMethods } from './operations.js';
 import type { TransferExecutorInput } from './executor-transfer.js';
+import type { ConfirmRouterHandoffInput } from './router-handoff.js';
 import type { CompanyKnowledgeReleaseInput } from './knowledge.js';
 import type { PublishedAttentionFilter } from './workers.js';
 import type { AuditConversationsQuery, AuditMessagesQuery, HumanCancellationInput, TaskListQuery } from './human.js';
@@ -14,6 +15,7 @@ export type * from '../contracts.js';
 export type { PublishedAttention, PublishedAttentionFilter } from './workers.js';
 export type { AuditConversationsQuery, AuditMessagesQuery, HumanCancellationInput, TaskListQuery } from './human.js';
 export type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
+export type { ConfirmRouterHandoffInput, RouterHandoffSelection } from './router-handoff.js';
 export { OfficeError };
 
 const MAX_WORKER_BODY = 128 * 1024;
@@ -21,7 +23,7 @@ const methods = new Set<string>(workerMethods);
 // Inspector reads, worker polls and delivery bookkeeping cannot change the
 // employee, installation or task sources. Unknown operations invalidate the read.
 const handoffPolls = new Set<OfficeMethod>([
-  'readOrganization', 'getEmployeeWork', 'readPositionBrief', 'readCompany', 'readModelHandoffSource',
+  'readOrganization', 'getEmployeeWork', 'readPositionBrief', 'readCompany', 'readModelHandoffSource', 'readRouterHandoff', 'readRouterPosition',
   'listTasks', 'readTask', 'overviewTasks', 'listChiefMessages', 'listPendingAttentions',
   'canForwardAttention', 'readPublishedAttention', 'acknowledgeAttention', 'acknowledgeHandoff',
   'snapshot', 'open_detail', 'conversation_window', 'renew', 'projection',
@@ -163,6 +165,10 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     readOrganization: (tenantId: string) => call('readOrganization', tenantId),
     transferExecutor: (tenantId:string, employeeId:string, input:TransferExecutorInput, hostQuiescent:boolean) =>
       call('transferExecutor',tenantId,employeeId,input,hostQuiescent),
+    readRouterHandoff: (tenantId: string, taskId: string) => call('readRouterHandoff', tenantId, taskId),
+    readRouterPosition: (tenantId: string, agentId: string) => call('readRouterPosition', tenantId, agentId),
+    confirmRouterHandoff: (tenantId: string, input: ConfirmRouterHandoffInput, hostQuiescent: boolean) =>
+      call('confirmRouterHandoff', tenantId, input, hostQuiescent),
     ...(options.knowledgeEnabled === true && {
       listOwnerPublishedKnowledge: (tenantId:string, query?: {limit?:number; cursor?:string}) => call('listOwnerPublishedKnowledge',tenantId,query),
       readOwnerPublishedKnowledge: (tenantId:string, knowledgeId:string) => call('readOwnerPublishedKnowledge',tenantId,knowledgeId),
