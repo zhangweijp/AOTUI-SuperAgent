@@ -93,6 +93,22 @@ export function attentionMethods({ read, write, finish, hostEpoch }, options = {
         return db.prepare(select + ' WHERE attentionId=?').get(attentionId);
       });
     },
+    retireSupersededHandoffs(members) {
+      return write((db) => {
+        const retire = db.prepare(`UPDATE attention SET status='TerminalRejected',
+          blockedReason='router_handoff_superseded',retryAtMs=NULL
+          WHERE attentionId=? AND requestId=? AND principalId=? AND agentId=? AND installationId=?
+          AND incarnationId=? AND grantId=? AND status='Pending' AND handoffRequestId IS NULL
+          AND NOT EXISTS (SELECT 1 FROM requestMembers m JOIN modelRequests r USING(requestId)
+            WHERE m.attentionId=attention.attentionId AND r.status='send_armed')`);
+        for (const member of members) {
+          const { attentionId, requestId, principalId, agentId, installationId, incarnationId, grantId } = member;
+          if (currentGrant(db, member, principalId).appDefinitionId !== 'office') forbidden();
+          if (!retire.run(attentionId, requestId, principalId, agentId, installationId, incarnationId, grantId).changes)
+            conflict('This Office notice cannot be retired.');
+        }
+      });
+    },
     listUnacknowledgedHandoffs(limit = 100, after = '') {
       return read((db) =>
         db

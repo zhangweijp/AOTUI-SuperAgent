@@ -280,6 +280,32 @@ test('observed 401 and 403 block on configuration while 429 and 503 retry only t
   await f.scheduler.close();
 });
 
+test('retiring only a proven superseded Office invitation sends no model request and does not block fresh work',async()=>{
+  const f=fixture(['a']);
+  const read=f.office.readPublishedAttention.bind(f.office);
+  f.office.readPublishedAttention=async args=>{
+    const published=await read(args);
+    return {...published,requestIds:args.requestIds.filter(id=>id!=='notice-a'),
+      supersededHandoffRequestIds:['notice-a','not-in-this-worker','fresh']};
+  };
+  const retired=[];
+  f.store.retireSupersededHandoffs=rows=>{
+    assert.deepEqual(rows,f.pending.get('a'));
+    retired.push(...rows.map(m=>m.requestId));
+    f.pending.get('a').shift();
+  };
+  await f.scheduler.start();
+  await until(()=>retired.length===1 && f.scheduler.capacity().activeRuns===0);
+  assert.deepEqual(retired,['notice-a']);
+  assert.ok(!f.log.some(row=>row[0]==='run'));
+  f.add('a','fresh');
+  f.scheduler.wake();
+  await until(()=>!f.pending.get('a').length);
+  assert.deepEqual(retired,['notice-a']);
+  assert.deepEqual(f.log.filter(r=>r[0]==='run'),[['run','a']]);
+  await f.scheduler.close();
+});
+
 test('a stalled Office publication has a bounded preparation permit and its late answer cannot hand off',async()=>{
   const delayed=gate(), entered=gate();
   const f=fixture(['a','b'],{}, {maxConcurrentRuns:1,drainTimeoutMs:80});

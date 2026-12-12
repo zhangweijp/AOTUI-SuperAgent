@@ -606,6 +606,19 @@ export function createScheduler({ store, office, vault, events, root, applicatio
         if (slot !== pack.launches.get(installationId) || slot.released || !sourceBinding(pack,app)) throw cancelled();
         if (Array.isArray(publication?.requestIds) && Number.isSafeInteger(publication.sourceEpoch) && publication.sourceEpoch > 0) {
           const covered = new Set(publication.requestIds.filter(id => requestIds.includes(id)));
+          // Only this exact Office publication can retire a superseded invitation. Never ACK it as read.
+          if (spec.appDefinitionId === 'office' && Array.isArray(publication.supersededHandoffRequestIds)) {
+            const superseded = new Set(publication.supersededHandoffRequestIds);
+            const obsolete = candidates.filter(m => superseded.has(m.requestId) && !covered.has(m.requestId));
+            if (obsolete.length) {
+              store.retireSupersededHandoffs(obsolete);
+              if (!covered.size) {
+                // Re-plan from durable demand. No empty model turn, fake settlement or retry penalty.
+                setImmediate(() => closePack(pack).catch(() => {}));
+                return {status:'rejected',issue:{code:'HOST_PERMIT_CANCELLED',message:'The Office invitation was superseded.'}};
+              }
+            }
+          }
           if (covered.size) {
             pack.coverage = {runId:run.runId,permitId:run.permitId,slot,appId:app.appId,source,
               requestIds:covered,sourceEpoch:publication.sourceEpoch,viewType:spec.viewType};
