@@ -94,6 +94,11 @@ async function cancellationJourney(t) {
     const request = (path, body, code) => api('tenants/' + company.tenantId + '/' + path, body, code);
     governance = async () => (await request('governance/host')).agents.map(a=>[a.role,a.activity.hostStatus,a.activity.blockingReason,a.activity.blockingDetail,a.pendingAttentionCount]);
     const detail = id => request('tasks/' + id);
+    const upcoming = async () => {
+      const section = (await request('overview')).sections.upcoming;
+      assert.equal(section.availability, 'ok');
+      return section.data;
+    };
     const action = async (id, route, data, code) => request('tasks/' + id + '/' + route, {
       expectedTaskRevision:(await detail(id)).task.revision, ...data }, code);
     const {message:goal} = await request('chief/messages', {operationKey:'goal',content:'Review the supplier register.'});
@@ -105,8 +110,9 @@ async function cancellationJourney(t) {
       assignee:p.ref('Home','Router'), origin_message:p.ref('Conversation','Owner message ' + goal.seq,'Owner')}), {refs:['assignee','origin_message']});
     await chief.finish();
     await router.demand(rootTitle);
+    const childDueAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     await router.step('Home', 'create_task', p => ({operation_key:'child',title:childTitle,brief:'Inspect the register and retain source evidence.',
-      assignee:p.ref('Home','Executor'),parent_task:p.ref('Home',rootTitle)}), {refs:['assignee','parent_task']});
+      assignee:p.ref('Home','Executor'),parent_task:p.ref('Home',rootTitle),due_at:childDueAt}), {refs:['assignee','parent_task']});
     await router.finish();
     const tasks = (await request('tasks')).items;
     const rootId = tasks.find(x => x.title === rootTitle).taskId, childId = tasks.find(x => x.title === childTitle).taskId;
@@ -114,6 +120,7 @@ async function cancellationJourney(t) {
     assert.equal(beforeRoot.task.originMessageRef.messageId, goal.messageId);
     assert.equal(beforeRoot.task.originMessageRef.conversationId, goal.conversationId);
     assert.equal(beforeChild.task.parentId, rootId);
+    assert.equal((await upcoming()).find(item => item.taskId === childId)?.dueAt, childDueAt);
     await executor.demand(childTitle);
     await executor.open('Home', childTitle);
     const oldTurn = await executor.take();
@@ -133,6 +140,13 @@ async function cancellationJourney(t) {
     await bounded((async () => {
       while ((await detail(rootId)).task.status !== 'cancelled') await delay(25);
     })(), 'authoritative root cancellation');
+    assert.ok(!(await upcoming()).some(item => item.taskId === childId), 'A cleanup-only child is not a normal deadline.');
+    const waitingChild = await detail(childId);
+    assert.deepEqual([waitingChild.task.status, waitingChild.task.dueAt], [beforeChild.task.status, childDueAt]);
+    assert.deepEqual(waitingChild.cancellationRecord.effectiveReportActor,
+      {kind:'agent',employeeId:beforeChild.task.assignee.employeeId});
+    assert.deepEqual(waitingChild.cancellationRecord.effectiveConfirmActor,
+      {kind:'agent',employeeId:beforeChild.task.reviewer.employeeId});
     stage = 'revoke the active Executor grant and discard its previously captured write';
     const original = (await request('governance/host')).agents.find(a => a.role === 'executor');
     const oldGrant = original.appGrants.find(g => g.installationId === 'office');
