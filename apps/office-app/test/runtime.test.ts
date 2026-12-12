@@ -1154,3 +1154,162 @@ it('V10-EXT-02 replaces the departed Router’s root reporting and child confirm
     expect((await office.readAuditMessages('test', privateConversation.conversationId)).items)
       .toMatchObject([{ content: 'Private departmental follow-up.' }]);
   }), 25_000);
+
+it('coordinates a held task across departments without stopping its workers or unrelated responsibilities',
+  () => withOfficeRuntime(async (runtime, office, dbPath) => {
+    const department = { departmentId: 'incoming', name: 'Incoming department', overview: '' };
+    const member = { employeeId: 'incoming-router', agentId: 'incoming-agent', name: 'Casey',
+      role: 'department_router' as const, departmentId: department.departmentId, profile: '' };
+    const binding = { ...routeFor(member), installationId: 'office' };
+    await office.addDepartment('test', { operationKey: 'add-incoming', department, employee: member, binding });
+
+    const chief = await startActor(runtime, office, chiefRoute);
+    const coordinator = await startActor(runtime, office, routerRoute);
+    const worker = await startActor(runtime, office, executorRoute);
+    const replacement = await startActor(runtime, office, binding);
+
+    async function talk(actor: Actor, employeeId: string, name: string, key: string, content: string, attention: boolean) {
+      const select = await turnWithTool(actor, 'Home', 'open_detail');
+      expect((await invoke(select, { target: { entity_type: 'employee', id: employeeId } })).success).toBe(true);
+      expect((await invoke(await turnWithTool(actor, 'OrganizationDetail', 'open_dm', name), {})).success).toBe(true);
+      const result = await invoke(await turnWithTool(actor, 'Conversation', 'send_message', name), {
+        operation_key: key, content, request_attention: attention,
+      });
+      expect(result).toMatchObject({ success: true, data: { messageId: expect.any(String) } });
+      return { entity_type: 'message', id: result.data!.messageId as string };
+    }
+    function envelopes() {
+      const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+      try {
+        return db.prepare<[], { request_id: string; employee_id: string; subject_type: string; subject_id: string }>(
+          'SELECT request_id, employee_id, subject_type, subject_id FROM outbox ORDER BY request_id').all();
+      } finally { db.close(); }
+    }
+    const newEnvelopes = (before: ReturnType<typeof envelopes>) => envelopes().filter(row => !before.some(old => old.request_id === row.request_id));
+    const briefing = 'Do not give out the private note PRIVATE-HOLD-421. You may share approved source PO-21 contains 8 units.';
+    const privateRef = await talk(chief, routerRoute.employeeId, 'Alex', 'private-material', briefing, false);
+    const owner = await office.sendChiefMessage('test', { operationKey: 'request-recheck', content: 'Recheck the approved invoice inputs.' });
+    const title = 'Current invoice follow-up';
+    const rootId = await createTask(chief, title, { assignee: { entity_type: 'employee', id: routerRoute.employeeId },
+      origin_message: { entity_type: 'message', id: owner.message.messageId } });
+    const unrelatedTitle = 'Unrelated payroll calculation';
+    const unrelatedId = await createTask(chief, unrelatedTitle, { assignee: { entity_type: 'employee', id: routerRoute.employeeId },
+      internal_only: true });
+    const childTitle = 'Finish the original source check';
+    const childId = await createTask(coordinator, childTitle, { assignee: { entity_type: 'employee', id: executorRoute.employeeId },
+      parent_task: { entity_type: 'task', id: rootId } });
+    await openTask(chief, rootId);
+    await openTask(coordinator, rootId);
+    await openTask(coordinator, unrelatedId);
+    await openTask(coordinator, childId);
+    await openTask(worker, childId);
+    const beforeRoot = await office.readTask('test', rootId);
+    const beforeChild = await office.readTask('test', childId);
+    const beforeNotices = envelopes();
+
+    const first = await nativeTool(chief, 'TaskDetail', 'set_hold');
+    const beforeHoldSubmit = await turnWithTool(coordinator, 'TaskDetail', 'submit_work', title);
+    try {
+      const params = { view_id: first.view.id, args: { held: true, operation_key: 'hold-one-task' } };
+      const fixed = { kind: 'invocation', result: { status: 'completed', result: {
+        success: true, data: { taskId: rootId, revision: beforeRoot.task.revision + 1 },
+      } } };
+      expect(await first.invoke(params)).toMatchObject(fixed);
+      expect(await first.invoke(params)).toMatchObject(fixed);
+      expect(await invoke(beforeHoldSubmit, { operation_key: 'stale-held-root', result: 'This attempt must not commit.' }))
+        .toMatchObject({ success: false, error: { code: 'REVISION_CONFLICT' } });
+    } finally { first.turn.release(); beforeHoldSubmit.turn.release(); }
+
+    const held = await office.readTask('test', rootId);
+    expect(held.task).toMatchObject({ held: true, status: 'assigned', assignee: { employeeId: routerRoute.employeeId },
+      reviewer: beforeRoot.task.reviewer, originMessageRef: beforeRoot.task.originMessageRef,
+      currentReqVersion: beforeRoot.task.currentReqVersion });
+    expect(held.requirements).toEqual(beforeRoot.requirements);
+    expect(held.submissions).toEqual([]);
+    expect((await office.readTask('test', childId)).task).toEqual(beforeChild.task);
+    expect(newEnvelopes(beforeNotices)).toMatchObject([{ subject_type: 'task', subject_id: rootId, employee_id: routerRoute.employeeId }]);
+
+    // The same live coordinator has no selected-task submit, may not delegate fresh
+    // work beneath it, but keeps using work and conversations elsewhere.
+    const creating = await turnWithTool(coordinator, 'Home', 'create_task');
+    expect(creating.observation.views.find(view => view.type === 'Home')?.body).toContain('On hold');
+    expect(locate(creating.observation, 'TaskDetail', 'submit_work', title)).toBeNull();
+    expect(await invoke(creating, { operation_key: 'child-while-held', title: 'Must not create', brief: 'Check the invoice.',
+      parent_task: { entity_type: 'task', id: rootId }, assignee: { entity_type: 'employee', id: executorRoute.employeeId } }))
+      .toMatchObject({ success: false, error: { code: 'TASK_ACTION_UNAVAILABLE' } });
+    const early = await adopt(chief);
+    try {
+      expect(locate(early.observation, 'TaskDetail', 'reassign', title)).toBeNull();
+    } finally { early.turn.release(); }
+    await taskAction(coordinator, 'submit_work', unrelatedTitle, {
+      operation_key: 'unrelated-kept-running', result: 'The independent payroll totals agree.',
+    });
+    expect((await office.readTask('test', unrelatedId)).task).toMatchObject({ status: 'pending_review' });
+
+    const beforeMessages = envelopes();
+    const employeeNotice = await talk(coordinator, executorRoute.employeeId, 'David', 'consult-worker',
+      'Please finish your existing source check. We are reviewing the plan for the parent only.', true);
+    const managerNotice = await talk(coordinator, binding.employeeId, 'Casey', 'consult-incoming',
+      'Would you take the formal review when the current source check is ready?', true);
+    await talk(replacement, routerRoute.employeeId, 'Alex', 'return-coordination-plan',
+      'Yes, after the original child is closed and only approved facts are shared.', false);
+    expect(newEnvelopes(beforeMessages).map(row => [row.subject_type, row.subject_id, row.employee_id]).sort()).toEqual([
+      ['message', employeeNotice.id, executorRoute.employeeId], ['message', managerNotice.id, binding.employeeId],
+    ].sort());
+    expect((await office.readTask('test', rootId)).task).toEqual(held.task);
+
+    await taskAction(worker, 'submit_work', childTitle, {
+      operation_key: 'settle-existing-child', result: 'PO-21 contains 8 approved units.',
+    });
+    await taskAction(coordinator, 'review_work', childTitle, { operation_key: 'accept-settled-child', decision: 'accept' });
+    expect((await office.readTask('test', childId)).task.status).toBe('accepted');
+
+    await taskAction(chief, 'update_requirements', title, { operation_key: 'attach-original-private-source',
+      brief: 'Check the invoice with the original sources.', reason: 'Current assignee can read this source.', links: [privateRef] });
+    const transfer = { operation_key: 'explicit-handoff', assignee: { entity_type: 'employee', id: binding.employeeId },
+      reason: 'Move the formal invoice work to the authorized incoming department.' };
+    const beforeBlocked = await office.readTask('test', rootId);
+    const beforeBlockedNotices = envelopes();
+    expect(await invoke(await turnWithTool(chief, 'TaskDetail', 'reassign', title), transfer))
+      .toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+    expect((await office.readTask('test', rootId)).task).toEqual(beforeBlocked.task);
+    expect(envelopes()).toEqual(beforeBlockedNotices);
+    expect(await invoke(await turnWithTool(replacement, 'Home', 'open_detail'), { target: privateRef }))
+      .toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+
+    const approved = 'Approved extract: PO-21 contains 8 units. Verify this amount.';
+    await taskAction(chief, 'update_requirements', title, { operation_key: 'replace-with-approved-extract',
+      brief: approved, reason: 'Send only the approved facts and already readable task.', links: [{ entity_type: 'task', id: childId }] });
+    const handoffNotices = envelopes();
+    await taskAction(chief, 'reassign', title, transfer);
+    const transferred = await office.readTask('test', rootId);
+    expect(transferred.task).toMatchObject({ held: true, assignee: { employeeId: binding.employeeId },
+      reviewer: beforeRoot.task.reviewer, originMessageRef: beforeRoot.task.originMessageRef });
+    expect(newEnvelopes(handoffNotices)).toMatchObject([{ subject_id: rootId, employee_id: binding.employeeId }]);
+    await openTask(replacement, rootId);
+    const whileHeld = await turnWithTool(replacement, 'Home', 'open_detail');
+    try {
+      const detail = whileHeld.observation.views.find(view => view.type === 'TaskDetail' && view.name === title);
+      expect(detail?.body).toContain(approved);
+      expect(detail?.body).toContain('**On hold:**');
+      expect(detail?.body).not.toContain('PRIVATE-HOLD-421');
+      expect(locate(whileHeld.observation, 'TaskDetail', 'submit_work', title)).toBeNull();
+    } finally { whileHeld.turn.release(); }
+
+    const beforeRelease = envelopes();
+    await taskAction(chief, 'set_hold', title, { operation_key: 'release-after-coordination', held: false });
+    expect((await office.readTask('test', rootId)).task.held).toBeUndefined();
+    expect(newEnvelopes(beforeRelease)).toMatchObject([{ subject_id: rootId, employee_id: binding.employeeId }]);
+    await taskAction(replacement, 'submit_work', title, { operation_key: 'replacement-submit', result: 'Approved source PO-21 confirms 8 units.' });
+    await taskAction(chief, 'review_work', title, { operation_key: 'chief-review-final', decision: 'accept' });
+    const original = await turnWithTool(chief, 'Home', 'open_detail');
+    expect((await invoke(original, { target: { entity_type: 'message', id: owner.message.messageId } })).success).toBe(true);
+    const deliver = await turnWithTool(chief, 'Conversation', 'send_message', 'Owner');
+    expect((await invoke(deliver, { operation_key: 'chief-formally-delivers', content: 'PO-21 confirms 8 units.',
+      request_attention: false, delivery_for: { entity_type: 'task', id: rootId } })).success).toBe(true);
+    const result = await office.readTask('test', rootId);
+    expect(result.task).toMatchObject({ status: 'accepted', deliveryStage: 'delivered',
+      deliveryReceipt: { status: 'delivered', rootTaskId: rootId }, reviewer: beforeRoot.task.reviewer });
+    expect(result.task.originMessageRef).toEqual(beforeRoot.task.originMessageRef);
+    expect(result.submissions).toMatchObject([{ submitter: { employeeId: binding.employeeId } }]);
+  }), 25_000);

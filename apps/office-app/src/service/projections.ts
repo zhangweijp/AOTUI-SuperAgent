@@ -57,6 +57,7 @@ function readyTask(db: OfficeDb, actor: EmployeeRow, task: TaskRow): boolean {
     return cancellationAction(db, task, employeePrincipal(actor.employee_id)) !== undefined ||
       task.cleanup_status === 'cleanup_pending' && (task.assignee_id === actor.employee_id || task.reviewer_id === actor.employee_id);
   }
+  if (!isTerminal(task) && task.held) return task.assignee_id === actor.employee_id || task.reviewer_id === actor.employee_id;
   if (task.reviewer_id === actor.employee_id && task.status === 'pending_review') return true;
   if (task.assignee_id === actor.employee_id && awaitsSubmission(task.status)) return true;
   return task.reviewer_id === actor.employee_id && actor.role === 'chief' && task.origin_message_id !== null &&
@@ -74,6 +75,7 @@ function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow, showActionCue
   const needsDelivery = actor.role === 'chief' && task.reviewer_id === actor.employee_id && task.origin_message_id &&
     isTerminal(task) && task.cleanup_status !== 'cleanup_pending' && deliveryReceipt(db, task)?.status !== 'delivered';
   return { ref: ref('task', task.task_id), label: task.title, summary: [
+    ...(!isTerminal(task) && task.held ? ['On hold · coordinate before resuming this task'] : []),
     task.status.replaceAll('_', ' '), 'requirements v' + task.req_version,
     submission ? 'Your review: submission v' + submission.subVersion + ' by ' + submission.submitter.replace(/\s+/g, ' ') +
       '. Open with `Home.open_detail`.' : db.employee(task.tenant_id, task.assignee_id, false).name,
@@ -179,8 +181,9 @@ function home(db: OfficeDb, actor: EmployeeRow) {
     conversations: { items: conversations.slice(0, 5), total: conversations.length },
     delegated: { items: delegated.slice(0, 5).map(row => taskItem(db, actor, row)), total: delegatedTotal },
     directory: { items: directory.slice(0, 5), total: directory.length },
-    canCreateTask: actor.role === 'chief' || actor.role === 'department_router' && Boolean(db.get(`SELECT 1 FROM tasks
-      WHERE tenant_id = ? AND assignee_id = ? AND parent_id IS NULL AND status NOT IN ('accepted', 'cancelled')`, actor.tenant_id, actor.employee_id)),
+    canCreateTask: actor.role === 'chief' || actor.role === 'department_router' && db.all<TaskRow>(`SELECT * FROM tasks
+      WHERE tenant_id = ? AND assignee_id = ? AND parent_id IS NULL AND status NOT IN ('accepted', 'cancelled')`, actor.tenant_id, actor.employee_id)
+      .some(task => !task.held),
   };
 }
 
@@ -386,7 +389,7 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
       const canDeliver = actor.role === 'chief' && actor.employee_id === row.reviewer_id && view.task.originMessageRef !== null &&
         (view.task.deliveryStage === 'accepted_awaiting_chief_delivery' || view.task.deliveryStage === 'cancelled_awaiting_chief_delivery');
       const parent = view.parentSummary;
-      const canSubmitParent = row.status === 'accepted' && parent?.assignee.employeeId === actor.employee_id && awaitsSubmission(parent.status);
+      const canSubmitParent = row.status === 'accepted' && parent?.assignee.employeeId === actor.employee_id && !parent.held && awaitsSubmission(parent.status);
       return { kind: 'task' as const, target, view,
         observation: observation(row), commands: taskCommands(db, actor, row), canDeliver, canSubmitParent,
         cleanupAction: cancellationAction(db, row, principal) ?? null,

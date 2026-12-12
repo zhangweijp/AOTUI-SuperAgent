@@ -40,6 +40,7 @@ export type TaskRow = {
   origin_message_id: string | null;
   internal_only: 0 | 1;
   cleanup_status: CleanupStatus | null;
+  held?: 0 | 1;
   created_at: number;
   updated_at: number;
 };

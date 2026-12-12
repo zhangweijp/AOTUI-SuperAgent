@@ -25,7 +25,8 @@ export type TaskCommand =
   | { kind: 'submit_work'; operationKey: string; result: string; links?: readonly EntityRef[] }
   | { kind: 'review_work'; operationKey: string; decision: 'accept' | 'revise'; feedback?: string }
   | { kind: 'update_requirements'; operationKey: string; brief: string; reason: string; links?: readonly EntityRef[] }
-  | { kind: 'reassign'; operationKey: string; assignee: EntityRef; reason: string };
+  | { kind: 'reassign'; operationKey: string; assignee: EntityRef; reason: string }
+  | { kind: 'set_hold'; operationKey: string; held: boolean };
 
 interface RequirementRow {
   req_version: number;
@@ -129,6 +130,7 @@ export function createTask(db: OfficeDb, actor: EmployeeRow, input: NewTask): Ta
   const assignee = requireAssignee(db, tenantId, Boolean(parent), actor.department_id, input.assignee);
   return db.operation(tenantId, principal, input.operationKey, { kind: 'create_task', ...input }, () => {
     requireOffice(!parent || !isTerminal(parent), 'TASK_CLOSED', 'The parent task can no longer delegate work.');
+    requireOffice(!parent?.held, 'TASK_ACTION_UNAVAILABLE', 'The parent task is on hold for coordination.');
     const id = randomUUID();
     const now = db.now();
     db.run(`INSERT INTO tasks (tenant_id, task_id, parent_id, title, assignee_id, reviewer_id, status, revision, req_version,
@@ -149,12 +151,16 @@ export function awaitsSubmission(status: TaskStatus): boolean {
 }
 
 export function taskCommands(db: OfficeDb, actor: EmployeeRow, current: TaskRow): TaskCommand['kind'][] {
-  if (isTerminal(current) || parentOf(db, current)?.status === 'cancelled') return [];
+  const parent = parentOf(db, current);
+  if (isTerminal(current) || parent?.status === 'cancelled') return [];
   const available: TaskCommand['kind'][] = [];
   const isAssignee = current.assignee_id === actor.employee_id;
   const isReviewer = current.reviewer_id === actor.employee_id;
-  if (isAssignee && awaitsSubmission(current.status)) available.push('submit_work');
-  if (isReviewer && current.status === 'pending_review') available.push('review_work');
+  if (!current.held) {
+    if (isAssignee && awaitsSubmission(current.status)) available.push('submit_work');
+    if (isReviewer && current.status === 'pending_review') available.push('review_work');
+  }
+  if (isReviewer) available.push('set_hold');
   if (isReviewer && !unresolvedChildren(db, current)) {
     available.push('update_requirements');
     const candidate = current.parent_id === null ?
@@ -182,6 +188,19 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
       'This action is unavailable in the current task state.');
     const now = db.now();
     const nextRev = current.revision + 1;
+    if (command.kind === 'set_hold') {
+      requireOffice(typeof command.held === 'boolean' &&
+        Object.keys(command).every(key => ['kind', 'held', 'operationKey'].includes(key)),
+        'INVALID_INPUT', 'Set or release this task hold.');
+      if (Boolean(current.held) === command.held) return observation(current);
+      db.ensureTaskHold();
+      db.run('UPDATE tasks SET held = ?, revision = ?, updated_at = ? WHERE tenant_id = ? AND task_id = ?',
+        Number(command.held), nextRev, now, tenantId, current.task_id);
+      const result = getTask(db, tenantId, current.task_id);
+      touchTaskParties(db, result);
+      notifyTaskParty(db, result, result.assignee_id);
+      return observation(result);
+    }
     const latest = current.latest_submission_id ? db.get<SubmissionRow>(
       'SELECT * FROM submissions WHERE tenant_id = ? AND submission_id = ?', tenantId, current.latest_submission_id) : undefined;
     let notify: string | undefined;
@@ -283,6 +302,7 @@ export function taskSummary(db: OfficeDb, task: TaskRow, principal: string) {
     assignee: participant(db, tenantId, task.assignee_id),
     reviewer: participant(db, tenantId, task.reviewer_id),
     status: task.status,
+    ...(!isTerminal(task) && task.held === 1 && { held: true as const }),
     currentReqVersion: task.req_version,
     latestSubmissionId: task.latest_submission_id,
     revision: task.revision,

@@ -98,6 +98,9 @@ export const requirementsSchema = { type: 'object', properties: { brief: taskBri
 export const reassignSchema = { type: 'object', properties: { assignee: entityRef, reason, operation_key: operationKey },
   required: ['assignee', 'reason', 'operation_key'], additionalProperties: false } as const;
 
+export const holdSchema = { type: 'object', properties: { held: { type: 'boolean' }, operation_key: operationKey },
+  required: ['held', 'operation_key'], additionalProperties: false } as const;
+
 export const cancelSchema = { type: 'object', properties: {
   reason, external_effects: { type: 'string', enum: ['none', 'settled', 'unknown'] },
   partial_result: { type: 'string', maxLength: 16384 }, links: evidence, operation_key: operationKey,

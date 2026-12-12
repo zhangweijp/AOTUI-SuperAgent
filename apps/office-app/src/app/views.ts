@@ -4,7 +4,7 @@ import type { EmployeeOperation } from '../service/employee-operations.js';
 import type { OfficeSnapshot, ResultItem, SearchInput } from '../service/projections.js';
 import type { TaskCommand, TaskObservation } from '../service/tasks.js';
 import { knowledgeViews } from './knowledge-view.js';
-import { cancelSchema, createReminderSchema, createTaskSchema, editSchema, entityRef, entityRefs, homeSchemas, messagesSchema, reassignSchema, requirementsSchema,
+import { cancelSchema, createReminderSchema, createTaskSchema, editSchema, entityRef, entityRefs, holdSchema, homeSchemas, messagesSchema, reassignSchema, requirementsSchema,
   resolveReminderSchema, reviewSchema, sendSchema, submitKnowledgeSchema, submitSchema } from './schemas.js';
 
 type DetailContext = { target: EntityRef; revision: number; canEdit: boolean; canOpenDm: boolean };
@@ -204,6 +204,14 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
           kind: 'reassign', assignee: input.assignee, reason: input.reason, operationKey: input.operation_key,
         } }),
       },
+      set_hold: {
+        description: 'Pause or resume this task’s Office submission, review, and new delegation while people coordinate. ' +
+          'This does not pause other tasks or existing children, change permissions, or undo external effects.',
+        enabled: ({ context }) => context.commands.includes('set_hold'), inputSchema: holdSchema,
+        execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
+          kind: 'set_hold', held: input.held, operationKey: input.operation_key,
+        } }),
+      },
       cancel_task: {
         description: 'Request cancellation or record your current cleanup report or confirmation. Report unknown effects when evidence is missing. Confirmation needs independent verified evidence.',
         enabled: ({ context }) => context.canCancel, inputSchema: cancelSchema,
@@ -338,6 +346,7 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
           const deliveryTask = canDeliver ? ref('delivery_task', target, { schema: entityRef }) : undefined;
           const header = ['# ' + label(task.title), '',
             '- **Status:** ' + task.status.replaceAll('_', ' '),
+            ...(task.held ? ['- **On hold:** Coordinate through an authorized conversation. Existing separate tasks can continue.'] : []),
             '- **Assignee:** ' + links.link(label(task.assignee.displayName), 0),
             '- **Reviewer:** ' + links.link(label(task.reviewer.displayName), 1),
             '- **Task revision:** ' + task.revision + ' · **Requirements:** v' + task.currentReqVersion,
