@@ -43,6 +43,7 @@ const routes = [
   ['POST','tenants/:tenantId/tasks/:taskId/cleanup-actions','actCleanup'],
   ['GET','tenants/:tenantId/organization','organization'], ['GET','tenants/:tenantId/organization/employees/:employeeId','employee'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/initial-model','setInitialEmployeeModel'],
+  ['POST','tenants/:tenantId/organization/employees/:employeeId/department-transfer','transferExecutor'],
   ['GET','tenants/:tenantId/organization/published-knowledge','listOwnerPublishedKnowledge'],
   ['GET','tenants/:tenantId/organization/published-knowledge/:knowledgeId','readOwnerPublishedKnowledge'],
   ['POST','tenants/:tenantId/organization/published-knowledge/:knowledgeId/company-release','publishCompanyKnowledge'],

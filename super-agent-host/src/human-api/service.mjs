@@ -61,6 +61,8 @@ function relatedTasks({ asAssignee, asReviewer, cleanupResponsibilities }) {
 
 export function createHumanService({ store, office, events, vault, scheduler }) {
   const system = createCompanies({ store, office, vault, events });
+  const supportsExecutorTransfer=office && Object.hasOwn(office,'transferExecutor') &&
+    typeof office.transferExecutor==='function' && typeof scheduler?.withQuiescentAgent==='function';
   const supportsCompanyKnowledgeRelease=office && ['listOwnerPublishedKnowledge','readOwnerPublishedKnowledge','publishCompanyKnowledge']
     .every(method=>Object.hasOwn(office,method) && typeof office[method]==='function');
   function knowledgeCall(method, tenantId,...args) {
@@ -122,6 +124,7 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       return { tenant: companySummary(system.company(tenantId), org.tenant), canCreateDepartment: true, canRenameOrganization: true,
         supportsStaffingMemoryOptOut: true,
         ...(supportsCompanyKnowledgeRelease && {supportsCompanyKnowledgeRelease:true}),
+        ...(supportsExecutorTransfer && {supportsExecutorTransfer:true}),
         ...(system.supportsStaffingPositionBrief && {supportsStaffingPositionBrief:true}), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
         departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
           const router = members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null;
@@ -173,6 +176,23 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       return { profile: { ...profile(org, member, await activity(tenantId, member, work)), bioOrInstructionsSummary: member.profile, ...(member.active && {profileRevision: member.revision}),
           ...(initialModelControlRevision && {initialModelControlRevision}), ...(positionBrief && {positionBrief}), createdAt: member.createdAt },
         tasks: work.tasks, recentConversations: work.recentConversations, asOf: work.asOf };
+    },
+    async transferExecutor({tenantId,employeeId}, _q, body) {
+      system.company(tenantId);
+      if (!supportsExecutorTransfer) throw apiError('NOT_FOUND','Employee transfer unavailable.');
+      const {operationKey,departmentId,expectedRevision,planTaskId,expectedPlanRevision}=body;
+      if (Object.keys(body).some(key=>!['operationKey','departmentId','expectedRevision','planTaskId','expectedPlanRevision'].includes(key)) ||
+          ![departmentId,planTaskId].every(v=>typeof v==='string' && v.trim()===v && v.length>0 && v.length<=200 && !/[\x00-\x1f]/.test(v)) ||
+          ![expectedRevision,expectedPlanRevision].every(v=>Number.isSafeInteger(v)&&v>0))
+        throw apiError('VALIDATION_ERROR','Select the current employee and exact approved coordination plan.');
+      const org=await office.readOrganization(tenantId);
+      const member=org.employees.find(row=>row.active&&row.role==='executor'&&row.employeeId===employeeId);
+      if (!member) throw apiError('NOT_FOUND','Employee unavailable.');
+      const intent={operationKey,departmentId,expectedRevision,planTaskId,expectedPlanRevision};
+      const result=await scheduler.withQuiescentAgent(member.agentId, quiescent =>
+        officeCall('transferExecutor',tenantId,employeeId,intent,quiescent&&hasOfficeGrant(store,member.agentId)));
+      events.invalidate(tenantId,['overview','organization','tasks','governance_host']);
+      return result;
     },
     async setInitialEmployeeModel({tenantId,employeeId}, _q, {operationKey,modelProfileId,expectedControlRevision,expectedProfileRevision}) {
       system.company(tenantId);

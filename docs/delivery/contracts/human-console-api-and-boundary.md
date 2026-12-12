@@ -958,6 +958,8 @@ export interface RenameOrganizationInput {
 
 **Owner 新建部门。** 只在 `OrganizationSnapshot.canCreateDepartment === true` 提供按钮。请求 `{operationKey,name,routerName,modelProfileId}`，成功 `{departmentId,employeeId,agentId}`。未确认响应保留同公司、原名、原模型与原键原参，已完成回原结果，不修订旧岗位/旧授权。部门和主管同事务可见，没有半个空部门。
 
+**Owner 审阅协调结果后提交在职执行人员调部门。** `OrganizationSnapshot.supportsExecutorTransfer?: true` 缺省不支持。可信入口 `POST .../organization/employees/:employeeId/department-transfer`，输入严格为 `{operationKey,departmentId,expectedRevision,planTaskId,expectedPlanRevision}`，回执 `{employeeId,departmentId,revision}`。只核对真正被 Chief 验收的同公司当前内部计划及其确切员工/目标部门链接，Owner 仍明确提交，不在聊天、审核或草稿中自动生效。旧版本须重读；未结责任、尚运行或无法验证旧资源释放时拒绝本次改变，不替其他工作上 Pause。重复已提交的原键在后续工作继续后仍回原回执；不信来自客户端的静默证明。
+
 **新增员工的可信岗位工作说明。** 只有 `OrganizationSnapshot.supportsStaffingPositionBrief === true` 时，两条新增路由才接受可选 `positionBrief`。去首尾空白后非空、上限 2048 UTF-8 字节、无 NUL；未填写就省略，不改变旧请求或回执。提交含说明的新请求或重试前，要从同一本机连接重新确认当前公司的能力；旧 Host 可以忽略未知字段，因此缺能力时保留原草稿但不 POST、不删说明后暗中重试。说明加入原意图指纹；原键同参回原永久 ID，改参冲突。Owner 员工详情可在 `profile.positionBrief` 只读核对；普通 Profile 写入仍不能设置或变更此字段。在使用过这一功能的 Office 空间，旧版程序必须拒读。
 
 **新增员工时不安装个人 Memory。** 当前 Tenant 的 `OrganizationSnapshot.supportsStaffingMemoryOptOut === true` 才可把显式 `memoryEnabled: false` 交给上述两条新增路由；开启（默认）时不要发送字段，显式其他值拒绝。Office 始终安装，旧操作和旧员工原样。只在原入职操作固定选择，成功回执同前。若同时选说明和不安装，提交或重试前一次读取同时核对当前 Tenant 的两项能力；后端未确认其中任一就保留原意图而不提交，不以删除字段降级。
@@ -991,6 +993,7 @@ export interface OrganizationSnapshot {
   supportsStaffingPositionBrief?: true;
   supportsStaffingMemoryOptOut?: true;
   supportsCompanyKnowledgeRelease?: true;
+  supportsExecutorTransfer?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];

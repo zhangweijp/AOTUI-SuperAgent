@@ -4,6 +4,7 @@ import type { PrivateChannelSeed, AddExecutorInput, AppReleaseProof, ChiefMessag
   OfficeWorkerLaunch, ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { OfficeError, requireOffice } from './database.js';
 import { type OfficeMethod, type OfficeOperations, type Reply, type Request, workerMethods } from './operations.js';
+import type { TransferExecutorInput } from './executor-transfer.js';
 import type { CompanyKnowledgeReleaseInput } from './knowledge.js';
 import type { PublishedAttentionFilter } from './workers.js';
 import type { AuditConversationsQuery, AuditMessagesQuery, HumanCancellationInput, TaskListQuery } from './human.js';
@@ -150,6 +151,8 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     editOwnerOrganizationText: (tenantId: string, input: EditOrganizationTextInput) => call('editOwnerOrganizationText', tenantId, input),
     renameOrganization: (tenantId: string, input: RenameOrganizationInput) => call('renameOrganization', tenantId, input),
     readOrganization: (tenantId: string) => call('readOrganization', tenantId),
+    transferExecutor: (tenantId:string, employeeId:string, input:TransferExecutorInput, hostQuiescent:boolean) =>
+      call('transferExecutor',tenantId,employeeId,input,hostQuiescent),
     ...(options.knowledgeEnabled === true && {
       listOwnerPublishedKnowledge: (tenantId:string, query?: {limit?:number; cursor?:string}) => call('listOwnerPublishedKnowledge',tenantId,query),
       readOwnerPublishedKnowledge: (tenantId:string, knowledgeId:string) => call('readOwnerPublishedKnowledge',tenantId,knowledgeId),
