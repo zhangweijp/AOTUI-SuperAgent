@@ -296,12 +296,16 @@ export function confirmRouterHandoff(db: OfficeDb, tenantId: string, spaceId: st
 
 export function readRouterPosition(db: OfficeDb, tenantId: string, spaceId: string, agentId: string) {
   text(agentId, 'agent ID');
-  const employee = db.get<EmployeeRow>('SELECT * FROM employees WHERE tenant_id = ? AND space_id = ? AND agent_id = ? AND active = 1',
-    tenantId, spaceId, agentId);
-  requireOffice(employee, 'NOT_FOUND', missing);
+  // Non-Office installations have no roster requirement. Host rejects a missing marker if
+  // it has already adopted a role, so the absence of a record cannot restore an old session.
   if (!db.hasRouterHandoffs()) return null;
-  const row = db.get<{ submissionId: string }>(`SELECT submission_id AS submissionId FROM router_handoff_documents
-    WHERE tenant_id = ? AND applied_order IS NOT NULL AND (outgoing_employee_id = ? OR incoming_employee_id = ?)
-    ORDER BY applied_order DESC LIMIT 1`, tenantId, employee.employee_id, employee.employee_id);
-  return row ? { role: employee.role, submissionId: row.submissionId } : null;
+  const row = db.get<{ submissionId: string; role: EmployeeRow['role']; active: number; incoming: number }>(
+    `SELECT h.submission_id AS submissionId, e.role, e.active, (h.incoming_employee_id = e.employee_id) AS incoming
+     FROM employees e JOIN router_handoff_documents h ON h.tenant_id = e.tenant_id
+       AND (h.outgoing_employee_id = e.employee_id OR h.incoming_employee_id = e.employee_id)
+     WHERE e.tenant_id = ? AND e.space_id = ? AND e.agent_id = ? AND h.applied_order IS NOT NULL
+     ORDER BY h.applied_order DESC LIMIT 1`, tenantId, spaceId, agentId);
+  if (!row) return null;
+  requireOffice(row.active && row.role === (row.incoming ? 'department_router' : 'executor'), 'NOT_FOUND', missing);
+  return { role: row.role, submissionId: row.submissionId };
 }

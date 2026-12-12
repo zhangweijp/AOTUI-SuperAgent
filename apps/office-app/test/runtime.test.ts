@@ -1002,6 +1002,8 @@ it('exchanges same-department roles only after a private, current handoff is ack
     await expect(office.confirmRouterHandoff(tenant, { ...confirm, documentVersion: 1 }, true))
       .rejects.toMatchObject({ code: 'OPERATION_KEY_CONFLICT' });
     const marker = { role: 'department_router', submissionId: selection.submissionId };
+    expect(await office.readRouterPosition(tenant, 'no-office-roster')).toBeNull();
+    expect(await office.readRouterPosition('other-tenant', incoming.route.agentId)).toBeNull();
     expect(await office.readRouterPosition(tenant, incoming.route.agentId)).toEqual(marker);
     expect(await office.readRouterPosition(tenant, outgoing.route.agentId)).toEqual({ ...marker, role: 'executor' });
     await expect(office.readRouterHandoff(tenant, taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
