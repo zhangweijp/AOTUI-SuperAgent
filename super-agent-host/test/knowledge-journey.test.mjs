@@ -10,12 +10,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bounded, scriptedActors } from './fixtures/office-scripted-actors.mjs';
 
-test('independently enabled Knowledge reviews and publishes immutable v1 and v2 with one first draft', {
+test('independently enabled Knowledge reviews immutable versions and only Owner releases the selected one to the company', {
   timeout:60000,
 }, async t => {
   const path=await realpath(await mkdtemp(join(tmpdir(),'aotui-knowledge-journey-')));
   const root=join(path,'space'), descriptor=join(path,'endpoint.json');
-  const model=scriptedActors(), {chief,router,executor}=model;
+  const model=scriptedActors({additionalActors:['SecondRouter']}), {chief,router,executor}=model, second=model.actor('SecondRouter');
   model.server.listen(0,'127.0.0.1');
   await once(model.server,'listening');
   const host=spawn(process.execPath,[fileURLToPath(new URL('../src/desktop-launch.mjs',import.meta.url)),
@@ -27,12 +27,12 @@ test('independently enabled Knowledge reviews and publishes immutable v1 and v2 
       throw Error('Knowledge Host exited before readiness: '+code);
     })]);
     const {apiUrl,token}=JSON.parse(await readFile(descriptor));
-    async function api(path,body) {
+    async function api(path,body,status=200,credential=token) {
       const response=await fetch(apiUrl+'/'+path,{method:body?'POST':'GET',headers:{
-        'content-type':'application/json','x-aotui-local-token':token,
+        'content-type':'application/json','x-aotui-local-token':credential,
       },...(body&&{body:JSON.stringify(body)})});
       const result=await response.json();
-      assert.ok(response.ok,JSON.stringify(result));
+      assert.equal(response.status,status,JSON.stringify(result));
       return result;
     }
     const {profile}=await api('system/model-profiles',{operationKey:'model',providerId:'compatible',modelId:'fixture',
@@ -40,6 +40,9 @@ test('independently enabled Knowledge reviews and publishes immutable v1 and v2 
     const company=await api('companies',{operationKey:'company',name:'Knowledge Test',overview:'Synthetic invoice review',departmentName:'Finance',
       modelProfileId:profile.profileId,employeeNames:{chief:'Chief',router:'Router',executor:'Executor'}});
     assert.equal(company.status,'ready');
+    const foreign=await api('companies',{operationKey:'other-company',name:'Separate company',overview:'No shared data.',
+      modelProfileId:profile.profileId,employeeNames:{chief:'ForeignChief',router:'ForeignRouter',executor:'ForeignExecutor'}});
+    assert.equal(foreign.status,'ready');
     const request=(path,body)=>api('tenants/'+company.tenantId+'/'+path,body);
     db=new DatabaseSync(join(root,'office.sqlite'),{readOnly:true});
     db.exec('PRAGMA busy_timeout=3000');
@@ -73,6 +76,11 @@ test('independently enabled Knowledge reviews and publishes immutable v1 and v2 
     const first=(await router.take()).view('KnowledgeDetail',title);
     assert.ok(first.body.includes(original));
     assert.ok(first.body.includes('source_tasks[0]'));
+    const orgPath='organization/published-knowledge';
+    const draftId=db.prepare('SELECT knowledge_id FROM knowledge WHERE tenant_id=?').get(company.tenantId).knowledge_id;
+    assert.deepEqual((await request(orgPath)).items,[]);
+    const hidden=await api('tenants/'+company.tenantId+'/'+orgPath+'/'+draftId,null,404);
+    assert.deepEqual(hidden,await api('tenants/'+company.tenantId+'/'+orgPath+'/unknown-draft',null,404));
     await router.step('KnowledgeDetail','review_knowledge',()=>({decision:'revise',feedback:'Include verification of the unit price.',
       operation_key:'request-correction'}),{name:title});
     await router.finish();
@@ -148,6 +156,59 @@ test('independently enabled Knowledge reviews and publishes immutable v1 and v2 
     while (!notices().every(row=>row.handed_off_at) && Date.now()<stop) await delay(60);
     assert.deepEqual(notices().map(row=>[row.role,row.subject_revision,Boolean(row.handed_off_at)]),
       [['department_router',1,true],['executor',2,true],['department_router',4,true],['department_router',7,true]]);
+    stage='trusted Owner previews an exact published version and releases only that version';
+    const list=await request(orgPath);
+    assert.equal(list.items.length,1);
+    assert.equal(list.items[0].title,title);
+    assert.equal(list.items[0].audience,'department');
+    assert.equal(Object.hasOwn(list.items[0],'body'),false);
+    const {knowledgeId}=list.items[0];
+    const detailPath=orgPath+'/'+encodeURIComponent(knowledgeId);
+    const candidate=await request(detailPath);
+    assert.equal(candidate.body,winningBody);
+    assert.equal(candidate.publishedVersion,2);
+    assert.deepEqual(candidate.sourceTasks,[{entity_type:'task',id:child.taskId}]);
+    assert.match(candidate.publishedAt,/Z$/);
+    assert.deepEqual(await api('tenants/'+foreign.tenantId+'/'+detailPath,null,404),
+      await api('tenants/'+foreign.tenantId+'/'+orgPath+'/unknown',null,404));
+    assert.equal((await api('tenants/'+company.tenantId+'/'+detailPath,null,403,'wrong-Owner-token')).error.code,'FORBIDDEN');
+    const input={operationKey:'owner-company-v2',expectedRevision:candidate.revision,publishedVersion:candidate.publishedVersion};
+    assert.equal((await api('tenants/'+company.tenantId+'/'+detailPath+'/company-release',{...input,publishedVersion:1},409)).error.code,'REVISION_CONFLICT');
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,8);
+    const immutable=db.prepare('SELECT * FROM knowledge_versions ORDER BY version').all();
+    const originalNotices=notices();
+    const released=await request(detailPath+'/company-release',input);
+    assert.deepEqual(released,{knowledgeId,publishedVersion:2,revision:candidate.revision+1,audience:'company'});
+    assert.deepEqual(await request(detailPath+'/company-release',input),released);
+    assert.equal((await request(detailPath)).audience,'company');
+    assert.deepEqual(notices(),originalNotices,'company release must not wake employees');
+    assert.deepEqual(db.prepare('SELECT * FROM knowledge_versions ORDER BY version').all(),immutable);
+
+    stage='authorized cross-department Worker reads without any company publish tool';
+    await request('organization/departments',{operationKey:'other-dept',name:'Independent receiving team',
+      routerName:'SecondRouter',modelProfileId:profile.profileId});
+    const readingTitle='Independent cross-department read';
+    await request('chief/messages',{operationKey:'check-company-release',content:'Check that only approved current material is shared.'});
+    await chief.demand('Owner');
+    await chief.step('Home','create_task',p=>({operation_key:'reader-task',title:readingTitle,brief:'Read the exact approved procedure.',
+      internal_only:true,assignee:p.ref('Home','SecondRouter')}),{refs:['assignee']});
+    await chief.finish();
+    await second.demand(readingTitle);
+    await second.step('Home','search',()=>({entity_types:['knowledge'],scope:'department'}));
+    assert.match((await second.take()).view('SearchResults').body,/Search results \(0\/0\)/);
+    await second.step('Home','search',()=>({entity_types:['knowledge'],scope:'all'}));
+    assert.match((await second.take()).view('SearchResults').body,/v2 · company/);
+    await second.open('SearchResults',title);
+    const current=await second.take();
+    const companyKnowledge=current.view('KnowledgeDetail',title);
+    assert.match(companyKnowledge.body,/published v2 · company/);
+    assert.ok(companyKnowledge.body.includes(winningBody));
+    assert.ok(!companyKnowledge.body.includes('Include verification of the unit price.'));
+    assert.ok(companyKnowledge.body.includes('Source task 1'));
+    assert.ok(!names(current).some(name=>name.startsWith('office-KnowledgeDetail-') && /review_knowledge|edit|submit_for_review|company_release/.test(name)));
+    await second.finish();
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+
   } catch (error) {
     t.diagnostic(stage+' trace '+JSON.stringify(model.trace));
     throw error;
