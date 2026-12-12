@@ -44,6 +44,8 @@ test('a switch requires an attested pair and fits the unabridged tool and histor
     assert.throws(()=>check(patch),/输入上界/);
   assert.throws(()=>check({},{...body,max_tokens:255}),/编码/);
   assert.throws(()=>check({},{...body,messages:[{role:'user',content:[{type:'image_url'}]}]}),/编码/);
+  assert.throws(()=>check({},{...body,messages:[{role:'assistant',content:'Transcript',audio:{id:'legacy'}}]}),/编码/);
+  assert.throws(()=>check({},{...body,messages:[{role:'assistant',content:null,tool_calls:[{type:'custom'}]}]}),/编码/);
   write({maxOutputTokens:512});
   assert.throws(()=>switchProof(vault,a,b,limits.proofDigest),/变化/);
   chmodSync(file,0o644);

@@ -70,7 +70,8 @@ for (const mode of ['live','too-small','proof-changed']) test('natural model swi
       targetProfileId:b.profileId,targetRevision:b.configurationRevision,targetModelId:b.modelId,
       credentialSha256:createHash('sha256').update(apiKey).digest('hex'),wirePolicy:'same-recipient-compatible-chat-tools-utf8-v1',
       contextWindow:180000,maxInputTokens:mode==='too-small'?256:177000,maxOutputTokens:2048,validUntilMs:Date.now()+120000};
-    const write=()=>writeFile(join(root,'model-switch-limits.json'),JSON.stringify([proof]),{mode:0o600});
+    const write=()=>writeFile(join(root,'model-switch-limits.json'),JSON.stringify([proof,
+      {...proof,targetProfileId:other.profileId,targetRevision:other.configurationRevision,targetModelId:other.modelId}]),{mode:0o600});
     const waitFor=async(sample,accept)=>{
       let value;
       for (let i=0;i<90;i++) {value=await sample(); if (accept(value)) return value; await delay(90);}
@@ -83,7 +84,9 @@ for (const mode of ['live','too-small','proof-changed']) test('natural model swi
     await request(route,choice,403,'wrong-owner-token');
     await request(route,choice,409);
     await write();
-    await request(route,await select('wrong-account',other),409);
+    const refused=await request(route,await select('wrong-account',other),409);
+    assert.match(refused.error.message,/未核实/);
+    assert.doesNotMatch(JSON.stringify(refused),/synthetic-account|credentialSha256|unapproved-account/);
     if (mode==='live') {
       await send('first');
       await chief.demand('Owner');

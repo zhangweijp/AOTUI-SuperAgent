@@ -673,12 +673,8 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
           if (!cancel) {
             try { proofDigest=id(proofFor(source,target),'model switch proof'); }
             catch (error) {
-              const known=error instanceof HostStorageError && error.code==='HOST_CONFLICT' && [
-                '接收方不同或接口不兼容，不能沿用当前会话。',
-                '尚未核实这两个配置的同一接收方、工具兼容性或有效容量，未切换模型。',
-                '接收方或容量凭据已变化，请重新选择模型。',
-              ].includes(error.message);
-              conflict(known ? error.message : '无法核对两个配置的接收方和容量证明，请选择有可信证明的现有配置。','MODEL_SWITCH_UNVERIFIED');
+              if (error instanceof HostStorageError && error.publicCode==='MODEL_SWITCH_UNVERIFIED') throw error;
+              conflict('无法核对两个配置的接收方和容量证明，请选择有可信证明的现有配置。','MODEL_SWITCH_UNVERIFIED');
             }
           }
           const status=cancel?'available':'pending';

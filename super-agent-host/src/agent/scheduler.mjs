@@ -319,7 +319,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       if (packs.has(id) || (item.validationId ? validation?.id!==item.validationId||validation.claimed : !runnable(agent)||backoff(agent))) {
         queue.delete(id);continue;
       }
-      const {target,selection} = !validation && planFor(agent) || {};
+      const {target,selection} = (validation ? undefined : planFor(agent)) ?? {};
       if (!validation&&!target) {queue.delete(id);continue;}
       if (!validation&&workerCount() >= maxWorkers) continue;
       queue.delete(id);
@@ -339,7 +339,11 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       if (validation) pack.validationDeadline=guard;
       pack.setup.then(() => { pack.activating = false; if (current(pack)) dispatch(pack); }, err => {
         pack.activating = false;
-        if (!validation&&!pack.sealed&&!stopped && !pack.selectionBlocked) markFailure(agent,err,pack.target);
+        if (!validation&&!pack.sealed&&!stopped&&!pack.selectionBlocked) {
+          if (selection && /CREDENTIAL|MODEL_CONFIGURATION/.test(validCode(err)))
+            blockSelection(pack,'新模型配置或凭据已变化，请重新选择模型。');
+          else markFailure(agent,err,pack.target);
+        }
         closePack(pack).catch(() => {});
       }).catch(() => {}).finally(() => {if (!validation) clearTimeout(guard);wake();});
     }
@@ -690,7 +694,10 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     const source=store.getModelProfile(agent.modelProfileId), target=store.getModelProfile(selection.modelProfileId);
     function verify() {
       try { return switchProof(vault,source,target,selection.proofDigest); }
-      catch (error) { blockSelection(pack,error.message); throw error; }
+      catch (error) {
+        blockSelection(pack,error.publicCode==='MODEL_SWITCH_UNVERIFIED' ? error.message : '无法核实接收方或容量，未发送。');
+        throw error;
+      }
     }
     const limits=verify();
     const llm=await modelFor({modelProfileId:target.profileId});
