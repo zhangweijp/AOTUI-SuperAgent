@@ -20,7 +20,7 @@ async function until(read, condition, label, ms) {
   assert.fail(label);
 }
 
-test('the Chief creates an empty private Channel without waking its members; explicit Channel and Thread mentions wake one cold member', {timeout:90000}, async t=>{
+test('private Channel creation, cold mentions, and a Router-led advisory review preserve service boundaries', {timeout:120000}, async t=>{
   const parent=await realpath(await mkdtemp(join(tmpdir(),'aotui-private-channel-')));
   const root=join(parent,'space'),descriptor=join(parent,'endpoint.json'),channelPath=join(parent,'private.json');
   const launch=fileURLToPath(new URL('../src/desktop-launch.mjs',import.meta.url));
@@ -68,6 +68,8 @@ test('the Chief creates an empty private Channel without waking its members; exp
     const {chief:chiefStaff,departments:[dept]}=await call('organization');
     const other=await call('organization/departments',{operationKey:'second-department',name:'Other Department',
       routerName:'Alternate Router',modelProfileId:profile.profileId});
+    const aide=await call('organization/employees',{operationKey:'second-department-executor',name:'Verification Aide',
+      departmentId:other.departmentId,modelProfileId:profile.profileId});
     const title='Private invoice review',subTitle=title+' · Thread',channelId='invoice-channel';
     const {message:baselineOwner}=await call('chief/messages',{operationKey:'baseline-owner',
       content:'Check availability in the default installation.'});
@@ -126,8 +128,8 @@ test('the Chief creates an empty private Channel without waking its members; exp
     await chief.step('Home','search',()=>({operation_key:'new-collaboration'}));
     await chief.open('SearchResults','Open verified target');
     assert.match((await chief.take()).view('Conversation',newTitle).body,/0\/0 messages shown/);
-    const alternateWork='Review the private coordination scope';
-    await chief.step('Home','create_task',p=>({operation_key:'alternate-work',title:alternateWork,brief:'Inspect the empty private coordination room.',
+    const alternateWork='Check the unrelated archive inventory';
+    await chief.step('Home','create_task',p=>({operation_key:'alternate-work',title:alternateWork,brief:'Count the stored binders. No purchasing authority is needed.',
       internal_only:true,assignee:p.ref('Home','Alternate Router')}),{refs:['assignee']});
     await chief.finish();
     await alternate.demand(alternateWork);
@@ -222,12 +224,148 @@ test('the Chief creates an empty private Channel without waking its members; exp
     assert.equal(workers().length,2);
     assert.ok(workers().some(row=>row.binding_id!==closed.binding_id&&row.released_at===null));
 
+    phase='only the primary Router receives the new Owner-origin formal assignment';
+    const coordTitle='Decide payment on INV-C17', coordThread=newTitle+' · Thread';
+    const approved='PO-C17 and GR-C17 agree on 40 units at USD 30. Supplier invoice INV-C17 bills 44 units at USD 30.';
+    const ownerPrivate='Owner-only negotiation memo CN731.';
+    const internalPrivate='Independent department private working note Q295.';
+    const proposal='Please independently verify the purchase vs receiving variance on the approved task; advice only, no reassignment.';
+    const expert='PO-C17=40 and GR-C17=40: receiving matches the order. The supplier billed 4 extra units on INV-C17, an excess of USD 120.';
+    const combined='Pay USD 1,200 on INV-C17 and hold USD 120 of supplier overbilling. PO-C17 and GR-C17 agree on 40 units; no warehouse discrepancy.';
+    const {message:ownerGoal}=await call('chief/messages',{operationKey:'coord-owner',content:approved+' '+ownerPrivate+' Decide payment.'});
+    const getTask=id=>call('tasks/'+id);
+    const taskId=title=>officeDb.prepare('SELECT task_id FROM tasks WHERE tenant_id=? AND title=?').get(company.tenantId,title).task_id;
+    const ref=(entity_type,id)=>({entity_type,id});
+    const open=(actor,target,error)=>actor.step('Home','open_detail',()=>({target}),{error});
+    const searchEmployee=(actor,query)=>actor.step('Home','search',()=>({query,entity_types:['employee']}));
+    const findMessage=content=>officeDb.prepare('SELECT message_id,conversation_id,author,links FROM messages WHERE tenant_id=? AND content=?')
+      .get(company.tenantId,content);
+    const tasksBefore=workCounts().tasks;
+    const unrelatedId=taskId(alternateWork);
+    const unrelatedBefore=await getTask(unrelatedId);
+    assert.equal(unrelatedBefore.task.status,'assigned');
+    await chief.demand('Owner');
+    await chief.open('Home','Owner');
+    assert.ok((await chief.take()).view('Conversation','Owner').body.includes(ownerPrivate));
+    await chief.step('Home','create_task',p=>({operation_key:'coord-root',title:coordTitle,
+      brief:approved+' Own the payment recommendation. Coordinate independent purchasing advice with Alternate Router; only Chief may approve exceptions.',
+      assignee:p.ref('Home','Router'),origin_message:p.ref('Conversation','Owner message '+ownerGoal.seq,'Owner')}),{refs:['assignee','origin_message']});
+    await chief.finish();
+    const coordId=taskId(coordTitle),coordRef=ref('task',coordId);
+    const originalAssignment=await getTask(coordId);
+    assert.equal(workCounts().tasks,tasksBefore+1);
+    assert.deepEqual(originalAssignment.task.originMessageRef,{conversationId:ownerGoal.conversationId,messageId:ownerGoal.messageId});
+    assert.equal(originalAssignment.task.assignee.employeeId,dept.router.employeeId);
+    assert.equal(originalAssignment.task.reviewer.employeeId,chiefStaff.employeeId);
+    await router.demand(coordTitle);
+    await open(router,ref('message',ownerGoal.messageId),'NOT_FOUND');
+    await open(router,ref('task',unrelatedId));
+    const forbidden=(await router.take()),edit='office-TaskDetail-update_requirements',denial='coord-cross-department-edit';
+    assert.ok(!forbidden.wire.tools.some(tool=>tool.function.name===edit));
+    router.release(forbidden,[{id:denial,name:edit,args:{view_id:forbidden.view('TaskDetail',alternateWork).view_id,refSlots:[],
+      args:{operation_key:denial,brief:'Unauthorized replacement',reason:'Incorrectly assuming other department authority.'}}}]);
+    const refusal=(await router.take()).wire.messages.find(row=>row.role==='tool'&&row.tool_call_id===denial);
+    assert.match(JSON.stringify(refusal?.content),/E_TOOL_NOT_FOUND/);
+    assert.deepEqual({...await getTask(unrelatedId),asOf:unrelatedBefore.asOf},unrelatedBefore);
+    await searchEmployee(router,'Verification Aide');
+    await router.step('Home','create_task',p=>({operation_key:'coord-cross-dept-child',title:'Unauthorized child',brief:'No authority in that department.',
+      parent_task:p.ref('Home',coordTitle),assignee:p.ref('SearchResults','Verification Aide')}),
+    {refs:['parent_task','assignee'],error:'NOT_FOUND'});
+    assert.equal(workCounts().tasks,tasksBefore+1);
+
+    phase='the assigned Router initiates a targeted advisory thread and unrelated work advances';
+    await router.step('Home','search',()=>({query:newTitle,entity_types:['channel']}));
+    await router.open('SearchResults',newTitle);
+    await searchEmployee(router,'Alternate Router');
+    await router.step('Conversation','send_message',p=>({operation_key:'coord-proposal',content:proposal,request_attention:true,
+      mentions:[p.ref('SearchResults','Alternate Router')],links:[p.ref('Home',coordTitle)]}),{name:newTitle,refs:['mentions[0]','links[0]']});
+    const ask=findMessage(proposal);
+    assert.equal(ask.author,'employee:'+dept.router.employeeId);
+    assert.deepEqual(JSON.parse(ask.links),[coordRef]);
+    await router.finish();
+    const askNote=await alternate.demand('Mention in '+newTitle);
+    const expertPacket=await alternate.take();
+    assert.ok(!JSON.stringify(expertPacket.wire).includes(ownerPrivate));
+    await alternate.open('Home','Mention in '+newTitle);
+    assert.ok((await alternate.take()).view('Conversation',newTitle).body.includes(proposal));
+    await alternate.open('Conversation','Evidence link 1',newTitle);
+    const currentBrief=(await alternate.take()).view('TaskDetail',coordTitle).body;
+    assert.ok(currentBrief.includes(approved)&&!currentBrief.includes('Original Owner message'));
+    await open(alternate,ref('message',ownerGoal.messageId),'NOT_FOUND');
+    await alternate.open('Home','Verification Aide');
+    await alternate.step('OrganizationDetail','open_dm',()=>({}),{name:'Verification Aide'});
+    await alternate.step('Conversation','send_message',()=>({operation_key:'coord-private-aide',content:internalPrivate,request_attention:false}),
+      {name:'Verification Aide'});
+    assert.equal(findMessage(internalPrivate).author,'employee:'+other.employeeId);
+    assert.deepEqual(workersFor(aide.employeeId),[]);
+
+    await alternate.open('Home',alternateWork);
+    await alternate.step('TaskDetail','submit_work',()=>({operation_key:'independent-archive-result',result:'Counted 12 archive binders.'}),
+      {name:alternateWork});
+    await chief.demand(alternateWork);
+    await chief.open('Home',alternateWork);
+    assert.ok((await chief.take()).view('TaskDetail',alternateWork).body.includes('Counted 12 archive binders.'));
+    await chief.step('TaskDetail','review_work',()=>({operation_key:'independent-archive-approve',decision:'accept'}),{name:alternateWork});
+    await chief.finish();
+    assert.equal((await getTask(unrelatedId)).task.status,'accepted');
+    assert.equal((await getTask(coordId)).task.status,'assigned');
+    assert.equal((await getTask(unrelatedId)).task.deliveryReceipt,null);
+
+    phase='the advisor replies independently; the primary documents the evidence and Chief returns one formal result';
+    await alternate.open('Conversation','Open thread',newTitle);
+    await searchEmployee(alternate,'Router');
+    await alternate.step('Conversation','send_message',p=>({operation_key:'coord-advice',content:expert,request_attention:true,
+      mentions:[p.ref('SearchResults','Router')]}),{name:coordThread,refs:['mentions[0]']});
+    await alternate.finish();
+    const answer=findMessage(expert);
+    assert.equal(answer.author,'employee:'+other.employeeId);
+    const parent=officeDb.prepare("SELECT root_message_id FROM conversations WHERE conversation_id=? AND kind='thread'").get(answer.conversation_id);
+    assert.equal(parent.root_message_id,ask.message_id);
+    const answerNote=await router.demand('Mention in '+coordThread);
+    assert.ok(!JSON.stringify((await router.take()).wire).includes(internalPrivate));
+    await open(router,ref('message',findMessage(internalPrivate).message_id),'NOT_FOUND');
+    await router.open('Home','Mention in '+coordThread);
+    const evidence=(await router.take()).view('Conversation',coordThread).body;
+    assert.ok(evidence.includes(proposal)&&evidence.includes(expert));
+    await router.open('Home',coordTitle);
+    await router.step('TaskDetail','submit_work',p=>({operation_key:'coord-combined',result:combined,
+      links:[p.ref('Conversation','Message 1',coordThread)]}),{name:coordTitle,refs:['links[0]']});
+    await router.finish();
+    await chief.demand(coordTitle);
+    await chief.open('Home',coordTitle);
+    assert.ok((await chief.take()).view('TaskDetail',coordTitle).body.includes(combined));
+    await chief.open('TaskDetail','Evidence 1',coordTitle);
+    assert.ok((await chief.take()).view('Conversation',coordThread).body.includes(expert));
+    await chief.step('TaskDetail','review_work',()=>({operation_key:'coord-approve',decision:'accept'}),{name:coordTitle});
+    await chief.open('TaskDetail','Original Owner message',coordTitle);
+    await chief.step('Conversation','send_message',p=>({operation_key:'coord-delivery',content:combined,request_attention:false,
+      delivery_for:p.ref('TaskDetail','this root task',coordTitle)}),{name:'Owner',refs:['delivery_for'],duplicate:true});
+    await chief.finish();
+    const complete=await getTask(coordId),delivery=complete.task.deliveryReceipt;
+    assert.equal(complete.task.status,'accepted');
+    assert.equal(complete.task.assignee.employeeId,dept.router.employeeId);
+    assert.deepEqual(complete.submissions.map(row=>[row.submitter.employeeId,row.evidenceLinks]),[[dept.router.employeeId,[]]]);
+    const privateEvidence=officeDb.prepare('SELECT links FROM submissions WHERE tenant_id=? AND task_id=?').get(company.tenantId,coordId);
+    assert.deepEqual(JSON.parse(privateEvidence.links),[ref('message',answer.message_id)]);
+    const actualDelivery=(await call('chief/messages')).items.filter(message=>message.deliveredForRootTaskId===coordId);
+    assert.deepEqual(actualDelivery.map(message=>[message.messageId,message.conversationId,message.content]),
+      [[delivery.deliveryMessageId,ownerGoal.conversationId,combined]]);
+    assert.equal(workCounts().tasks,tasksBefore+1);
+    const peerOutbox=()=>officeDb.prepare("SELECT * FROM outbox WHERE subject_type='message' AND subject_id IN (?,?) ORDER BY subject_id")
+      .all(ask.message_id,answer.message_id);
+    const coordination=await until(peerOutbox,rows=>rows.length===2&&rows.every(row=>row.handed_off_at),
+      'both independent targeted channel sources must be handed off',5000);
+    assert.deepEqual(new Map(coordination.map(row=>[row.request_id,[row.employee_id,row.subject_id]])),new Map([
+      [askNote,[other.employeeId,ask.message_id]],[answerNote,[dept.router.employeeId,answer.message_id]],
+    ]));
+    assert.deepEqual(workersFor(aide.employeeId),[]);
+
     phase='durable original sources, no implicit wake and unique Thread per root';
     await close();
     assert.equal(officeDb.prepare('PRAGMA user_version').get().user_version,9);
     assert.deepEqual(officeDb.prepare('PRAGMA foreign_key_check').all(),[]);
     const entries=posts(), roots=entries.filter(row=>row.kind==='channel'), replies=entries.filter(row=>row.kind==='thread');
-    const threads=officeDb.prepare("SELECT conversation_id,root_message_id FROM conversations WHERE kind='thread'").all();
+    const threads=officeDb.prepare("SELECT conversation_id,root_message_id FROM conversations WHERE kind='thread' AND channel_id=?").all(channelId);
     assert.equal(roots.length,2);
     assert.equal(replies.length,2);
     assert.deepEqual(new Set(threads.map(row=>row.root_message_id)),new Set(roots.map(row=>row.message_id)));
@@ -237,9 +375,10 @@ test('the Chief creates an empty private Channel without waking its members; exp
     assert.equal(officeDb.prepare('SELECT count(*) AS n FROM read_states WHERE conversation_id=? AND subscribed=1').get(replies[0].conversation_id).n,1);
     const durable=new DatabaseSync(join(root,'host.sqlite'),{readOnly:true});
     try {
-      const rows=durable.prepare('SELECT requestId,status,grantId FROM attention WHERE requestId IN (?,?)').all(first,second);
-      assert.deepEqual(new Set(rows.map(row=>row.requestId)),new Set([first,second]));
-      assert.ok(rows.every(row=>row.status==='HandedOff'&&row.grantId===firstNotice.grant_id));
+      const rows=durable.prepare('SELECT requestId,status,grantId FROM attention WHERE requestId IN (?,?,?,?)')
+        .all(first,second,askNote,answerNote);
+      assert.deepEqual(new Map(rows.map(row=>[row.requestId,[row.status,row.grantId]])),
+        new Map([...all,...coordination].map(row=>[row.request_id,['HandedOff',row.grant_id]])));
     } finally {durable.close();}
   } catch(error) {
     t.diagnostic(phase+' trace '+JSON.stringify(model.trace)+' '+diagnostic);
