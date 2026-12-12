@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { bounded, scriptedActors } from './fixtures/office-scripted-actors.mjs';
+import { native, openMemory } from './fixtures/memory-actions.mjs';
+
+function inspect(file,fn) {
+  const db=new DatabaseSync(file,{readOnly:true});
+  try {return fn(db);} finally {db.close();}
+}
+
+test('same-department handoff binds the reviewed document, not another employee’s history or Memory', {timeout:88000}, async t=>{
+  const dir=await realpath(await mkdtemp(join(tmpdir(),'aotui-router-handoff-')));
+  const root=join(dir,'space'), descriptor=join(dir,'endpoint.json');
+  const model=scriptedActors(), {chief,router,executor}=model;
+  model.server.listen(0,'127.0.0.1');
+  await once(model.server,'listening');
+  let child,exited,call,stage='startup',stderr='';
+  async function start() {
+    child=spawn(process.execPath,[fileURLToPath(new URL('../src/desktop-launch.mjs',import.meta.url)),
+      '--data-dir',root,'--descriptor',descriptor],{stdio:['ignore','pipe','pipe']});
+    exited=once(child,'exit');
+    child.stderr.on('data',bytes=>{stderr=(stderr+bytes).slice(-3200);});
+    await Promise.race([once(child.stdout,'data',{signal:AbortSignal.timeout(12000)}),exited.then(()=>{throw Error(stderr);})]);
+    const {apiUrl,token}=JSON.parse(await readFile(descriptor));
+    call=async(path,body,status=200,credential=token)=>{
+      const response=await fetch(apiUrl+'/'+path,{method:body?'POST':'GET',
+        headers:{'x-aotui-local-token':credential,'content-type':'application/json'},
+        ...(body&&{body:JSON.stringify(body)})});
+      const data=await response.json();
+      assert.equal(response.status,status,path+' '+JSON.stringify(data));
+      return data;
+    };
+  }
+  async function stop() {
+    if (!child) return;
+    const current=child;
+    child=undefined;
+    current.kill('SIGTERM');
+    const [code]=await bounded(exited,'desktop release',13000).catch(async error=>{current.kill('SIGKILL');await exited;throw error;});
+    assert.equal(code,0,stderr);
+  }
+  try {
+    await start();
+    const {profile}=await call('system/model-profiles',{operationKey:'model',providerId:'compatible',modelId:'fixture',
+      baseURL:'http://127.0.0.1:'+model.server.address().port+'/v1',apiKey:'synthetic-only'});
+    const seed={operationKey:'company',name:'Synthetic team',overview:'An isolated local test.',departmentName:'Operations',
+      modelProfileId:profile.profileId,employeeNames:{chief:'Chief',router:'Router',executor:'Executor'}};
+    const company=await call('companies',seed), other=await call('companies',{...seed,operationKey:'other',name:'Other company'});
+    const request=(path,...args)=>call('tenants/'+company.tenantId+'/'+path,...args);
+    const org=async()=> (await request('organization')).departments[0];
+    const initial=await org(), {departmentId,router:old,executors:[next]}=initial;
+    const pair=[old.agentId,next.agentId];
+    const grants=async()=> (await request('governance/host')).agents.filter(a=>pair.includes(a.agentId))
+      .map(a=>[a.agentId,a.appGrants]).sort(([a],[b])=>a.localeCompare(b));
+    const originalGrants=await grants();
+    const records=()=>inspect(join(root,'host.sqlite'),db=>pair.map(id=>db.prepare(
+      'SELECT sessionId,desktopId,controlRevision,publicationSeq,activeCheckpointId FROM sessions JOIN agents USING(agentId) WHERE agentId=? AND archivedAtMs IS NULL').get(id)));
+    const privateRows=()=>records().map(({desktopId})=>inspect(join(root,'memories',desktopId,'memory.sqlite'),
+      db=>db.prepare('SELECT id,content,reason FROM memories ORDER BY rowid').all().map(row=>({...row}))));
+    const notices=()=>inspect(join(root,'office.sqlite'),db=>db.prepare(
+      'SELECT request_id,employee_id,subject_id FROM outbox WHERE tenant_id=? ORDER BY request_id').all(company.tenantId));
+    const wake=async key=>{
+      await request('chief/messages',{operationKey:key,content:'Check the current Office responsibilities.'});
+      await chief.demand('Owner');
+    };
+    const plan='Internal role coordination', unfinished='Complete before changing roles';
+    const first='Draft instructions: REJECTED-806', chosen='每周五核对未付清单。', approved=chosen+'\nSecond item: SHARED-619';
+    const oldPrivate='PRIVATE-OUTGOING-751', reason='Keep this fact for future checks.';
+    const getId=async name=>(await request('tasks')).items.find(row=>row.title===name).taskId;
+    const approve=(name,key)=>chief.step('TaskDetail','review_work',()=>({operation_key:key,decision:'accept'}),{name});
+    const delegate=(title,label)=>chief.step('Home','create_task',p=>({title,operation_key:title,brief:'Review the assigned work.',
+      assignee:p.ref('Home',label),internal_only:true}),{refs:['assignee']});
+
+    stage='targeted internal task and private document';
+    await wake('coordinate');
+    await chief.step('Home','search',()=>({query:'Executor',entity_types:['employee']}));
+    await chief.step('Home','create_task',p=>({title:plan,operation_key:'appoint',brief:'Share an approved role handoff with the designated employee.',
+      assignee:p.ref('Home','Router'),handoff_to:p.ref('SearchResults','Executor'),internal_only:true}),
+    {refs:['assignee','handoff_to']});
+    await chief.finish();
+    const taskId=await getId(plan), endpoint='organization/router-handoffs/'+taskId;
+    await router.demand(plan);
+    await openMemory(router);
+    let choice;
+    const original=await native(router,'MemoryHome','write',{content:oldPrivate,reason,keywords:['original']});
+    await router.open('Home',plan);
+    for (const [version,body] of [[1,first],[2,approved]]) {
+      stage='employee acknowledgment v'+version;
+      await router.step('TaskDetail','submit_handoff',()=>({operation_key:'submit-'+version,body}),{name:plan});
+      await router.finish();
+      await executor.demand(plan);
+      const home=await executor.take();
+      assert.ok(!home.view('Home').body.includes(body));
+      assert.ok(!JSON.stringify(home.wire).includes(oldPrivate));
+      assert.ok(!JSON.stringify(await request('tasks/'+taskId)).includes(body));
+      await request(endpoint,undefined,404);
+      await executor.open('Home',plan);
+      assert.ok((await executor.take()).view('TaskDetail',plan).body.includes(body));
+      await executor.step('TaskDetail','acknowledge_handoff',()=>({operation_key:'ack-'+version}),{name:plan});
+      if (version===2) {
+        await openMemory(executor);
+        choice=await native(executor,'MemoryHome','write',{content:chosen,reason,keywords:['selected']});
+        const own=await native(executor,'MemoryHome','search',{ids:[original.data.id]});
+        assert.equal(own.data.loadedCount,0);
+      }
+      await executor.finish();
+      await chief.demand(plan);
+      await chief.open('Home',plan);
+      assert.ok((await chief.take()).view('TaskDetail',plan).body.includes(body));
+      if (version===1) {
+        await chief.step('TaskDetail','review_work',()=>({operation_key:'revise',decision:'revise',feedback:'Include the handover day.'}),{name:plan});
+        await chief.finish();
+        await router.demand(plan);
+        await router.open('Home',plan);
+      } else await approve(plan,'approve-final');
+    }
+    await delegate(unfinished,'Router');
+    await chief.finish();
+    const preview=await request(endpoint);
+    assert.equal(preview.body,approved);
+    assert.equal(preview.documentVersion,2);
+    const {taskId:_id,body:_body,...selection}=preview;
+    const intent={operationKey:'apply-once',...selection};
+    await request(endpoint,intent,403,'wrong-token');
+    await call('tenants/'+other.tenantId+'/'+endpoint,intent,404);
+    await request(endpoint,{...intent,body:approved},400);
+    await request(endpoint,{...intent,documentVersion:1},409);
+    await router.demand(unfinished);
+    await request(endpoint,intent,409);
+    await router.open('Home',unfinished);
+    await router.step('TaskDetail','submit_work',()=>({operation_key:'ordinary',result:'Ordinary work complete.'}),{name:unfinished});
+    await router.finish();
+    await chief.demand(unfinished);
+    await chief.finish();
+
+    stage='a pending review still blocks after clean release';
+    await stop();
+    const prior=records(), saved=privateRows(), pending=notices();
+    assert.deepEqual(saved.map(rows=>rows.map(r=>r.id)),[[original.data.id],[choice.data.id]],'only explicit private writes, not acknowledgments');
+    await start();
+    assert.deepEqual(saved.map(rows=>rows.map(r=>r.content)),[[oldPrivate],[chosen]]);
+    const refused=await request(endpoint,intent,409);
+    assert.match(refused.error.message,/未结/);
+    assert.equal((await org()).router.employeeId,old.employeeId);
+    assert.deepEqual(notices(),pending);
+    await stop();
+    assert.deepEqual(records(),prior);
+    assert.deepEqual(privateRows(),saved);
+    await start();
+    await wake('finish-review');
+    await chief.open('Home',unfinished);
+    await approve(unfinished,'finish');
+    await chief.finish();
+    await stop(); await start();
+
+    stage='Owner approval, duplicate submission and cold recovery';
+    const before=notices();
+    const [receipt,duplicate]=await Promise.all([request(endpoint,intent),request(endpoint,intent)]);
+    assert.deepEqual(duplicate,receipt);
+    assert.deepEqual(receipt,{...selection,taskId,outgoingRevision:selection.outgoingRevision+1,incomingRevision:selection.incomingRevision+1});
+    assert.deepEqual(notices(),before);
+    assert.equal((await request(endpoint,{...intent,documentVersion:1},409)).error.code,'IDEMPOTENCY_CONFLICT');
+    await request(endpoint,{...intent,operationKey:'other-key'},404);
+    await request(endpoint,undefined,404);
+    const current=await org();
+    assert.equal(current.router.employeeId,next.employeeId);
+    assert.equal(current.router.agentId,next.agentId);
+    assert.equal(current.executors[0].employeeId,old.employeeId);
+    assert.equal(current.executors[0].agentId,old.agentId);
+    assert.deepEqual(await grants(),originalGrants);
+    await stop();
+    const fresh=records();
+    for (const [i,row] of fresh.entries()) {
+      assert.notEqual(row.sessionId,prior[i].sessionId);
+      assert.equal(row.publicationSeq,0);
+      assert.equal(row.activeCheckpointId,null);
+      assert.equal(row.desktopId,prior[i].desktopId);
+      assert.equal(row.controlRevision,prior[i].controlRevision+1);
+    }
+    assert.deepEqual(privateRows(),saved);
+    await start();
+    assert.deepEqual(await request(endpoint,intent),receipt);
+    await stop();
+    assert.deepEqual(records(),fresh);
+    await start();
+
+    stage='real new supervisor and former supervisor on clean requests';
+    const rootTitle='New-role delegation', childTitle='New-role execution';
+    await wake('after-appointment');
+    await delegate(rootTitle,'Executor');
+    await chief.finish();
+    await executor.demand(rootTitle);
+    const check=async(actor,system,role,supervisor)=>{
+      const {wire}=await actor.take();
+      const messages=JSON.stringify(wire.messages);
+      assert.doesNotMatch(messages,/REJECTED-806|SHARED-619|PRIVATE-OUTGOING-751|每周五核对未付清单/);
+      assert.ok(wire.messages.find(m=>m.role==='system').content.includes(system));
+      assert.ok(messages.includes(role)&&messages.includes('Supervisor: '+supervisor));
+      assert.equal(wire.messages.filter(m=>m.role==='assistant'||m.role==='tool').length,0);
+    };
+    await check(executor,'你是部门主管','Executor · department router','Chief');
+    await executor.step('Home','create_task',p=>({title:childTitle,brief:'An approved new assignment.',operation_key:'new-child',
+      parent_task:p.ref('Home',rootTitle),assignee:p.ref('Home','Router')}),{refs:['parent_task','assignee']});
+    await executor.finish();
+    await router.demand(childTitle);
+    await check(router,'你是执行员工','Router · executor','Executor');
+    assert.ok(!(await router.take()).wire.tools.some(t=>t.function.name==='office-Home-create_task'));
+    assert.deepEqual(await request(endpoint,intent),receipt);
+    await router.finish();
+    await stop();
+    assert.deepEqual(privateRows(),saved);
+  } catch (err) {
+    t.diagnostic(JSON.stringify({stage,trace:model.trace,stderr}));
+    throw err;
+  } finally {
+    model.stop();
+    try {await stop();} finally {await new Promise(resolve=>model.server.close(resolve)); await rm(dir,{recursive:true,force:true});}
+  }
+});
