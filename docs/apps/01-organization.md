@@ -72,6 +72,8 @@ Owner 已确认当前仅一名人类用户，砍掉 Human Membership；不新增
 4. Office 在同一事务将原任降为本部门执行人、指定接任人升为唯一主管，保留两人的 Employee、Agent、旧历史、原始安装与私人关系，更新实际受影响的 MyRole 和目录。已提交文档只能生效一次；原键同参只回原回执，不反向置换。没有离任、跨部门、改 Chief、补装或模型变更。
 5. [H05](../host/05-security-permission.md) 收权：双方原 Session 和摘要留存归档，旧上下文不进新任职的请求；只从当前真实角色形成产品岗位指令和合法 Office 视图。Host 在下一次准入前须按 Office 生效凭据完成同一隔离，即使确认回执丢失或中途重启也不恢复旧上下文。核对失败即不运行。原任不再具有主管写权，继任者不继承原任私聊或个人记忆。
 
+换任后，仍在原部门且 Office 身份与授权绑定未变的双方，可从现有任务搜索主动重开已生效版本；不是常驻注入，也不以本人安装 Memory 为前提。旧任务、岗位文档和个人记忆各有自己的读取边界。只有特定版本的专用提醒可以按已认可、明确退修／取消、被新版替换或当事人版本已失效等不可逆事实终止，暂缓或暂时不可读不算。终止不是阅读、验收或交付回执，不清除普通任务通知。
+
 ## 4. 各角色视角与操作
 
 Root 介绍应用工作方式；MyRole 供应稳定背景；Home 按 Chief 部门/负责人、Router 团队 Profile 摘要、Executor 自己/主管提供 Ref。目录可按需 search/open_detail；OrganizationDetail 为 multiple key=kind+id，Employee 或 Department 模式。复用同一 View 实例，不要求打开主管 Profile 才能用已知 Ref 委托；从 Task 可反向打开员工资料。
