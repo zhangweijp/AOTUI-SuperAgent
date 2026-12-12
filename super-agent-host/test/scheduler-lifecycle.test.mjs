@@ -306,6 +306,28 @@ test('retiring only a proven superseded Office invitation sends no model request
   await f.scheduler.close();
 });
 
+test('an Office queue larger than a publication page retires only its proven invitations and still runs the current one',async()=>{
+  const f=fixture(['a']), batches=[];
+  for (let i=1;i<100;i++) f.add('a','withdrawn-'+i);
+  f.add('a','current');
+  const read=f.office.readPublishedAttention.bind(f.office);
+  f.office.readPublishedAttention=async args=>{
+    batches.push(args.requestIds.length);
+    const published=await read(args);
+    return {...published,requestIds:args.requestIds.filter(id=>id==='current'),
+      supersededHandoffRequestIds:args.requestIds.filter(id=>id!=='current')};
+  };
+  f.store.retireSupersededHandoffs=rows=>{
+    assert.equal(rows.length,100);
+    assert.deepEqual(rows,f.pending.get('a').splice(0,100));
+  };
+  await f.scheduler.start();
+  await until(()=>!f.pending.get('a').length);
+  await f.scheduler.close();
+  assert.deepEqual(batches,[100,1]);
+  assert.deepEqual(f.log.filter(r=>r[0]==='run'),[['run','a']]);
+});
+
 test('a stalled Office publication has a bounded preparation permit and its late answer cannot hand off',async()=>{
   const delayed=gate(), entered=gate();
   const f=fixture(['a','b'],{}, {maxConcurrentRuns:1,drainTimeoutMs:80});

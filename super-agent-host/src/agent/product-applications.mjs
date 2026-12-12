@@ -32,7 +32,8 @@ export function productApplications({office, root, store}) {
         discard:() => office.discardUnstartedWorker(launch.bindingId)};
     },
     async readPublication({launch,runtimeInstanceId,requestIds}) {
-      const row = await office.readPublishedAttention({bindingId:launch.bindingId,runtimeInstanceId,requestIds});
+      // Office proves at most 100 notices. The rest stay pending for the next publication.
+      const row = await office.readPublishedAttention({bindingId:launch.bindingId,runtimeInstanceId,requestIds:requestIds.slice(0,100)});
       // Office proves its current Worker lease and the original requests' Home projection watermark.
       if (row?.registrationId && Number.isSafeInteger(row.homeProjectionSeq) && row.homeProjectionSeq >= 0) return row;
     },
