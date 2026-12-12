@@ -146,6 +146,19 @@ export function clearModelCutoverDraft(draft: PendingModelCutover): boolean {
   return current?.input.operationKey === draft.input.operationKey && writeStoredString(cutoverDraftKey(draft), null);
 }
 
+function modelValidationKey({ tenantId, employeeId, agentId }: ModelCutoverScope) {
+  return `${STORAGE_PREFIX}:model-validation:${JSON.stringify([tenantId, employeeId, agentId])}`;
+}
+
+export function modelValidationAttempted(scope: ModelCutoverScope, modelProfileId: string, controlRevision: number): boolean {
+  return readStoredString(modelValidationKey(scope)) === JSON.stringify([modelProfileId, controlRevision]);
+}
+
+export function markModelValidationAttempt(scope: ModelCutoverScope, modelProfileId: string, controlRevision: number): boolean {
+  if (modelValidationAttempted(scope, modelProfileId, controlRevision)) return false;
+  return writeStoredString(modelValidationKey(scope), JSON.stringify([modelProfileId, controlRevision]));
+}
+
 export type PendingCompanyKnowledgeRelease = CompanyKnowledgeReleaseInput & { tenantId: string; knowledgeId: string };
 
 function knowledgeDraftKey(tenantId: string) {

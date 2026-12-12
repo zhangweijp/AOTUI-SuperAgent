@@ -815,6 +815,22 @@ export interface EmployeeModelCutover {
   modelProfileId: string;
   originalModelProfileId?: string;
   canRestore?: boolean;
+  canValidate?: boolean;
+  targetProfileRevision?: number;
+  validation?: IsolatedModelValidation;
+}
+
+export interface IsolatedModelValidation {
+  status: 'queued' | 'sent-unconfirmed' | 'answered' | 'not-sent' | 'rejected';
+  text?: string;
+}
+
+export interface ValidateModelCutoverInput extends SetInitialEmployeeModelInput {
+  content: string;
+}
+
+export interface ValidateModelCutoverResult extends SetInitialEmployeeModelResult {
+  status: 'queued';
 }
 
 export type StageModelCutoverInput = SetInitialEmployeeModelInput;
@@ -1204,6 +1220,12 @@ export interface HumanApiClient {
     input: RestoreModelCutoverInput,
     opts?: RequestOptions,
   ): Promise<ModelCutoverResult>;
+  validateModelCutover?(
+    tenantId: string,
+    employeeId: string,
+    input: ValidateModelCutoverInput,
+    opts?: RequestOptions,
+  ): Promise<ValidateModelCutoverResult>;
 
   getGovernanceSnapshot(
     tenantId: string,

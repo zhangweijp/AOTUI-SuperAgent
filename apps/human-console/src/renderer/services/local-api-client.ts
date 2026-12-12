@@ -55,6 +55,8 @@ import type {
   TransferExecutorResult,
   UpsertModelProfileInput,
   UpsertModelProfileResponse,
+  ValidateModelCutoverInput,
+  ValidateModelCutoverResult,
   WatchdogReportsQuery,
   WatchdogReportsResponse,
 } from '../contracts/api';
@@ -621,6 +623,22 @@ export class LocalHumanApiClient implements HumanApiClient {
       `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/model-cutover/restore`,
       { operationKey, expectedControlRevision }, opts);
     return confirmedModelCutover(result, 'restored', expectedControlRevision);
+  }
+
+  async validateModelCutover(
+    tenantId: string, employeeId: string,
+    { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision, content }: ValidateModelCutoverInput,
+    opts?: RequestOptions,
+  ): Promise<ValidateModelCutoverResult> {
+    const result = await this.requestJson<ValidateModelCutoverResult>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/model-cutover/validate`,
+      { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision, content }, opts);
+    if (!receiptId(result?.agentId) || result.modelProfileId !== modelProfileId || result.status !== 'queued' ||
+        !Number.isSafeInteger(result.controlRevision) || result.controlRevision !== expectedControlRevision) {
+      throw new ApiClientError(502, { code:'INTERNAL_ERROR', message:'隔离验证回执未确认，请读取当前状态。' });
+    }
+    const { agentId, controlRevision } = result;
+    return { agentId, modelProfileId, controlRevision, status:'queued' };
   }
 
   getGovernanceSnapshot(

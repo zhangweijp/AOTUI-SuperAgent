@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { LocalHumanApiClient } from '../src/renderer/services/local-api-client';
-import { matchesModelCutoverReceipt, versionedModelOptions } from '../src/renderer/features/organization/model-cutover';
+import { matchesModelCutoverReceipt, validModelValidationContent, versionedModelOptions } from '../src/renderer/features/organization/model-cutover';
 import {
-  clearModelCutoverDraft, readModelCutoverDraft, saveModelCutoverDraft, type PendingModelCutover,
+  clearModelCutoverDraft, markModelValidationAttempt, modelValidationAttempted,
+  readModelCutoverDraft, saveModelCutoverDraft, type PendingModelCutover,
 } from '../src/renderer/stores/ui-preferences';
 
 afterEach(()=>vi.unstubAllGlobals());
@@ -76,4 +77,51 @@ it('presents only an existing valid different model with its exact current revis
     baseURL:'http://127.0.0.1:1',status:'valid' as const,configurationRevision:8,updatedAt:'2026-12-12T00:00:00.000Z'};
   expect(versionedModelOptions([profile,{...profile,profileId:'same'},{...profile,profileId:'unknown',configurationRevision:undefined},
     {...profile,profileId:'invalid',configurationRevision:0}], 'same').map(x=>x.value)).toEqual(['["target",8]']);
+});
+
+it('sends fresh validation text only to the exact staged route and requires a matching queued receipt, not an answer',async()=>{
+  const attempts: {route:string; body:unknown}[]=[];
+  const signal=new AbortController().signal;
+  const result={agentId:scope.agentId,modelProfileId:stage.modelProfileId,status:'queued',controlRevision:4};
+  const client=new LocalHumanApiClient('http://127.0.0.1:43120/api/v1',async(url,opts)=>{
+    attempts.push({route:new URL(String(url)).pathname,body:JSON.parse(String(opts?.body))});
+    expect(opts?.method).toBe('POST');
+    expect(opts?.signal).toBe(signal);
+    const responses=[{...result,controlRevision:5},{...result,modelProfileId:'wrong-target'},
+      {...result,status:'answered',text:'unconfirmed'},{...result,text:'not-part-of-queue-receipt'}];
+    return Response.json(responses[attempts.length-1]);
+  });
+  const input={...stage,content:'  一条全新的验证文字  '};
+  const call=()=>client.validateModelCutover(scope.tenantId,scope.employeeId,
+    {...input, history:'do-not-send', apiKey:'do-not-send'} as typeof input,{signal});
+  await expect(call()).rejects.toMatchObject({status:502});
+  await expect(call()).rejects.toMatchObject({status:502});
+  await expect(call()).rejects.toMatchObject({status:502});
+  await expect(call()).resolves.toEqual(result);
+  const route='/api/v1/tenants/test%2Fcompany/organization/employees/selected%2Femployee/model-cutover/validate';
+  expect(attempts).toEqual(Array.from({length:4},()=>({route,body:input})));
+});
+
+it('checks nonempty original input and a true UTF-8 byte ceiling without trimming the transmitted text',()=>{
+  expect(validModelValidationContent('x'.repeat(2048))).toBe(true);
+  expect(validModelValidationContent('中'.repeat(682)+'xy')).toBe(true);
+  expect(validModelValidationContent('中'.repeat(683))).toBe(false);
+  expect(validModelValidationContent('x'.repeat(2048)+' ')).toBe(false);
+  expect(validModelValidationContent('  \n ')).toBe(false);
+  expect(validModelValidationContent('text\0')).toBe(false);
+});
+
+it('retains only a scoped staged-generation marker for status-only checking after reload',()=>{
+  const records=new Map<string,string>();
+  vi.stubGlobal('localStorage',{setItem:(key:string,value:string)=>records.set(key,value),
+    getItem:(key:string)=>records.get(key)??null});
+  const {modelProfileId,expectedControlRevision}=stage;
+  const draftLike={...scope,content:'private-test-text',input:'private-original-args'};
+  expect(markModelValidationAttempt(draftLike,modelProfileId,expectedControlRevision)).toBe(true);
+  expect(markModelValidationAttempt(scope,modelProfileId,expectedControlRevision)).toBe(false);
+  expect([...records.values()]).toEqual([JSON.stringify([modelProfileId,expectedControlRevision])]);
+  expect(modelValidationAttempted(scope,modelProfileId,expectedControlRevision)).toBe(true);
+  expect(modelValidationAttempted({...scope,tenantId:'other'},modelProfileId,expectedControlRevision)).toBe(false);
+  expect(modelValidationAttempted({...scope,agentId:'other'},modelProfileId,expectedControlRevision)).toBe(false);
+  expect(modelValidationAttempted(scope,modelProfileId,expectedControlRevision+1)).toBe(false);
 });

@@ -18,3 +18,7 @@ export function matchesModelCutoverReceipt(draft: PendingModelCutover, result: M
       : result.status === 'restored' && result.modelProfileId !== draft.fromProfileId &&
         (!draft.originalModelProfileId || result.modelProfileId === draft.originalModelProfileId));
 }
+
+export function validModelValidationContent(content: string): boolean {
+  return !!content.trim() && !content.includes('\0') && new TextEncoder().encode(content).byteLength <= 2048;
+}

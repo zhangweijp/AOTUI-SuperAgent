@@ -10,6 +10,7 @@ import {
 } from '../../stores/ui-preferences';
 
 import { matchesModelCutoverReceipt, positiveRevision, versionedModelOptions } from './model-cutover';
+import { ModelCutoverValidationControl } from './ModelCutoverValidationControl';
 
 export function ModelCutoverControl({ tenantId, inspector, modelProfiles, disabled }: {
   tenantId: string;
@@ -143,13 +144,18 @@ export function ModelCutoverControl({ tenantId, inspector, modelProfiles, disabl
   if (!state && !pending && !visible && !notice) return null;
   return (
     <div className="mt-1 space-y-1">
-      {state?.status === 'awaiting_source_approval' && <p className="text-xs">新模型尚未运行，不能读取原会话、Office 或 Memory。</p>}
+      {state?.status === 'awaiting_source_approval' && <p className="text-xs">新模型未接管工作，不能读取原会话、Office 或 Memory。</p>}
       {pending ? (
         <GlassButton variant="ghost" size="sm" disabled={disabled} onClick={() => open('retry')}>核对上次换模操作</GlassButton>
       ) : state?.status === 'available' && options.length > 0 ? (
         <GlassButton variant="ghost" size="sm" disabled={disabled} onClick={() => open(state)}>准备隔离换模</GlassButton>
       ) : state?.status === 'awaiting_source_approval' && state.canRestore === true && (
         <GlassButton variant="ghost" size="sm" disabled={disabled} onClick={() => open(state)}>恢复原模型与会话</GlassButton>
+      )}
+      {state?.status === 'awaiting_source_approval' && client?.validateModelCutover && (
+        <ModelCutoverValidationControl key={JSON.stringify([state.modelProfileId, state.controlRevision])}
+          tenantId={tenantId} employeeId={employeeId} agentId={agentId} cutover={state}
+          disabled={disabled || !!pending || visible} />
       )}
       {!visible && notice && <p role="status" className="text-xs">{notice}</p>}
       {visible && (
