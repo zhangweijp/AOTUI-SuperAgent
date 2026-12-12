@@ -73,7 +73,7 @@
 | §§3–4 权责和三类工作方式 | 现有合法委托、任务阶段和回执是实际审批，角色提示只作指导；可直接回复，不强制派工；有原任务审订、方案修改、显式撤销及关闭后取回。受控[三角色旅途](../../super-agent-host/test/normal-review-journey.test.mjs)可复核代码路径。 | 不证明模型在未经提示时自行澄清、调查/处理例外、给出独立专业增益或少打扰 Owner。先用授权真实模型做单笔完整 F02/OAC-04，并与单 Agent＋独立审核按正确性、耗时和人力比较。 |
 | §5 System／MyRole／Context | 新建司角色指导只进入可信 System，旧操作严格回原内容；当前普通 Profile、组织事实只作 MyRole/应用数据；受信岗位说明独立，有自然释放及改写保护。Memory 已实际常驻 P01，工具/动态/历史仍分开。[实际 wire](../../super-agent-host/test/static-presentation.test.mjs) · [私有 Memory](../../super-agent-host/test/memory-resident.test.mjs) | 未批量改写旧 Profile／历史指令，不是自由 Prompt 编辑器；任意角色变更或敏感权限收窄后的旧历史隔离不能由改文案替代。 |
 | §6.1 岗位与 App | Office 固定；新增部门主管／执行人可不装个人 Memory；当前已安装 App 提供撤回／恢复原安装的新授予，真实域/Worker 保持隔离。Calendar、Knowledge、私有频道是独立 Office 试用域。[当前 Host 管理入口](contracts/human-console-api-and-boundary.md) | 已入职未安装者无补装入口，也没有首版未接入的 IDE／Terminal／Planning／Browser 或行业 App；具体谁可装何种 App、授权哪些数据/工具须先定，不能从岗位文字推定。已证的是标准撤权／恢复收敛，不等于跨数据库撤权顺序已满足 A00 的全部故障条件。 |
-| §6.2 角色工作台 | Chief 看到原 Owner DM、部门主管、待审／待交付；Router 看到本部门工作、员工与自己的委托；执行人看到本人事项、当前材料/反馈和直属主管。首页与搜索同口径显示查看者本人委托，暂缓和当前可审分开，父取消后旧子项仍可按原权限对账而不冒充在办。[真实 Worker](../../apps/office-app/test/runtime.test.ts) | 不是公司总负载、可派工的实时容量或跨部门风险/状态总览。Dormant 不能当作无工作；不为“全局”扩大私聊、原 Session 或 Memory 的读权。 |
+| §6.2 角色工作台 | Chief 和主管看各自完整待办的单一分类：暂缓、清理动作/等待、可审、待提交或修订、待交付或待核。按原链接看本人根任务的子项进展。员工目录的委托按本人当前委托计，不计已取消父项下的遗留子项。执行人只看原有本人待办、材料及反馈，不加管理汇总。Owner 的团队动态不从最近历史推算，待核交付也不受首页预览所限。[真实 Worker](../../apps/office-app/test/runtime.test.ts) · [三角色实际输入](../../super-agent-host/test/normal-review-journey.test.mjs) | 不是公司总负载、可派工的实时容量或跨部门风险/状态总览。Dormant 不能当作无工作；不为“全局”扩大私聊、原 Session 或 Memory 的读权。 |
 | §§7.1–7.3 Office | 单部门正式办件、同租户私有频道/Thread、定向注意、同公司已审知识发布、个人单次 Calendar 与 Memory 均有真实 Worker/合成 Host 证据；现有合法任务/消息分开，不自动广播或把协商当作交付。§7.2C 已有实际 Host 受控闭环：Chief 只委托主 Router；合法私有 Thread 内由两位主管讨论专业结论，主 Router 汇总，Chief 最后审核并正式交付。[试用与验收](agent-organization-acceptance-plan.md) | 部分频道成员仍要受信配置；不等于公开频道、自助邀请、跨租户分享、外部日历或复发规则。指定 Router 可在已有授权域内协作，不由普通消息、岗位文字或名义负责人授权写其他部门任务。 |
 | §§8.1–8.3 Host/Console | 可信已有配置可按人选择，新入职与从未发送员工有对应入口；在职已用员工可安全准备、未发前恢复、提交一次隔离验证，或由 Owner 核准一个当前任务的原文片段和至多一条相关材料摘录，单次请求只读建议。普通配置编辑也不能把已用配置重指别的接收方。有真实可读的公司/团队编辑、在职执行人经审换部门和既有 App 基本治理。 | 不是普通在职换模；一次性批准不授予常态业务权限，不能发旧 Session/个人 Memory 或以同网关推定同账号。独立任命、任意直属关系、在职补装以及细粒度授权未以覆盖旧事实的方式开放。 |
 | §§9–10 顺序与验收 | 已把岗位说明权威、旧建司精确重放、获准任务与应用呈现、可信管理入口分别落实；不假设部署或签发已完成，按各权威文档继续。 | 仍有未定的授权与验收：真实产品级 Provider/F02/OAC-04、同候选 macOS 原生和最后签发；这些不得用 Linux Chromium 或受控回环替代。 |
@@ -83,3 +83,9 @@
 - **披露**：[Office](../../apps/office-app/src/service/tasks.ts) 按当前安装和本人任务权限给出可选来源。Owner 从团队档案选择原文，核对目标配置、系统指令、完整出站正文与版本后确认；不自动带入历史、附件或任何未选内容。[接口契约](contracts/human-console-api-and-boundary.md)
 - **容量**：[Host](../../super-agent-host/src/model/handoff.mjs) 依据精确目标的有效限额和编码约束给出包含请求包装的输入上界，并预留全部输出。没有可信限额、发生变化或放不下都不发送。[限制声明与适用条件](../host/03-session-context.md) 不是从模型名称推断能力。
 - **执行**：复用隔离后继和一条调度通道。若先探测，必须已接纳并结算，且探测正文与回答都不进入交接。发送前重核原文、身份、配置与实际字节。保持暂停；结果只供 Owner 查看，不能触发工具、确认旧待办或发布为业务历史。
+
+### 仍须分别决定的最小范围（非已开放权限）
+
+- **更换主管**：[一个部门一位现任主管](../../apps/office-app/src/service/schema.ts)，[调岗](../../apps/office-app/src/service/executor-transfer.ts)只覆盖执行人。若要任命，先明确同部门原任、继任、原任去向及受影响的直属关系。两人未结审核、清理、岗位说明和旧权收窄后的历史隔离没有结论前，不替换身份或隐式移交。
+- **在职补装**：[入职应用选择](../../super-agent-host/src/human-api/companies.mjs)不同于[恢复已撤销的原授权](../../super-agent-host/src/storage/registry.mjs)。最小候选是 Owner 明确指定一位入职时未装 Memory 的员工，只装空白个人 Memory；不继承其他人的内容，不含新的工具或第三方应用。
+- **换模后正常工作**：[普通 Resume](../../super-agent-host/src/storage/registry.mjs)拒绝隔离中的模型。持续运行需要单独明确接收方、可持续读取的当前业务范围、允许执行的操作、预算与旧历史隔离。一次连接验证或一份材料的同意都不包含这些权限。

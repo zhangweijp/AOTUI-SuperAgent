@@ -515,6 +515,8 @@ export interface CompanyOverviewResponse {
 }
 ```
 
+**责任与预览分开。** `activePulse.data[].associatedTasks` 对每位员工按 Office 当前责任一任务一条，不从员工最近 100 条记录推算；父取消的未结子任务只列实际清理人，不再计普通执行或审核。暂缓仍是责任。临期列表与 Agent 委托使用相同的未结工作口径，不改写旧截止日。应由 Owner 核对的当版 `delivery_unknown` 直接进入 `needsYou`，不受 `activeTasks` 24 条预览限制；`pending` 不作未知告警。用 `relatedTaskId` 直接打开原件，不重发。
+
 **Overview Fail-Closed 红线（`HC-04` / `AD-024`）**：任一分域 `availability !== 'ok'` 时，前端必须在该区块渲染明确的“数据源不可用 / 降级（截至 `asOf`）”提示与具体错误摘要，**严禁将 `null` 或报错降级渲染成 `0 条待办`、`暂无告警` 或 `全部正常`**。
 
 #### 2.4.3 Chief 主对话、真实交付回执与两段式引用分享
