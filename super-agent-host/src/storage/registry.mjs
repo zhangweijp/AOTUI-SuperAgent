@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { hashValue } from './files.mjs';
+import { fail, hashValue } from './files.mjs';
 import { modelEndpoint } from '../model/profiles.mjs';
 import {
   conflict,
@@ -176,6 +176,80 @@ function settledSession(db,agent,session,requireNoPending,isolatedProbe = null) 
         (q.sessionId=@session AND q.purpose='business' AND q.status='accepted' AND q.requestId IS NOT @probe AND
           NOT EXISTS(SELECT 1 FROM interactionUnits u WHERE u.requestId=q.requestId))))`).pluck()
       .get({agent:agent.agentId,session:session.sessionId,probe:isolatedProbe}));
+}
+
+const modelSwitchScope = tenantId => 'model-switch:'+tenantId;
+function latestModelSwitch(db, agent) {
+  const row = db.prepare(`SELECT result FROM managementOps WHERE scope=?
+    AND json_extract(result,'$.decision.agentId')=? ORDER BY json_extract(result,'$.decision.switchRevision') DESC LIMIT 1`)
+    .get(modelSwitchScope(agent.tenantId),agent.agentId);
+  return row ? JSON.parse(row.result) : null;
+}
+function modelSwitchBlockReason(db, agent, session, decision) {
+  if (decision.sessionId!==session?.sessionId || session.modelCutover!==null ||
+      agent.controlRevision!==decision.expectedControlRevision || agent.modelProfileId!==decision.currentProfileId ||
+      grantDigest(db,agent.agentId)!==decision.grantDigest)
+    return '员工控制、会话或授权已变化，请重新确认模型选择。';
+  if (readProfile(db,decision.currentProfileId)?.revision!==decision.currentProfileRevision ||
+      readProfile(db,decision.modelProfileId)?.revision!==decision.expectedProfileRevision)
+    return '模型配置已变化，请重新确认模型选择。';
+  return null;
+}
+function modelSwitchDecision(db, agent, session, row) {
+  const decision = row?.decision;
+  const reason = decision?.status==='pending' && modelSwitchBlockReason(db,agent,session,decision);
+  return reason ? {...decision,status:'blocked',reason} : decision ?? null;
+}
+function saveModelSwitchDecision(db, agent, row, status, reason) {
+  const {receipt,decision}=row;
+  db.prepare('UPDATE managementOps SET result=? WHERE scope=? AND operationKey=?')
+    .run(json({receipt,decision:{...decision,status,...(reason && {reason})}}),modelSwitchScope(agent.tenantId),decision.operationKey);
+}
+
+export function readyForModelSwitch(db, agent, session, hostEpoch) {
+  return Boolean(agent?.enabled && !agent.paused && !agent.recoveryBlocked && !agent.revocationConverging &&
+    session?.modelCutover===null && session.continuation==='idle' &&
+    !db.prepare(`SELECT
+      EXISTS(SELECT 1 FROM operations WHERE agentId=@agent AND status IN ('intended','armed')) OR
+      EXISTS(SELECT 1 FROM activeRecoveryItems WHERE agentId=@agent) OR
+      EXISTS(SELECT 1 FROM controlChanges WHERE agentId=@agent AND status='requested') OR
+      EXISTS(SELECT 1 FROM modelRequests q LEFT JOIN hostRuns p
+        ON p.hostEpoch=q.hostEpoch AND p.hostEpoch<@epoch AND p.parentObservedExitMs IS NOT NULL
+        WHERE q.agentId=@agent AND (
+          q.status='send_armed' OR
+          (q.runId IS NOT NULL AND p.hostEpoch IS NULL AND NOT EXISTS(SELECT 1 FROM runSettlements h
+            WHERE h.hostEpoch=q.hostEpoch AND h.agentId=q.agentId AND h.runId=q.runId AND h.permitId=q.permitId
+            AND json_extract(h.body,'$.kind')<>'cleanup-incomplete')) OR
+          (q.sessionId=@session AND q.purpose='business' AND q.status='accepted' AND
+            (p.hostEpoch IS NULL OR q.requestId IS @source) AND
+            NOT EXISTS(SELECT 1 FROM interactionUnits u WHERE u.requestId=q.requestId))))`).pluck()
+      .get({agent:agent.agentId,session:session.sessionId,source:session.sourceRequestId,epoch:hostEpoch}));
+}
+
+export function checkOriginalModelAdmission(db, agent, session, hostEpoch) {
+  const {decision}=latestModelSwitch(db,agent) ?? {};
+  if (['pending','blocked'].includes(decision?.status) &&
+      readyForModelSwitch(db,getAgent(db,agent.agentId),session,hostEpoch))
+    fail('HOST_MODEL_SWITCH_PENDING','The next business request belongs to the active model selection.',409);
+}
+
+export function applyModelSwitch(db, agent, session, hostEpoch, profileRevision, {operationKey,proofDigest,allowedResourceRunIds}) {
+  const row = latestModelSwitch(db,agent), decision = row?.decision;
+  if (decision?.status!=='pending' || decision.operationKey!==operationKey || decision.proofDigest!==proofDigest ||
+      decision.expectedProfileRevision!==profileRevision || modelSwitchBlockReason(db,agent,session,decision) ||
+      !readyForModelSwitch(db,getAgent(db,agent.agentId),session,hostEpoch))
+    conflict('The staged model selection no longer owns the next business request.');
+  const resources = db.prepare("SELECT * FROM resourceRuns WHERE agentId=? AND status<>'released'").all(agent.agentId);
+  if (resources.length!==allowedResourceRunIds.length ||
+      !resources.every(row=>row.hostEpoch===hostEpoch && row.ownership==='in_process_worker' && row.status==='bound' &&
+        allowedResourceRunIds.includes(row.resourceRunId) && currentGrant(db,row)))
+    conflict('The previous execution resources have not been released.');
+  const controlRevision = nextControlRevision(agent);
+  db.prepare('UPDATE agents SET modelProfileId=?,controlRevision=? WHERE agentId=?')
+    .run(decision.modelProfileId,controlRevision,agent.agentId);
+  saveModelSwitchDecision(db,agent,row,'applied');
+  recordControlFact(db,{scope:modelSwitchScope(agent.tenantId),operationKey,agentId:agent.agentId,kind:'apply_model_switch'});
+  return controlRevision;
 }
 
 function originalProfile(db, agent, session) {
@@ -562,6 +636,76 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
             .run(scope,operationKey,agentId,'Owner changed supervised model selection before any send.');
           return {agentId,modelProfileId,controlRevision:expectedControlRevision+1};
         });
+      });
+    },
+    stageModelSwitch({tenantId,agentId,employeeId,operationKey,expectedControlRevision,expectedSwitchRevision,
+      currentProfileId,currentProfileRevision,modelProfileId,expectedProfileRevision}, proofFor) {
+      [tenantId,agentId,employeeId,currentProfileId,modelProfileId].forEach(value=>id(value));
+      if (![expectedControlRevision,currentProfileRevision,expectedProfileRevision].every(v=>Number.isSafeInteger(v)&&v>0) ||
+          !Number.isSafeInteger(expectedSwitchRevision) || expectedSwitchRevision<0)
+        invalid('Use current control, selection and model configuration revisions.');
+      return write(db=>{
+        const agent=getAgent(db,agentId);
+        if (agent?.tenantId!==tenantId) unavailable();
+        const input={agentId,employeeId,expectedControlRevision,expectedSwitchRevision,currentProfileId,currentProfileRevision,
+          modelProfileId,expectedProfileRevision};
+        return managementResult(db,modelSwitchScope(tenantId),operationKey,input,()=>{
+          const latest=latestModelSwitch(db,agent)?.decision, session=currentSession(db,agentId);
+          const source=readProfile(db,currentProfileId), target=readProfile(db,modelProfileId);
+          if (expectedControlRevision!==agent.controlRevision || expectedSwitchRevision!==(latest?.switchRevision??0) ||
+              currentProfileId!==agent.modelProfileId || source?.revision!==currentProfileRevision ||
+              target?.revision!==expectedProfileRevision)
+            conflict('The employee, selection or model configuration revision changed.','REVISION_CONFLICT');
+          const switchRevision=expectedSwitchRevision+1, cancel=currentProfileId===modelProfileId;
+          if (!Number.isSafeInteger(switchRevision)) conflict('The model selection revision is exhausted.');
+          if (!session || (!cancel && (!agent.enabled || agent.paused || agent.recoveryBlocked || agent.revocationConverging ||
+              session.modelCutover!==null || !Number.isSafeInteger(agent.controlRevision+1))))
+            conflict('当前员工不可预约同一接收方模型切换。');
+          let proofDigest=null;
+          if (!cancel) {
+            try { proofDigest=id(proofFor(source,target),'model switch proof'); }
+            catch { conflict('无法核对两个配置的接收方和容量证明，请选择有可信证明的现有配置。','MODEL_SWITCH_UNVERIFIED'); }
+          }
+          const status=cancel?'available':'pending';
+          return {receipt:{status,modelProfileId},decision:{...input,status,switchRevision,operationKey,proofDigest,
+            sessionId:session.sessionId,grantDigest:grantDigest(db,agentId)}};
+        }).receipt;
+      });
+    },
+    getModelSwitch(agentId) {
+      return read(db=>{
+        const agent=getAgent(db,agentId);
+        return agent ? modelSwitchDecision(db,agent,currentSession(db,agentId),latestModelSwitch(db,agent)) : null;
+      });
+    },
+    modelSwitchReady(agentId) {
+      return read(db=>readyForModelSwitch(db,getAgent(db,agentId),currentSession(db,agentId),hostEpoch));
+    },
+    modelSwitchState(tenantId,agentId) {
+      id(tenantId);
+      return read(db=>{
+        const agent=getAgent(db,agentId);
+        if (agent?.tenantId!==tenantId) return null;
+        const session=currentSession(db,agentId), profile=readProfile(db,agent.modelProfileId);
+        const decision=modelSwitchDecision(db,agent,session,latestModelSwitch(db,agent));
+        if (!decision && (!agent.enabled || agent.paused || agent.recoveryBlocked || agent.revocationConverging ||
+            session?.modelCutover!==null)) return null;
+        const status=decision?.status ?? 'available';
+        const reason=decision?.reason ?? (status==='pending' && !readyForModelSwitch(db,agent,session,hostEpoch)
+          ? '原模型仍有未结算或待核对的工作。' : null);
+        return {controlRevision:agent.controlRevision,switchRevision:decision?.switchRevision ?? 0,
+          currentProfileId:profile.profileId,currentProfileRevision:profile.revision,status,
+          ...(status!=='available' && {targetProfileId:decision.modelProfileId}),...(reason && {reason})};
+      });
+    },
+    blockModelSwitch(agentId,operationKey,reason) {
+      id(operationKey); id(reason,'model switch reason');
+      return write(db=>{
+        const agent=getAgent(db,agentId), row=agent&&latestModelSwitch(db,agent);
+        if (row?.decision.status!=='pending' || row.decision.operationKey!==operationKey) return false;
+        const evidenceChanged=modelSwitchBlockReason(db,agent,currentSession(db,agentId),row.decision);
+        saveModelSwitchDecision(db,agent,row,'blocked',evidenceChanged ?? reason);
+        return true;
       });
     },
     modelCutoverState(tenantId, agentId, quiescent, availableProfile = () => false, exposeValidation = false, exposeHandoff = false) {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fail, hashValue } from './files.mjs';
-import { currentGrant, currentProviderRetry, currentSession, modelValidationAuthorization, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
+import { applyModelSwitch, checkOriginalModelAdmission, currentGrant, currentProviderRetry, currentSession, modelValidationAuthorization, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
 import { armWorkerDispatch, checkOriginalTerminal, terminalStatus } from './runtime-receipts.mjs';
 import { conflict, id, invalid, json, pageSize, unavailable, uniqueIds } from './validation.mjs';
 
@@ -206,6 +206,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       conflict('A send for this Agent and purpose is already in flight.');
     if (purpose === 'business' && session.continuation === 'awaiting_results')
       conflict('The previous Tool response still owns the session.');
+    if (!isolated) checkOriginalModelAdmission(db,agent,session,hostEpoch);
     const profile = db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(agent.modelProfileId);
     db.prepare(
       `INSERT INTO modelRequests(requestId,sessionId,hostEpoch,agentId,modelProfileId,profileRevision,controlRevision,purpose,status,armedAtMs)
@@ -263,6 +264,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         checkpointId = null,
         attentionIds = [],
         validationId = null,
+        modelSwitch = null,
       } = input;
       [agentId, requestId, runId, permitId, sessionId, inputDigest].forEach((v) => id(v));
       if (
@@ -276,6 +278,13 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       )
         invalid('Invalid final-wire attempt evidence.');
       const candidates = uniqueIds(attentionIds, 'attentionId').sort();
+      if (modelSwitch !== null) {
+        if (typeof modelSwitch!=='object' || purpose!=='business' || mode!=='normal' || attemptOrdinal!==1 ||
+            validationId || !candidates.length)
+          invalid('A model switch requires the first attempt of a new business request.');
+        id(modelSwitch.operationKey); id(modelSwitch.proofDigest);
+        uniqueIds(modelSwitch.allowedResourceRunIds,'resourceRunId');
+      }
       return write((db) => {
         const provider=purpose==='business' && currentProviderRetry(db,agentId);
         if(provider && (provider.retryAt===null || provider.retryAt>Date.now() || provider.attempts+attemptOrdinal>maxAttentionAttempts))
@@ -292,15 +301,18 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           .get(agent.modelProfileId);
         if (
           agent.controlRevision !== controlRevision ||
-          profile.revision !== profileRevision ||
+          (!modelSwitch && profile.revision !== profileRevision) ||
           session.sessionId !== sessionId ||
           session.publicationSeq !== publicationSeq ||
           session.activeCheckpointId !== checkpointId
         )
           conflict('The final-wire sample no longer has its original configuration or session revision.');
         const req = original(db, requestId);
+        let appliedControlRevision;
         if (!req) {
           if (attemptOrdinal !== 1) conflict('The first admitted attempt must have ordinal one.');
+          if (modelSwitch)
+            appliedControlRevision=applyModelSwitch(db,agent,session,hostEpoch,profileRevision,modelSwitch);
           createRequest(db, { agentId, requestId, attentionIds: candidates, purpose },isolated);
           if (isolated) {
             const proof={...isolated.proof,validation:{...isolated.validation,requestId}};
@@ -310,6 +322,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
             'UPDATE modelRequests SET runId=?,permitId=?,mode=?,originalPublicationSeq=?,checkpointId=? WHERE requestId=?',
           ).run(runId, permitId, mode, publicationSeq, checkpointId, requestId);
         } else {
+          if (modelSwitch) conflict('A model switch cannot join an original logical request.');
           recheckRequest(db, req, hostEpoch);
           const members = db
             .prepare('SELECT attentionId FROM requestMembers WHERE requestId=? ORDER BY attentionId')
@@ -341,7 +354,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           Date.now(),
           recordRef,
         );
-        return { recordRef, requestId, attemptOrdinal };
+        return { recordRef, requestId, attemptOrdinal, ...(appliedControlRevision && {controlRevision:appliedControlRevision}) };
       });
     },
     interruptModelRequest({ requestId }) {
