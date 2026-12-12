@@ -11,6 +11,7 @@ import {
   describeBlockingReason,
   describeDeliveryStage,
   describeHostStatus,
+  formatTaskStatusLabel,
   isExhaustedProviderRetryBlocking,
   isRecoverableModelFailureBlocking,
   shouldIncludeAgentInNeedsYou,
@@ -342,4 +343,12 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
     expect(isRecoverableModelFailureBlocking(budgetBlocked.activity)).toBe(false);
     expect(canResumeGovernanceAgent(budgetBlocked)).toBe(false);
   });
+});
+
+it('keeps a task hold distinct from review, Host pause, and terminal facts', () => {
+  expect(formatTaskStatusLabel('assigned', true)).toBe('任务暂缓');
+  expect(formatTaskStatusLabel('pending_review', true)).toBe('任务暂缓');
+  expect(formatTaskStatusLabel('pending_review')).toBe('待验收');
+  expect(formatTaskStatusLabel('accepted', true)).toBe('已验收');
+  expect(formatTaskStatusLabel('cancelled', true)).toBe('已取消');
 });

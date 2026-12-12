@@ -72,9 +72,10 @@ export const TaskDetailDrawer: React.FC<{
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <TaskStatusBadge
                   status={detailQuery.data.task.status}
+                  held={detailQuery.data.task.held}
                   cleanupStatus={detailQuery.data.task.cancellationCleanupStatus}
                 />
-                {detailQuery.data.task.deliveryStage && (
+                {detailQuery.data.task.deliveryStage && !detailQuery.data.task.held && (
                   <DeliveryStageBadge
                     stage={detailQuery.data.task.deliveryStage}
                     receipt={detailQuery.data.task.deliveryReceipt}
@@ -87,6 +88,11 @@ export const TaskDetailDrawer: React.FC<{
                   rev {detailQuery.data.task.revision} · req v{detailQuery.data.task.currentReqVersion}
                 </span>
               </div>
+            )}
+            {detailQuery.data?.task.held === true && (
+              <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                只暂缓此任务的提交、审核和新派工，其他工作与沟通不受影响。
+              </p>
             )}
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
@@ -196,7 +202,7 @@ export const TaskDetailDrawer: React.FC<{
                         <span className="truncate font-medium">{ch.title}</span>
                         <div className="flex items-center gap-2 shrink-0">
                           <span style={{ color: 'var(--text-tertiary)' }}>{ch.assignee.displayName}</span>
-                          <TaskStatusBadge status={ch.status} cleanupStatus={ch.cancellationCleanupStatus} />
+                          <TaskStatusBadge status={ch.status} held={ch.held} cleanupStatus={ch.cancellationCleanupStatus} />
                           <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--text-tertiary)' }} aria-hidden="true" />
                         </div>
                       </button>

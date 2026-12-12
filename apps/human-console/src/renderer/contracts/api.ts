@@ -279,6 +279,7 @@ export interface ActiveTaskBrief {
   taskId: string;
   title: string;
   status: TaskStatus;
+  held?: true;
   assigneeId: string;
   assigneeName: string;
   reviewerId: string;
@@ -468,6 +469,7 @@ export interface TaskTreeItem {
   assignee: AuditParticipant;
   reviewer: AuditParticipant;
   status: TaskStatus;
+  held?: true;
   currentReqVersion: number;
   latestSubmissionId: string | null;
   revision: number;

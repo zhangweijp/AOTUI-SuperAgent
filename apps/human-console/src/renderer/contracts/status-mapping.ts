@@ -46,7 +46,8 @@ export function formatRoleLabel(role: EmployeeRole): string {
   }
 }
 
-export function formatTaskStatusLabel(status: TaskStatus): string {
+export function formatTaskStatusLabel(status: TaskStatus, held?: true): string {
+  if (held === true && status !== 'accepted' && status !== 'cancelled') return '任务暂缓';
   switch (status) {
     case 'assigned':
       return '已分派';

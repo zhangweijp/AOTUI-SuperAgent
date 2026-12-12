@@ -156,8 +156,12 @@ export const DeliveryStageBadge: React.FC<{
 
 export const TaskStatusBadge: React.FC<{
   status: TaskStatus;
+  held?: true;
   cleanupStatus?: 'cleanup_pending' | 'settled' | null;
-}> = ({ status, cleanupStatus }) => {
+}> = ({ status, held, cleanupStatus }) => {
+  if (held === true && status !== 'accepted' && status !== 'cancelled') {
+    return <StatusPill tone="warning" label={formatTaskStatusLabel(status, held)} />;
+  }
   const toneMap: Record<TaskStatus, StatusTone> = {
     assigned: 'info',
     pending_review: 'brand',

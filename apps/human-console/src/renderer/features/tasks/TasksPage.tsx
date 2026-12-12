@@ -167,9 +167,10 @@ const RootTaskRow: React.FC<{
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="truncate text-[14px] font-semibold">{root.title}</span>
-              {root.status === 'cancelled' || !root.deliveryStage ? (
+              {root.held || root.status === 'cancelled' || !root.deliveryStage ? (
                 <TaskStatusBadge
                   status={root.status}
+                  held={root.held}
                   cleanupStatus={root.cancellationCleanupStatus}
                 />
               ) : (
@@ -226,6 +227,7 @@ const RootTaskRow: React.FC<{
                   <span className="truncate font-medium">{child.title}</span>
                   <TaskStatusBadge
                     status={child.status}
+                    held={child.held}
                     cleanupStatus={child.cancellationCleanupStatus}
                   />
                 </div>
