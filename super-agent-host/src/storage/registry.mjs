@@ -159,7 +159,11 @@ function requireModelProfileEdit(db, prior, next) {
 }
 
 function cutoverReady(db, agent, session, quiescent, requireNoPending = true, isolatedProbe = null) {
-  return Boolean(quiescent === true && agent?.enabled && agent.paused && !agent.recoveryBlocked && !agent.revocationConverging &&
+  return quiescent === true && agent?.paused && settledSession(db,agent,session,requireNoPending,isolatedProbe);
+}
+
+function settledSession(db,agent,session,requireNoPending,isolatedProbe = null) {
+  return Boolean(agent?.enabled && !agent.recoveryBlocked && !agent.revocationConverging &&
     session?.continuation === 'idle' && (!requireNoPending || agent.pendingAttentionCount === 0) &&
     !db.prepare(`SELECT
       EXISTS(SELECT 1 FROM resourceRuns WHERE agentId=@agent AND status<>'released') OR
@@ -200,7 +204,7 @@ function nextControlRevision(agent) {
   return agent.controlRevision+1;
 }
 
-function modelControlFact(db,{scope,operationKey,agentId,kind}) {
+function recordControlFact(db,{scope,operationKey,agentId,kind}) {
   db.prepare("INSERT INTO controlChanges(scope,operationKey,agentId,kind,reason,status) VALUES(?,?,?,?,?,'converged')")
     .run(scope,operationKey,agentId,kind,kind);
 }
@@ -208,7 +212,7 @@ function modelControlFact(db,{scope,operationKey,agentId,kind}) {
 function canSetInitialModel(db, agent) {
   if (!agent?.enabled || !agent.paused || agent.recoveryBlocked || agent.revocationConverging) return false;
   const unused = db.prepare("SELECT sessionId FROM sessions WHERE agentId=? AND archivedAtMs IS NULL AND modelCutover IS NULL AND continuation='idle' AND publicationSeq=0 AND sourceRequestId IS NULL AND activeCheckpointId IS NULL").get(agent.agentId);
-  return Boolean(unused && !db.prepare('SELECT 1 FROM modelRequests WHERE sessionId=? LIMIT 1').get(unused.sessionId) &&
+  return Boolean(unused && !db.prepare('SELECT 1 FROM modelRequests WHERE agentId=? LIMIT 1').get(agent.agentId) &&
     !db.prepare("SELECT 1 FROM resourceRuns WHERE agentId=? AND status<>'released' LIMIT 1").get(agent.agentId));
 }
 function continuationInstallations(db, agentId) {
@@ -493,6 +497,45 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
           .map(asInstallation),
       );
     },
+    routerHandoffReady(tenantId,agentId) {
+      return read(db=>{
+        const agent=getAgent(db,agentId), session=currentSession(db,agentId);
+        return agent?.tenantId===tenantId && session?.modelCutover===null &&
+          Number.isSafeInteger(agent.controlRevision+1) && settledSession(db,agent,session,true);
+      });
+    },
+    // Office owns the role. Reconcile before *any* new business run, including after a lost Owner reply.
+    adoptRouterPosition(tenantId,agentId,position) {
+      const scope='router-position:'+id(agentId);
+      const previous=read(db=>db.prepare(`SELECT operationKey, result FROM managementOps WHERE scope=?
+        ORDER BY json_extract(result,'$.controlRevision') DESC LIMIT 1`).get(scope));
+      if (position===null && !previous) return;
+      if (!position || !['department_router','executor'].includes(position.role))
+        conflict('无法确认当前岗位，不得复用历史会话。');
+      const {role,submissionId}=position;
+      id(submissionId);
+      if (previous?.operationKey===submissionId) {
+        const receipt=JSON.parse(previous.result);
+        if (receipt.role!==role || receipt.tenantId!==tenantId) conflict('已生效的岗位记录不一致。');
+        return;
+      }
+      return write(db=>{
+        const agent=getAgent(db,agentId), session=currentSession(db,agentId);
+        if (agent?.tenantId!==tenantId || session?.modelCutover!==null ||
+            !settledSession(db,agent,session,false) ||
+            db.prepare('SELECT 1 FROM managementOps WHERE scope=? AND operationKey=?').get(scope,submissionId))
+          conflict('无法安全切换到当前岗位的独立会话。');
+        const controlRevision=nextControlRevision(agent);
+        managementResult(db,scope,submissionId,{tenantId,role},()=>{
+          db.prepare('UPDATE sessions SET archivedAtMs=? WHERE sessionId=?').run(Date.now(),session.sessionId);
+          db.prepare("INSERT INTO sessions(sessionId,agentId,continuation,publicationSeq) VALUES(?,?,'idle',0)").run(randomUUID(),agentId);
+          db.prepare('UPDATE agents SET controlRevision=? WHERE agentId=?').run(controlRevision,agentId);
+          recordControlFact(db,{scope,operationKey:submissionId,agentId,kind:'router_handoff'});
+          return {tenantId,role,controlRevision};
+        });
+        return controlRevision;
+      });
+    },
     initialModelControlRevision(tenantId, agentId) {
       return read(db => {
         const agent = getAgent(db, agentId);
@@ -571,7 +614,7 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
           db.prepare("INSERT INTO sessions(sessionId,agentId,continuation,publicationSeq,modelCutover) VALUES(?,?,'idle',0,?)")
             .run(randomUUID(),agentId,json(proof));
           db.prepare('UPDATE agents SET modelProfileId=?,controlRevision=? WHERE agentId=?').run(modelProfileId,controlRevision,agentId);
-          modelControlFact(db,{scope,operationKey,agentId,kind:'stage_model_cutover'});
+          recordControlFact(db,{scope,operationKey,agentId,kind:'stage_model_cutover'});
           return {agentId,modelProfileId,controlRevision,status};
         });
       });
@@ -648,7 +691,7 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
           db.prepare('UPDATE sessions SET archivedAtMs=? WHERE sessionId=?').run(Date.now(),session.sessionId);
           db.prepare('UPDATE sessions SET archivedAtMs=NULL,modelCutover=? WHERE sessionId=?').run(json(pin),old.sessionId);
           db.prepare('UPDATE agents SET modelProfileId=?,controlRevision=? WHERE agentId=?').run(modelProfileId,controlRevision,agentId);
-          modelControlFact(db,{scope,operationKey,agentId,kind:'restore_model_cutover'});
+          recordControlFact(db,{scope,operationKey,agentId,kind:'restore_model_cutover'});
           return {agentId,modelProfileId,controlRevision,status};
         });
       });

@@ -323,6 +323,38 @@ if (!isMainThread) {
     assert.throws(() => startHostProcess({ root, entry }), code('HOST_EXIT_UNPROVEN'));
   });
 
+  test('the applied role gets a clean Session once; a prior receipt cannot roll back the current role', async t => {
+    const {root}=temp(t);
+    let host=await open(t,root);
+    const binding=await seed(host);
+    const old=await host.call('getSession','agent');
+    const apply=position=>host.call('adoptRouterPosition','tenant','agent',position);
+    const first={role:'executor',submissionId:'first-approved-document'};
+    assert.equal(await host.call('routerHandoffReady','tenant','agent'),true);
+    await apply(null);
+    assert.deepEqual(await host.call('getSession','agent'),old);
+    await assert.rejects(apply({...first,role:'chief'}),code('HOST_CONFLICT'));
+    assert.equal(await apply(first),2);
+    const fresh=await host.call('getSession','agent');
+    assert.notEqual(fresh.sessionId,old.sessionId);
+    assert.equal(fresh.publicationSeq,0);
+    assert.equal(fresh.activeCheckpointId,null);
+    await host.clean();
+    host=await open(t,root);
+    await apply(first);
+    assert.deepEqual(await host.call('getSession','agent'),fresh);
+    await assert.rejects(apply({...first,role:'department_router'}),code('HOST_CONFLICT'));
+    await assert.rejects(apply(null),code('HOST_CONFLICT'));
+    await host.call('acceptAttention',...notice(binding));
+    assert.equal(await host.call('routerHandoffReady','tenant','agent'),false);
+    // A notification arriving *after* an Office commit survives interrupted Host-side reconciliation.
+    assert.equal(await apply({role:'department_router',submissionId:'second-approved-document'}),3);
+    assert.equal((await host.call('getAgent','agent')).pendingAttentionCount,1);
+    await assert.rejects(apply(first),code('HOST_CONFLICT'));
+    assert.equal((await host.call('getAgent','agent')).controlRevision,3);
+    await host.clean();
+  });
+
   test('registry, private profile references, provisioning checkpoints, grant revocation and attention admission survive restart', async (t) => {
     const { root } = temp(t);
     const h = await open(t, root, { maxPendingPerAgent: 1 });
