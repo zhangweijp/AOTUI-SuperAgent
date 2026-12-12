@@ -73,14 +73,34 @@ node scripts/package-mac.mjs
 | 六个工作区 | 实查概览、Chief、消息审计、任务、团队与运行治理。付款结果、责任人、当前阻塞、最近正式交付均有真实后台依据。切换公司后不出现前一家公司的消息或任务；后台断连时显示不可用，恢复连接后读到当前数据。 |
 | 液态玻璃与可读性 | 在真实 macOS 窗口检查浅色和深色、长消息、键盘焦点、侧栏和打开的证据抽屉。重点检查深色人类消息的文字与气泡底色，旧版实测对比度为 2.14∶1。交付修正后的颜色测量与同内容亮暗截图；核对安装包内包含实际使用的本地字体及其授权文本。 |
 
+### 同一候选的离线原生窗口复验
+
+只在有窗口会话的 macOS 上，使用上述同一 SHA 构建的包和新建的输出目录。以下不需要 Provider 凭据，不加载日常公司：
+
 ```sh
+set -eo pipefail
 codesign --verify --deep --strict "$C0_APP"
-AOTUI_DESKTOP_TEST_APP="$C0_APP" pnpm run check
+pnpm run check
 node scripts/acceptance/desktop-ui.mjs --app "$C0_APP" --out "$C0_OUT/native-onboarding"
+AOTUI_DESKTOP_TEST_APP="$C0_APP" node --test scripts/acceptance/desktop-ui.test.mjs
+AOTUI_DESKTOP_TEST_APP="$C0_APP" AOTUI_DESKTOP_EVIDENCE_DIR="$C0_OUT/formal-window" \
+  node --test super-agent-host/test/normal-review-journey.test.mjs | tee "$C0_OUT/formal-window.log"
+```
+
+两道检查不能互相替代：
+
+1. 首启、建司、退出和重开使用离线合成数据。窗口回复测试 `packaged window renders an Office tool reply on arrival and after native restart` 必须实际通过，不能是 `SKIP`。
+2. [三角色旅途](../../../super-agent-host/test/normal-review-journey.test.mjs)普通断言通过**不代表跑了原生分支**。核查同次日志中确有 `nativeFormalDelivery`：`hostEpoch >= 3`、`visibleFormalMessages: 1`、`openedDeliveredTask: true`。原消息、交付消息、回执、根任务 ID 须与同次业务诊断相符，终态版本须匹配原回执。复查 `formal-window/formal-delivery.png` 和 `formal-window/formal-task.png`：原会话只显示一份正式交付，从该卡「查看证据链」打开同一根任务。缺诊断、窗口或匹配依据时记为未验，不以 Linux 或旧候选替代。
+
+若另验只读换模，须另建**一次性合成员工**，使用独立回环端点和已核对的限额。实际请求一经准入，即使回答不确定，也不能从原入口恢复旧模型或普通 Resume；不是可回退的试用。上述两个窗口脚本不覆盖这一动作。
+
+### 需另行授权的真实模型检查
+
+只有在本次的目标和凭据范围已单独批准后才执行。此项不属于离线窗口检查：
+
+```sh
 node scripts/acceptance/desktop-ui.mjs --app "$C0_APP" --out "$C0_OUT/native-smoke" \
   --free-smoke --model "$C0_MODEL" --key-file "$C0_KEY_FILE" --timeout-seconds 420
-AOTUI_DESKTOP_TEST_APP="$C0_APP" AOTUI_DESKTOP_EVIDENCE_DIR="$C0_OUT/formal-window" \
-  node --test super-agent-host/test/normal-review-journey.test.mjs
 ```
 
 ## Sol · 从原委托到三人交付
