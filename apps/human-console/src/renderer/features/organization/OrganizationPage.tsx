@@ -449,7 +449,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                           })}>首次调用前更换模型</GlassButton>
                       )}
                       {employee?.employeeId === activeEmployeeId && (
-                        <ModelSwitchControl key={JSON.stringify([tenantId, employee.employeeId, employee.agentId])}
+                        <ModelSwitchControl key={JSON.stringify(['model-switch', tenantId, employee.employeeId, employee.agentId])}
                           tenantId={tenantId} employee={employee} modelProfiles={modelProfiles}
                           disabled={!ready || inspectorQuery.isFetching || Boolean(editor || addingHere || modelTarget)} />
                       )}
