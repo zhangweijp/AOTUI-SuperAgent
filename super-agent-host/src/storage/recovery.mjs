@@ -89,10 +89,12 @@ export function recoverPredecessors(db, space, bound, observe) {
 const oldResponsibilities = `
   SELECT 'attention' AS kind,attentionId AS ref FROM attention WHERE agentId=@agent AND status='Pending' AND coalesce(acceptedHostEpoch,0)<@epoch
     AND (providerAttempts=0 OR coalesce(blockedReason,'') NOT IN ('provider_retrying','provider_auth_or_config_error'))
-  UNION ALL SELECT 'operation',operationId FROM activeRecoveryItems o WHERE agentId=@agent AND hostEpoch<@epoch
-    AND (grantId IS NULL OR EXISTS(SELECT 1 FROM grants g WHERE g.grantId=o.grantId AND g.status='active'))
+  UNION ALL SELECT 'operation',o.operationId FROM activeRecoveryItems o JOIN modelRequests q USING(requestId)
+    JOIN sessions s ON s.sessionId=q.sessionId
+    WHERE o.agentId=@agent AND o.hostEpoch<@epoch AND s.archivedAtMs IS NULL
+    AND (o.grantId IS NULL OR EXISTS(SELECT 1 FROM grants g WHERE g.grantId=o.grantId AND g.status='active'))
   UNION ALL SELECT 'continuation',s.sourceRequestId FROM sessions s JOIN modelRequests r ON s.sourceRequestId=r.requestId
-    WHERE s.agentId=@agent AND s.continuation<>'idle' AND r.hostEpoch<@epoch
+    WHERE s.agentId=@agent AND s.archivedAtMs IS NULL AND s.continuation<>'idle' AND r.hostEpoch<@epoch
     AND NOT EXISTS(SELECT 1 FROM providerRetryState p WHERE p.sessionId=s.sessionId AND p.sourceRequestId=s.sourceRequestId)`;
 
 export function recoveryMethods({ write, hostEpoch, observe }) {

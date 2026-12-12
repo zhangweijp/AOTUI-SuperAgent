@@ -27,6 +27,8 @@ export function modelEndpoint(value) {
   return url.href.replace(/\/$/, '');
 }
 
+export const modelCredentialRef = operationKey => 'key-' + createHash('sha256').update(operationKey).digest('hex');
+
 export function modelKeyFiles(dataDir) {
   const root = join(dataDir, 'model-credentials');
   mkdirSync(root, { mode: 0o700, recursive: true });
@@ -39,7 +41,7 @@ export function modelKeyFiles(dataDir) {
   return {
     put(operationKey, secret) {
       if (typeof operationKey !== 'string' || !operationKey.length || typeof secret !== 'string' || !secret.length || secret.trim() !== secret || /[\x00-\x1f\x7f]/.test(secret) || Buffer.byteLength(secret) > maxSecretBytes) throw invalid('VALIDATION_ERROR');
-      const ref = 'key-' + createHash('sha256').update(operationKey).digest('hex');
+      const ref = modelCredentialRef(operationKey);
       const target = filename(ref);
       // The paired Host ownership lock and the synchronous main-thread writer serialize profile changes.
       if (lstatSync(target, { throwIfNoEntry: false })) {

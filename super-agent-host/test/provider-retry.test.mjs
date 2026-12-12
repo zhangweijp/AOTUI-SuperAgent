@@ -14,7 +14,7 @@ import { startHostProcess } from '../src/launcher/index.mjs';
 import { modelKeyFiles } from '../src/model/profiles.mjs';
 import { hashValue } from '../src/storage/files.mjs';
 import { createAttentionRequestId, openHostFromParent, provisionHostSpace } from '../src/storage/index.mjs';
-import { v8 } from '../src/storage/schema.mjs';
+import { mainSchema, v8 } from '../src/storage/schema.mjs';
 
 const me=fileURLToPath(import.meta.url), modulePath=fileURLToPath(new URL('./fixtures/attention-probe.mjs',import.meta.url));
 const id='alpha', tool='probe-Inbox-record';
@@ -124,7 +124,17 @@ function asEarlierVersion(root,version,stripHttp=false) {
   // Reconstruct the previous schema in the original closed temporary inode with the real C/H produced by the public Driver.
   const path=join(root,'host.sqlite'),db=new Database(path,{fileMustExist:true});
   try {
+    db.pragma('foreign_keys=OFF');
     db.transaction(()=>{
+      db.exec(`CREATE TEMP TABLE legacySessions AS
+        SELECT sessionId,agentId,continuation,sourceRequestId,publicationSeq,activeCheckpointId
+        FROM sessions WHERE archivedAtMs IS NULL AND modelCutover IS NULL;
+        DROP TABLE sessions;
+        ${mainSchema.match(/CREATE TABLE sessions \([\s\S]+?\) STRICT;/)[0]}
+        ALTER TABLE sessions ADD COLUMN activeCheckpointId TEXT;
+        INSERT INTO sessions SELECT * FROM legacySessions;
+        DROP TABLE legacySessions;`);
+      assert.deepEqual(db.pragma('foreign_key_check'),[]);
       const oldLedger=db.prepare('SELECT * FROM providerRetryState WHERE httpStatus<>404').all();
       const attempts=db.prepare('SELECT attentionId,providerAttempts FROM attention').all();
       db.exec('DROP TABLE providerRetryState;DROP INDEX requestsSessionSequence;ALTER TABLE attention DROP COLUMN providerAttempts;');

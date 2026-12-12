@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { modelEndpoint, publicProfile } from '../model/profiles.mjs';
+import { modelCredentialRef, modelEndpoint, publicProfile } from '../model/profiles.mjs';
 import { apiError } from './http.mjs';
 
 const owner = 'human:local';
@@ -260,9 +260,13 @@ export function createCompanies({ store, office, vault, events }) {
       if (body.profileId !== undefined) optional.profileId = textField(body.profileId, 'profile ID');
       if (body.label !== undefined) optional.label = textField(body.label, 'profile label');
       if (optional.profileId && /[\u0000-\u001f\u007f]/.test(optional.profileId)) throw apiError('VALIDATION_ERROR', 'Invalid profile ID.');
-      const credentialRef = vault.put(body.operationKey, body.apiKey);
       const prior=optional.profileId && store.getModelProfile(optional.profileId);
       const sameCredentialAs=prior && vault.available(prior.credentialRef) && vault.resolve(prior.credentialRef)===body.apiKey ? prior.credentialRef : null;
+      if (prior && (prior.credentialRef!==sameCredentialAs || prior.providerId!==providerId || prior.modelId!==modelId || prior.baseURL!==baseURL) &&
+          store.isModelProfilePinned?.(prior.profileId) && !vault.available(modelCredentialRef(body.operationKey))) {
+        throw apiError('CONFLICT','此模型配置用于安全恢复旧会话，不能原位更改接收方。请另建配置。');
+      }
+      const credentialRef = vault.put(body.operationKey, body.apiKey);
       const record = store.putModelProfile({ operationKey: body.operationKey, providerId, modelId, baseURL, credentialRef, ...optional },sameCredentialAs);
       return { profile: publicProfile(record, vault), hasValidModelProfile: true, asOf: now() };
     },

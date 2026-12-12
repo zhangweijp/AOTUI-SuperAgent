@@ -66,14 +66,94 @@ export function runnableAgent(db, agentId) {
     conflict('Original Runtime receipt reconciliation remains unresolved.');
   if (agent.paused || agent.recoveryBlocked)
     conflict('The Agent is paused or has an unresolved recovery blocker.');
+  requireRunnableSession(db, agent);
   return agent;
 }
 function getAgent(db, agentId) {
   return asAgent(db.prepare(agentQuery + ' WHERE a.agentId=?').get(id(agentId, 'agentId')));
 }
+export function currentSession(db, agentId) {
+  return db.prepare('SELECT * FROM sessions WHERE agentId=? AND archivedAtMs IS NULL').get(agentId);
+}
+function modelCutover(session) {
+  if (!session || session.modelCutover === null) return null;
+  const state = JSON.parse(session.modelCutover);
+  if (!state || !['restored','awaiting_source_approval'].includes(state.status))
+    conflict('The current model cutover record is invalid.');
+  return state;
+}
+const profileDigest = profile => profile && hashValue([profile.profileId,profile.revision,profile.providerId,profile.baseURL,profile.modelId,profile.credentialRef]);
+const readProfile = (db, profileId) => db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(profileId);
+const sessionDigest = s => hashValue([s.sessionId,s.agentId,s.continuation,s.sourceRequestId,s.publicationSeq,s.activeCheckpointId,s.modelCutover]);
+const grantDigest = (db, agentId) => hashValue(db.prepare(installQuery+' AND i.agentId=? ORDER BY i.installationId').all(agentId));
+
+function requireRunnableSession(db, agent) {
+  const current = currentSession(db, agent.agentId);
+  if (!current) conflict('The current Session is unavailable.');
+  const guard = modelCutover(current);
+  if (!guard) return;
+  if (guard.status !== 'restored' || guard.profileDigest !== profileDigest(readProfile(db, agent.modelProfileId))) {
+    conflict('新模型仍与旧数据隔离。请批准新的安全输入，或恢复原配置。');
+  }
+}
+
+function pinnedProfile(db, profileId) {
+  return Boolean(db.prepare(`SELECT 1 FROM sessions s
+    WHERE s.archivedAtMs IS NULL AND
+    (json_extract(s.modelCutover,'$.original.profileId')=? OR
+     json_extract(s.modelCutover,'$.profileId')=?) LIMIT 1`).get(profileId,profileId));
+}
+
+function cutoverReady(db, agent, session, quiescent, requireNoPending = true) {
+  return Boolean(quiescent === true && agent?.enabled && agent.paused && !agent.recoveryBlocked && !agent.revocationConverging &&
+    session?.continuation === 'idle' && (!requireNoPending || agent.pendingAttentionCount === 0) &&
+    !db.prepare(`SELECT
+      EXISTS(SELECT 1 FROM resourceRuns WHERE agentId=@agent AND status<>'released') OR
+      EXISTS(SELECT 1 FROM operations WHERE agentId=@agent AND status IN ('intended','armed','unknown')) OR
+      EXISTS(SELECT 1 FROM activeRecoveryItems WHERE agentId=@agent) OR
+      EXISTS(SELECT 1 FROM controlChanges WHERE agentId=@agent AND status='requested') OR
+      EXISTS(SELECT 1 FROM modelRequests q WHERE q.agentId=@agent AND (
+        q.status='send_armed' OR (q.runId IS NOT NULL AND NOT EXISTS(SELECT 1 FROM runSettlements h
+          WHERE h.hostEpoch=q.hostEpoch AND h.agentId=q.agentId AND h.runId=q.runId AND h.permitId=q.permitId)) OR
+        (q.sessionId=@session AND q.purpose='business' AND q.status='accepted' AND
+          NOT EXISTS(SELECT 1 FROM interactionUnits u WHERE u.requestId=q.requestId))))`).pluck()
+      .get({agent:agent.agentId,session:session.sessionId}));
+}
+
+function originalProfile(db, agent, session) {
+  const last = db.prepare(`SELECT q.modelProfileId,q.profileRevision FROM interactionUnits u
+    JOIN modelRequests q USING(requestId) JOIN modelAttempts a ON a.requestId=q.requestId AND a.attemptOrdinal=q.acceptedAttempt
+    WHERE u.sessionId=? AND q.purpose='business' AND q.status='accepted' ORDER BY u.publicationSeq DESC LIMIT 1`).get(session.sessionId);
+  const profile = last?.modelProfileId === agent.modelProfileId && readProfile(db,agent.modelProfileId);
+  return profile && profile.revision === last.profileRevision ? profile : null;
+}
+
+function canRestoreModel(db, agent, session, proof, quiescent, availableProfile) {
+  if (proof?.status !== 'awaiting_source_approval' || !cutoverReady(db,agent,session,quiescent,false) ||
+      session.publicationSeq !== 0 || session.sourceRequestId !== null || session.activeCheckpointId !== null ||
+      agent.controlRevision !== proof.controlRevision || agent.modelProfileId !== proof.targetProfileId ||
+      db.prepare('SELECT 1 FROM modelRequests WHERE sessionId=? LIMIT 1').get(session.sessionId) ||
+      grantDigest(db,agent.agentId) !== proof.grantDigest) return null;
+  const old = db.prepare('SELECT * FROM sessions WHERE sessionId=? AND agentId=? AND archivedAtMs IS NOT NULL')
+    .get(proof.original.sessionId,agent.agentId);
+  const original = readProfile(db,proof.original.profileId);
+  return old && original && sessionDigest(old) === proof.original.sessionDigest && profileDigest(original) === proof.original.profileDigest &&
+    availableProfile(original) ? {old,original} : null;
+}
+
+function nextControlRevision(agent) {
+  if (!Number.isSafeInteger(agent.controlRevision+1)) conflict('The employee control revision is exhausted.');
+  return agent.controlRevision+1;
+}
+
+function modelControlFact(db,{scope,operationKey,agentId,kind}) {
+  db.prepare("INSERT INTO controlChanges(scope,operationKey,agentId,kind,reason,status) VALUES(?,?,?,?,?,'converged')")
+    .run(scope,operationKey,agentId,kind,kind);
+}
+
 function canSetInitialModel(db, agent) {
   if (!agent?.enabled || !agent.paused || agent.recoveryBlocked || agent.revocationConverging) return false;
-  const unused = db.prepare("SELECT sessionId FROM sessions WHERE agentId=? AND continuation='idle' AND publicationSeq=0 AND sourceRequestId IS NULL AND activeCheckpointId IS NULL").get(agent.agentId);
+  const unused = db.prepare("SELECT sessionId FROM sessions WHERE agentId=? AND archivedAtMs IS NULL AND modelCutover IS NULL AND continuation='idle' AND publicationSeq=0 AND sourceRequestId IS NULL AND activeCheckpointId IS NULL").get(agent.agentId);
   return Boolean(unused && !db.prepare('SELECT 1 FROM modelRequests WHERE sessionId=? LIMIT 1').get(unused.sessionId) &&
     !db.prepare("SELECT 1 FROM resourceRuns WHERE agentId=? AND status<>'released' LIMIT 1").get(agent.agentId));
 }
@@ -82,7 +162,7 @@ function continuationInstallations(db, agentId) {
   return db.prepare(`WITH RECURSIVE chain(sessionId,seq,requestId) AS (
         SELECT u.sessionId,u.publicationSeq,u.requestId FROM sessions s
         JOIN interactionUnits u ON u.sessionId=s.sessionId AND u.requestId=s.sourceRequestId
-        WHERE s.agentId=? AND s.continuation='followup_pending'
+        WHERE s.agentId=? AND s.archivedAtMs IS NULL AND s.continuation='followup_pending'
         UNION ALL
         SELECT u.sessionId,u.publicationSeq,u.requestId FROM chain c
         JOIN interactionUnits u ON u.sessionId=c.sessionId AND u.publicationSeq=c.seq-1
@@ -125,7 +205,7 @@ export function providerRefusalPolicy(status) {
 }
 
 export function currentProviderRetry(db, agentId, importingLegacy = false) {
-  const row=db.prepare(`SELECT p.* FROM providerRetryState p JOIN sessions s USING(sessionId) WHERE s.agentId=?`).get(id(agentId));
+  const row=db.prepare(`SELECT p.* FROM providerRetryState p JOIN sessions s USING(sessionId) WHERE s.agentId=? AND s.archivedAtMs IS NULL`).get(id(agentId));
   if(!row || !providerRefusalPolicy(row.httpStatus)) return null;
   const req=db.prepare('SELECT * FROM modelRequests WHERE requestId=?').get(row.requestId);
   const session=db.prepare('SELECT * FROM sessions WHERE sessionId=?').get(row.sessionId);
@@ -164,7 +244,7 @@ function resetProviderRetry(db, agentId) {
     AND EXISTS(SELECT 1 FROM grants g JOIN installations i USING(incarnationId) WHERE g.grantId=a.grantId
       AND i.incarnationId=a.incarnationId AND i.agentId=a.agentId AND i.installationId=a.installationId
       AND i.enabled=1 AND i.uninstalledAt IS NULL AND g.status='active')`).run(agentId);
-  db.prepare('DELETE FROM providerRetryState WHERE sessionId=(SELECT sessionId FROM sessions WHERE agentId=?)').run(agentId);
+  db.prepare('DELETE FROM providerRetryState WHERE sessionId=(SELECT sessionId FROM sessions WHERE agentId=? AND archivedAtMs IS NULL)').run(agentId);
 }
 
 function getProvisioning(db, principalId, operationKey) {
@@ -219,6 +299,8 @@ export function registryMethods({ read, write }) {
           const prior=db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(key);
           const effectiveRef=prior && prior.credentialRef===sameCredentialAs ? prior.credentialRef : credentialRef;
           const changed=prior && (prior.credentialRef!==effectiveRef || ['providerId','modelId','baseURL'].some(field=>prior[field]!==metadata[field]));
+          if (changed && pinnedProfile(db, key))
+            conflict('此模型配置用于安全恢复旧会话，不能原位更改接收方。请另建配置。');
           db.prepare(
             `INSERT INTO modelProfiles VALUES(?,?,?,?,?,?,1,?)
           ON CONFLICT(profileId) DO UPDATE SET label=excluded.label,providerId=excluded.providerId,
@@ -229,6 +311,9 @@ export function registryMethods({ read, write }) {
           return db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(key);
         }),
       );
+    },
+    isModelProfilePinned(profileId) {
+      return read(db => pinnedProfile(db, id(profileId)));
     },
     getModelProfile(profileId) {
       return read((db) => db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(id(profileId)) ?? null);
@@ -383,6 +468,70 @@ export function registryMethods({ read, write }) {
         });
       });
     },
+    modelCutoverState(tenantId, agentId, quiescent, availableProfile = () => false) {
+      return read(db => {
+        const agent = getAgent(db,agentId);
+        if (!agent || agent.tenantId !== tenantId) return null;
+        const session = currentSession(db,agentId), proof = modelCutover(session);
+        const state = {controlRevision:agent.controlRevision,modelProfileId:agent.modelProfileId};
+        if (proof?.status === 'awaiting_source_approval')
+          return {...state,status:proof.status,canRestore:!!canRestoreModel(db,agent,session,proof,quiescent,availableProfile)};
+        const original = cutoverReady(db,agent,session,quiescent) && originalProfile(db,agent,session);
+        return original && availableProfile(original) ? {...state,status:'available'} : null;
+      });
+    },
+    stageModelCutover({tenantId,agentId,operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision}, availableProfile, quiescent) {
+      [tenantId,agentId,modelProfileId].forEach(value=>id(value));
+      for(const revision of [expectedControlRevision,expectedProfileRevision])
+        if(!Number.isSafeInteger(revision)||revision<1) invalid('Use current control and model configuration revisions.');
+      return write(db=>{
+        const agent = getAgent(db,agentId);
+        if (!agent || agent.tenantId !== tenantId) unavailable();
+        const scope = 'stage-model-cutover:'+tenantId;
+        return managementResult(db,scope,operationKey,{agentId,expectedControlRevision,modelProfileId,expectedProfileRevision},()=>{
+          if (agent.controlRevision !== expectedControlRevision) conflict('The employee control revision changed.','REVISION_CONFLICT');
+          if (agent.modelProfileId === modelProfileId) invalid('Select a different model profile.');
+          const session = currentSession(db,agentId);
+          if (!cutoverReady(db,agent,session,quiescent) || modelCutover(session)?.status === 'awaiting_source_approval')
+            conflict('须暂停员工并确认资源和原工作均已收敛；当前不允许开始模型切换。');
+          const original = originalProfile(db,agent,session);
+          if (!original || !availableProfile(original)) conflict('无法核对可安全返回的原模型配置。');
+          const target = readProfile(db,modelProfileId);
+          if (!target || !availableProfile(target)) invalid('Choose an existing valid model configuration.');
+          if (target.revision !== expectedProfileRevision) conflict('The selected model configuration changed.','REVISION_CONFLICT');
+          const status = 'awaiting_source_approval', controlRevision = nextControlRevision(agent);
+          const proof = {status,controlRevision,targetProfileId:modelProfileId,grantDigest:grantDigest(db,agentId),
+            original:{sessionId:session.sessionId,sessionDigest:sessionDigest(session),profileId:original.profileId,profileDigest:profileDigest(original)}};
+          db.prepare('UPDATE sessions SET archivedAtMs=? WHERE sessionId=?').run(Date.now(),session.sessionId);
+          db.prepare("INSERT INTO sessions(sessionId,agentId,continuation,publicationSeq,modelCutover) VALUES(?,?,'idle',0,?)")
+            .run(randomUUID(),agentId,json(proof));
+          db.prepare('UPDATE agents SET modelProfileId=?,controlRevision=? WHERE agentId=?').run(modelProfileId,controlRevision,agentId);
+          modelControlFact(db,{scope,operationKey,agentId,kind:'stage_model_cutover'});
+          return {agentId,modelProfileId,controlRevision,status};
+        });
+      });
+    },
+    restoreModelCutover({tenantId,agentId,operationKey,expectedControlRevision}, availableProfile, quiescent) {
+      [tenantId,agentId].forEach(value=>id(value));
+      if(!Number.isSafeInteger(expectedControlRevision)||expectedControlRevision<1) invalid('A current control revision is required.');
+      return write(db=>{
+        const agent = getAgent(db,agentId);
+        if (!agent || agent.tenantId !== tenantId) unavailable();
+        const scope = 'restore-model-cutover:'+tenantId;
+        return managementResult(db,scope,operationKey,{agentId,expectedControlRevision},()=>{
+          if(agent.controlRevision!==expectedControlRevision) conflict('The employee control revision changed.','REVISION_CONFLICT');
+          const session = currentSession(db,agentId), state = canRestoreModel(db,agent,session,modelCutover(session),quiescent,availableProfile);
+          if (!state) conflict('无法确认原会话与原模型配置仍可安全恢复。');
+          const {old,original} = state, controlRevision = nextControlRevision(agent), status = 'restored';
+          const modelProfileId = original.profileId, pin = {status,profileId:modelProfileId,profileDigest:profileDigest(original)};
+          db.prepare('UPDATE sessions SET archivedAtMs=? WHERE sessionId=?').run(Date.now(),session.sessionId);
+          db.prepare('UPDATE sessions SET archivedAtMs=NULL,modelCutover=? WHERE sessionId=?').run(json(pin),old.sessionId);
+          db.prepare('UPDATE agents SET modelProfileId=?,controlRevision=? WHERE agentId=?').run(modelProfileId,controlRevision,agentId);
+          modelControlFact(db,{scope,operationKey,agentId,kind:'restore_model_cutover'});
+          return {agentId,modelProfileId,controlRevision,status};
+        });
+      });
+    },
     setControl(input) {
       const {
         tenantId,
@@ -415,7 +564,10 @@ export function registryMethods({ read, write }) {
             switch (action) {
               case 'pause':
               case 'resume':
-                if(action==='resume') resetProviderRetry(db,agentId);
+                if(action==='resume') {
+                  requireRunnableSession(db,agent);
+                  resetProviderRetry(db,agentId);
+                }
                 db.prepare('UPDATE agents SET paused=?,pauseReason=? WHERE agentId=?').run(
                   action === 'pause' ? 1 : 0,
                   action === 'pause' ? reason : null,
@@ -423,7 +575,7 @@ export function registryMethods({ read, write }) {
                 );
                 break;
               case 'revoke_app_grant': {
-                db.prepare('UPDATE sessions SET activeCheckpointId=NULL WHERE agentId=?').run(agentId);
+                db.prepare('UPDATE sessions SET activeCheckpointId=NULL WHERE agentId=? AND archivedAtMs IS NULL').run(agentId);
                 if (!inst || inst.grantId !== grantId || inst.grantStatus !== 'active')
                   conflict('The original active grant is required.');
                 const live = db

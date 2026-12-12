@@ -334,3 +334,19 @@ CREATE TABLE providerRetryState (
 INSERT INTO providerRetryState SELECT sessionId,requestId,sourceRequestId,failures,httpStatus,sinceMs,retryAtMs FROM providerRetryStateV8;
 DROP TABLE providerRetryStateV8;
 `;
+
+export const v10 = `
+CREATE TABLE sessionsV10 (
+  sessionId TEXT PRIMARY KEY, agentId TEXT NOT NULL REFERENCES agents(agentId),
+  continuation TEXT NOT NULL CHECK (continuation IN ('idle', 'awaiting_results', 'followup_pending', 'recovery_required')),
+  sourceRequestId TEXT, publicationSeq INTEGER NOT NULL CHECK (publicationSeq BETWEEN 0 AND 9007199254740991),
+  activeCheckpointId TEXT,
+  archivedAtMs INTEGER CHECK (archivedAtMs IS NULL OR archivedAtMs BETWEEN 1 AND 9007199254740991),
+  modelCutover TEXT CHECK (modelCutover IS NULL OR json_valid(modelCutover))
+) STRICT;
+INSERT INTO sessionsV10(sessionId,agentId,continuation,sourceRequestId,publicationSeq,activeCheckpointId)
+  SELECT sessionId,agentId,continuation,sourceRequestId,publicationSeq,activeCheckpointId FROM sessions;
+DROP TABLE sessions;
+ALTER TABLE sessionsV10 RENAME TO sessions;
+CREATE UNIQUE INDEX oneCurrentSession ON sessions(agentId) WHERE archivedAtMs IS NULL;
+`;

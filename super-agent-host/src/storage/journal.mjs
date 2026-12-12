@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fail, hashValue } from './files.mjs';
-import { currentGrant, currentProviderRetry, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
+import { currentGrant, currentProviderRetry, currentSession, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
 import { armWorkerDispatch, checkOriginalTerminal, terminalStatus } from './runtime-receipts.mjs';
 import { conflict, id, invalid, json, pageSize, unavailable, uniqueIds } from './validation.mjs';
 
@@ -190,7 +190,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
     if (!['business', 'compaction'].includes(purpose) || (purpose !== 'business' && candidates.length))
       invalid('Invalid request purpose or candidate set.');
     const agent = runnableAgent(db, agentId);
-    const session = db.prepare('SELECT * FROM sessions WHERE agentId=?').get(agentId);
+    const session = currentSession(db, agentId);
     const provider=purpose==='business' && currentProviderRetry(db,agentId);
     if(provider && (provider.retryAt===null || provider.retryAt>Date.now())) conflict('The original provider refusal is still in effect.');
     if (original(db, requestId)) conflict('The original send is already armed or settled.');
@@ -275,7 +275,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         const provider=purpose==='business' && currentProviderRetry(db,agentId);
         if(provider && (provider.retryAt===null || provider.retryAt>Date.now() || provider.attempts+attemptOrdinal>maxAttentionAttempts))
           fail(retryLimitCode,'The original provider retry allowance is unavailable.',409);
-        const session = db.prepare('SELECT * FROM sessions WHERE agentId=?').get(agentId);
+        const session = currentSession(db, agentId);
         const agent = runnableAgent(db, agentId);
         const profile = db
           .prepare('SELECT revision FROM modelProfiles WHERE profileId=?')
@@ -870,7 +870,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       return read((db) =>
         db
           .prepare(
-            `SELECT o.* FROM activeRecoveryItems o WHERE o.agentId=? AND o.hostEpoch<?
+            `SELECT o.* FROM activeRecoveryItems o JOIN modelRequests q USING(requestId) JOIN sessions s ON s.sessionId=q.sessionId
+              WHERE o.agentId=? AND s.archivedAtMs IS NULL AND o.hostEpoch<?
               AND (o.grantId IS NULL OR EXISTS(SELECT 1 FROM grants g WHERE g.grantId=o.grantId AND g.status='active'))
               AND NOT EXISTS(SELECT 1 FROM crashHandoffs h WHERE h.hostEpoch=? AND h.operationId=o.operationId AND h.factVersion=o.factVersion)
               ORDER BY o.hostEpoch,o.requestId,o.ordinal LIMIT ?`,
@@ -880,7 +881,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       );
     },
     getSession(agentId) {
-      return read((db) => db.prepare('SELECT * FROM sessions WHERE agentId=?').get(id(agentId)) ?? null);
+      return read((db) => currentSession(db, id(agentId)) ?? null);
     },
     listInteractionHistory(agentId, after = 0, limit = 100) {
       if (!Number.isSafeInteger(after) || after < 0) invalid('Invalid history sequence.');
@@ -893,7 +894,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           WHERE m.requestId=u.requestId AND m.covered=1 AND g.status<>'active')
         OR EXISTS(SELECT 1 FROM crashHandoffs h JOIN operations o USING(operationId) JOIN grants g USING(grantId) WHERE h.requestId=u.requestId AND g.status<>'active')
         THEN ? ELSE u.messages END AS messages FROM interactionUnits u JOIN sessions s USING(sessionId)
-        WHERE s.agentId=? AND u.publicationSeq>?
+        WHERE s.agentId=? AND s.archivedAtMs IS NULL AND u.publicationSeq>?
         ORDER BY u.publicationSeq LIMIT ?`,
           )
           .all(JSON.stringify([{ role: 'user', content: 'Prior interaction withheld after an application authorization change.' }]), id(agentId), after, pageSize(limit))

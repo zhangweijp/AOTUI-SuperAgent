@@ -5,7 +5,7 @@ import { conflict, id, invalid, json } from './validation.mjs';
 function active(db, agentId) {
   const row = db
     .prepare(
-      'SELECT c.* FROM checkpoints c JOIN sessions s ON s.activeCheckpointId=c.checkpointId WHERE s.agentId=?',
+      'SELECT c.* FROM checkpoints c JOIN sessions s ON s.activeCheckpointId=c.checkpointId WHERE s.agentId=? AND s.archivedAtMs IS NULL',
     )
     .get(id(agentId));
   return row ? { ...row, messages: JSON.parse(row.messages) } : null;
@@ -66,7 +66,7 @@ export function checkpointMethods({ read, write, hostEpoch }) {
       return write((db) => {
         const s = db
           .prepare(
-            'SELECT s.*,a.controlRevision,a.enabled,p.revision AS profileRevision FROM sessions s JOIN agents a USING(agentId) JOIN modelProfiles p ON p.profileId=a.modelProfileId WHERE s.agentId=? AND s.sessionId=?',
+            'SELECT s.*,a.controlRevision,a.enabled,p.revision AS profileRevision FROM sessions s JOIN agents a USING(agentId) JOIN modelProfiles p ON p.profileId=a.modelProfileId WHERE s.agentId=? AND s.sessionId=? AND s.archivedAtMs IS NULL',
           )
           .get(id(agentId), id(sessionId));
         if (

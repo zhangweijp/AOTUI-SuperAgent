@@ -212,7 +212,20 @@ test('confirmed overflow compacts and retries once in the same Run without losin
   assert.equal(new Set(lineage.map(row=>row.permitId)).size,1);
   assert.equal(handed[0].requestId,lineage[2].requestId);
   assert.deepEqual(db.prepare('SELECT status,attempts FROM attention WHERE attentionId=?').get(member.attentionId),{status:'HandedOff',attempts:2});
-  assert.equal(store.getActiveCheckpoint(binding.agentId).coveredThroughSeq,1);
+  const checkpoint=store.getActiveCheckpoint(binding.agentId);
+  assert.equal(checkpoint.coveredThroughSeq,1);
+  assert.equal((await driver.closeAndDrain()).sealed,true);
+  const agentId=binding.agentId, tenantId=binding.tenantId;
+  const snapshot=db.prepare('SELECT * FROM checkpoints WHERE checkpointId=?').get(checkpoint.checkpointId);
+  store.setControl({agentId,tenantId,action:'pause',operationKey:'pause-after-J',expectedControlRevision:1,reason:'Synthetic archive verification'});
+  const selected=store.putModelProfile({operationKey:'new-after-J',profileId:'next-j',providerId:'local',
+    modelId:'isolated',baseURL:'http://isolated.invalid/v1',credentialRef:'fixture:next'});
+  store.stageModelCutover({tenantId,agentId,operationKey:'stage-after-J',expectedControlRevision:2,
+    modelProfileId:selected.profileId,expectedProfileRevision:selected.revision},()=>true,true);
+  assert.equal(store.getActiveCheckpoint(agentId),null);
+  assert.deepEqual(db.prepare('SELECT * FROM checkpoints WHERE checkpointId=?').get(checkpoint.checkpointId),snapshot);
+  assert.equal(store.listInteractionHistory(agentId).length,0);
+  assert.equal(wires.length,3);
 });
 
 test('a bounded independent no-tool summary commits J before business input is rebuilt, retaining the original units',async t=>{
@@ -365,4 +378,101 @@ test('the installed Driver reports its terminal input budget error only for the 
     assert.deepEqual(unrelated.attempts,[]);assert.equal(unrelated.issue.code,'E_RUN_INCOMPLETE');
     assert.deepEqual(unrelated.issue,failed[1].issue);assert.equal(transport.mock.callCount(),1);
   } finally {await driver.closeAndDrain();}
+});
+
+test('a used ModelProfile is staged only into a locked empty successor and unused staging restores the exact old recipient', async t => {
+  const {db,store,storeAt,binding}=storeFixture();
+  t.after(()=>db.close());
+  const {agentId,tenantId,installationId,incarnationId,grantId} = binding;
+  const selected = store.putModelProfile({operationKey:'selected-profile',profileId:'selected-profile',providerId:'local',
+    modelId:'new-model',baseURL:'http://separate.invalid/v1',credentialRef:'fixture:new'});
+  const control=(action,key,revision)=>store.setControl({agentId,tenantId,action,operationKey:key,expectedControlRevision:revision,reason:'Synthetic custody task'});
+  const available=()=>true, canary='SYNTHETIC-ORIGINAL-TOOL-AND-SYSTEM';
+  const seen=[];
+  const original=ownedDriver(store,binding,{currentSample:()=>canary,covers:context=>context});
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    const wire=JSON.parse(init.body);seen.push({url:String(url),wire});
+    return response(seen.length===1,'Result of authorized original audit.');
+  });
+  original.driver.start();
+  await original.driver.trigger();
+  assert.equal((await wait(original.driver)).status,'quiescent');
+  assert.equal((await original.driver.closeAndDrain()).sealed,true);
+  assert.equal(seen.length,2);
+  const old=store.getSession(agentId);
+  const originalHistory=store.listInteractionHistory(agentId);
+  assert.equal(old.continuation,'idle');
+  assert.ok(originalHistory.some(unit=>JSON.stringify(unit.messages).includes('r-1')));
+  assert.ok(seen.every(item=>item.url.startsWith('http://fixture.invalid/')));
+  const reqSnapshot=db.prepare('SELECT * FROM modelRequests ORDER BY requestId').all();
+  const journalSnapshot=db.prepare('SELECT * FROM runSettlements ORDER BY runId').all();
+  const installed=store.listInstallations(agentId);
+  const stage={tenantId,agentId,operationKey:'stage',expectedControlRevision:2,
+    modelProfileId:selected.profileId,expectedProfileRevision:selected.revision};
+  assert.equal(store.modelCutoverState(tenantId,agentId,true,available),null);
+  control('pause','pause',1);
+  assert.equal(store.modelCutoverState('not-tenant',agentId,true,available),null);
+  assert.equal(store.modelCutoverState(tenantId,agentId,false,available),null);
+  assert.throws(()=>store.stageModelCutover(stage,available,false),{code:'HOST_CONFLICT'});
+  assert.throws(()=>store.stageModelCutover({...stage,expectedProfileRevision:99},available,true),{publicCode:'REVISION_CONFLICT'});
+  assert.throws(()=>store.stageModelCutover({...stage,tenantId:'not-tenant'},available,true),{code:'HOST_NOT_FOUND'});
+  const eligible=store.modelCutoverState(tenantId,agentId,true,available);
+  assert.equal(eligible.status,'available');
+  const receipt=store.stageModelCutover(stage,available,true);
+  assert.deepEqual(receipt,{agentId,modelProfileId:selected.profileId,controlRevision:3,status:'awaiting_source_approval'});
+  assert.deepEqual(store.stageModelCutover(stage,()=>false,false),receipt);
+  assert.throws(()=>store.stageModelCutover({...stage,expectedProfileRevision:99},available,true),{publicCode:'IDEMPOTENCY_CONFLICT'});
+  const fresh=store.getSession(agentId);
+  assert.notEqual(fresh.sessionId,old.sessionId);
+  assert.equal(fresh.publicationSeq,0);
+  assert.equal(fresh.sourceRequestId,null);
+  assert.equal(store.getActiveCheckpoint(agentId),null);
+  assert.deepEqual(store.listInteractionHistory(agentId),[]);
+  assert.deepEqual(store.listInstallations(agentId),installed);
+  assert.deepEqual(db.prepare('SELECT * FROM modelRequests ORDER BY requestId').all(),reqSnapshot);
+  assert.deepEqual(db.prepare('SELECT * FROM runSettlements ORDER BY runId').all(),journalSnapshot);
+  assert.equal(store.initialModelControlRevision(tenantId,agentId),null);
+  assert.throws(()=>store.beginModelRequest({agentId}),{code:'HOST_CONFLICT'});
+  assert.throws(()=>control('resume','fenced',3),{code:'HOST_CONFLICT'});
+  const incoming=store.acceptAttention(binding,{agentId,installationId,incarnationId,grantId,
+    requestId:createAttentionRequestId(grantId)});
+  assert.deepEqual(store.listPendingAttention(agentId).map(x=>x.attentionId),[incoming.attentionId]);
+  assert.deepEqual(seen.length,2);
+  const oldProfile=store.getModelProfile(binding.modelProfileId);
+  function rewrite(opaque) {
+    return store.putModelProfile({operationKey:'rewrite',profileId:oldProfile.profileId,providerId:oldProfile.providerId,
+      modelId:oldProfile.modelId,baseURL:opaque,credentialRef:oldProfile.credentialRef});
+  }
+  assert.throws(()=>rewrite('http://unapproved-destination.invalid/v1'),{code:'HOST_CONFLICT'});
+  assert.deepEqual(store.getModelProfile(oldProfile.profileId),oldProfile);
+
+  // A separate store epoch reads the same authoritative current row, not a process-local stage.
+  const restarted=storeAt(2), restore={tenantId,agentId,operationKey:'restore',expectedControlRevision:3};
+  assert.equal(restarted.modelCutoverState(tenantId,agentId,true,available).canRestore,true);
+  assert.throws(()=>restarted.restoreModelCutover(restore,()=>false,true),{code:'HOST_CONFLICT'});
+  const restored=restarted.restoreModelCutover(restore,available,true);
+  assert.deepEqual(restored,{agentId,modelProfileId:oldProfile.profileId,controlRevision:4,status:'restored'});
+  assert.deepEqual(restarted.restoreModelCutover(restore,()=>false,false),restored);
+  assert.equal(restarted.getAgent(agentId).paused,true);
+  assert.equal(restarted.getSession(agentId).sessionId,old.sessionId);
+  assert.deepEqual(restarted.listInteractionHistory(agentId),originalHistory);
+  assert.deepEqual(restarted.listInstallations(agentId),installed);
+  assert.deepEqual(restarted.listPendingAttention(agentId).map(x=>x.attentionId),[incoming.attentionId]);
+  assert.throws(()=>rewrite('http://unapproved-destination.invalid/v1'),{code:'HOST_CONFLICT'});
+  const label = restarted.putModelProfile({operationKey:'label-only',profileId:oldProfile.profileId,providerId:oldProfile.providerId,
+    modelId:oldProfile.modelId,baseURL:oldProfile.baseURL,credentialRef:oldProfile.credentialRef,label:'Label only'});
+  assert.equal(label.revision,oldProfile.revision);
+  assert.deepEqual(restarted.stageModelCutover(stage,()=>false,false),receipt);
+  restarted.setControl({agentId,tenantId,action:'resume',operationKey:'original-resume',expectedControlRevision:4,reason:'Restore exactly original recipient'});
+  const run=ownedDriver(restarted,binding,{currentSample:()=>canary,covers:context=>context});
+  run.driver.start();
+  await run.driver.trigger();
+  assert.equal((await wait(run.driver)).status,'quiescent');
+  assert.equal((await run.driver.closeAndDrain()).sealed,true);
+  assert.equal(seen.length,3);
+  assert.ok(seen[2].url.startsWith('http://fixture.invalid/'));
+  assert.ok(JSON.stringify(seen[2].wire).includes('r-1'));
+  assert.equal(restarted.listPendingAttention(agentId).length,0);
+  assert.equal(db.prepare('SELECT count(*) FROM modelRequests WHERE modelProfileId=?').pluck().get(selected.profileId),0);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
 });

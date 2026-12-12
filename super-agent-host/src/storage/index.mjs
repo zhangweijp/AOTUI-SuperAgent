@@ -29,7 +29,7 @@ import { recoverPredecessors, recoveryMethods } from './recovery.mjs';
 import { registryMethods } from './registry.mjs';
 import { resourceMethods } from './resources.mjs';
 import { runtimeReceiptMethods } from './runtime-receipts.mjs';
-import { lockSchema, mainSchema, schemaVersion, v2, v3, v4, v5, v6, v7, v8, v9 } from './schema.mjs';
+import { lockSchema, mainSchema, schemaVersion, v2, v3, v4, v5, v6, v7, v8, v9, v10 } from './schema.mjs';
 
 export { HostStorageError } from './files.mjs';
 export { createAttentionRequestId } from './validation.mjs';
@@ -81,8 +81,9 @@ const mainHashes = {
   7: 'ea02e51b8ca22a3584d2e67e18927fa72ee46ba58d4a38c736a5a577e9bb1100',
   8: '590cf791e3dc86b9974e068095bb2cd85e14a10702f1fd4ce3d77260a6e936d4',
   9: '4a98bf8d39e403f38f55e3d541168840a40b58fc1a24b8f5598c55b6e8713a3a',
+  10: '9d815273746bb9a0bb9340619700307c1a40f6a9c01a9e4b4abc53e373fa32e1',
 };
-const migrations = [null, null, v2, v3, v4, v5, v6, v7, v8, v9];
+const migrations = [null, null, v2, v3, v4, v5, v6, v7, v8, v9, v10];
 const currentVersion = migrations.length - 1;
 function verifySchema(db, expected, version = schemaVersion) {
   requirePragma(db, 'user_version', version);
@@ -323,48 +324,53 @@ export async function openHostFromParent(expectedRoot, options = {}) {
     assertSpaceStillOwned(space);
     main = new Database(join(space.root, names.main), flags);
     configureMain(main, false);
-    let secret, observe;
-    main
-      .transaction(() => {
-        const version = value(main, 'user_version');
-        if (!Object.values(mainHashes).includes(space.schema?.main) || !mainHashes[version])
-          fail('HOST_SCHEMA_MISMATCH', 'The Host schema version is unsupported.');
-        const provisionedVersion = Number(
-          Object.keys(mainHashes).find((n) => mainHashes[n] === space.schema.main),
-        );
-        if (version < provisionedVersion)
-          fail('HOST_DATABASE_ROLLBACK', 'The database is older than its own trusted provisioning identity.');
-        verifySchema(main, mainHashes[version], version);
-        checkPair(main.prepare('SELECT * FROM hostMeta WHERE singleton=1').get(), space);
-        assertSpaceStillOwned(space);
-        for (let next = version + 1; next <= currentVersion; next++) {
-          main.exec(migrations[next]);
-          main.pragma('user_version = ' + next);
-          verifySchema(main, mainHashes[next], next);
-          if (next === 9) migrateProviderRetries(main,version);
-          if (next === 2) {
-            if (main.prepare('SELECT 1 FROM operations LIMIT 1').get()) {
-              main
-                .prepare(
-                  "INSERT INTO watchdogCoverage VALUES('space',NULL,0,0,'pre_observer_execution_history',?)",
-                )
-                .run(Date.now());
-            }
-            try {
-              provisionObservationKey(space.root, space);
-            } catch (err) {
-              if (err.code !== 'EEXIST') throw err;
+    const version = value(main, 'user_version');
+    if (!Object.values(mainHashes).includes(space.schema?.main) || !mainHashes[version])
+      fail('HOST_SCHEMA_MISMATCH', 'The Host schema version is unsupported.');
+    const provisionedVersion = Number(Object.keys(mainHashes).find((n) => mainHashes[n] === space.schema.main));
+    if (version < provisionedVersion)
+      fail('HOST_DATABASE_ROLLBACK', 'The database is older than its own trusted provisioning identity.');
+    const verifyPair = () => {
+      verifySchema(main, mainHashes[version], version);
+      checkPair(main.prepare('SELECT * FROM hostMeta WHERE singleton=1').get(), space);
+      assertSpaceStillOwned(space);
+    };
+    if (version < currentVersion) {
+      // SQLite's parent-table rebuild needs FK enforcement off only on this paired connection,
+      // with the old schema verified first and the full FK check inside the same exclusive commit.
+      main.pragma('foreign_keys = OFF');
+      requirePragma(main, 'foreign_keys', 0);
+      try {
+        main.transaction(() => {
+          verifyPair();
+          for (let next = version + 1; next <= currentVersion; next++) {
+            main.exec(migrations[next]);
+            main.pragma('user_version = ' + next);
+            verifySchema(main, mainHashes[next], next);
+            if (next === 2) {
+              if (main.prepare('SELECT 1 FROM operations LIMIT 1').get())
+                main.prepare("INSERT INTO watchdogCoverage VALUES('space',NULL,0,0,'pre_observer_execution_history',?)").run(Date.now());
+              try { provisionObservationKey(space.root, space); }
+              catch (err) { if (err.code !== 'EEXIST') throw err; }
             }
           }
-        }
-        secret = observerKey(space);
-        observe = createObservationRecorder(secret);
-        recoverPredecessors(main, space, bound, observe);
-        main
-          .prepare('INSERT INTO hostRuns(hostEpoch,launchId,parentPid,childPid,startedAtMs) VALUES(?,?,?,?,?)')
-          .run(bound.hostEpoch, bound.launchId, bound.parentPid, bound.childPid, Date.now());
-      })
-      .exclusive();
+          if (version < 9) migrateProviderRetries(main,version);
+          verifySchema(main, mainHashes[currentVersion], currentVersion);
+        }).exclusive();
+      } finally {
+        main.pragma('foreign_keys = ON');
+      }
+      requirePragma(main, 'foreign_keys', 1);
+    }
+    let secret, observe;
+    main.transaction(() => {
+      if (version === currentVersion) verifyPair();
+      secret = observerKey(space);
+      observe = createObservationRecorder(secret);
+      recoverPredecessors(main, space, bound, observe);
+      main.prepare('INSERT INTO hostRuns(hostEpoch,launchId,parentPid,childPid,startedAtMs) VALUES(?,?,?,?,?)')
+        .run(bound.hostEpoch, bound.launchId, bound.parentPid, bound.childPid, Date.now());
+    }).exclusive();
     assertSpaceStillOwned(space);
     await confirmRegistration(bound);
     assertSpaceStillOwned(space);
