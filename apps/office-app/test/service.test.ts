@@ -571,9 +571,10 @@ describe('Office service consumer', () => {
       await expect(wrongSpace.readModelHandoffSource(router, taskId)).rejects.toMatchObject({ code: 'INSTALLATION_UNAVAILABLE' });
     } finally { await wrongSpace.close(); }
     const pending = office.readModelHandoffSource(router, taskId);
-    const laterCall = office.readCompany('test');
-    expect((await pending).isCurrent()).toBe(false);
-    await laterCall;
+    const laterReads = Promise.all([office.readCompany('test'), office.readOrganization('test'), office.listPendingAttentions()]);
+    const duringPolling = await pending;
+    await laterReads;
+    expect(duringPolling.isCurrent()).toBe(true);
     const observed = await office.readModelHandoffSource(router, taskId);
     expect(observed.isCurrent()).toBe(true);
     const revocation = office.revokeInstallation(router);

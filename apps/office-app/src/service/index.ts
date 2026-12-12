@@ -18,6 +18,10 @@ export { OfficeError };
 
 const MAX_WORKER_BODY = 128 * 1024;
 const methods = new Set<string>(workerMethods);
+// These Inspector and Host polls are read-only. All other dispatches, including
+// unrecognized future methods, conservatively invalidate an in-flight source read.
+const handoffPolls = new Set<OfficeMethod>(['readOrganization', 'getEmployeeWork', 'readPositionBrief',
+  'readCompany', 'readModelHandoffSource', 'listPendingAttentions', 'canForwardAttention', 'readPublishedAttention']);
 
 async function decodeRequest(request: IncomingMessage): Promise<{ method: OfficeMethod; args: unknown[] }> {
   const chunks: Buffer[] = [];
@@ -38,6 +42,7 @@ export async function openOfficeService(options: OfficeServiceOptions) {
   const thread = new Worker(new URL('./executor.js', import.meta.url), { workerData: options });
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: OfficeError): void }>();
   let nextId = 1;
+  let lastPotentialWrite = 0;
   let closing: Promise<void> | undefined;
   let fatal: OfficeError | undefined;
   let closeRequested = false;
@@ -67,6 +72,7 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     if (fatal) return Promise.reject(fatal);
     if (closeRequested && method !== 'close') return Promise.reject(new OfficeError('OFFICE_CLOSED', 'The Office service is closing.'));
     const id = nextId++;
+    if (!handoffPolls.has(method)) lastPotentialWrite = id;
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
       try { thread.postMessage({ id, method, args } satisfies Request); }
@@ -169,9 +175,9 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     listTasks: (tenantId: string, query?: TaskListQuery) => call('listTasks', tenantId, query),
     readTask: (tenantId: string, taskId: string) => call('readTask', tenantId, taskId),
     async readModelHandoffSource(binding: OfficeWorkerBinding, taskId: string) {
-      const expectedNextId = nextId + 1;
+      const sourceId = nextId;
       const source = await call('readModelHandoffSource', binding, taskId);
-      return { source, isCurrent: () => !fatal && !closeRequested && nextId === expectedNextId };
+      return { source, isCurrent: () => !fatal && !closeRequested && lastPotentialWrite < sourceId };
     },
     overviewTasks: (tenantId: string) => call('overviewTasks', tenantId),
     getEmployeeWork: (tenantId: string, employeeId: string) => call('getEmployeeWork', tenantId, employeeId),
