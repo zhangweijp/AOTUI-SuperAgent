@@ -352,10 +352,15 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
           } : null;
           const parentInHeader = task.status === 'accepted' ? parentItem : null;
           const currentSubmission = view.submissions[0];
+          const { total, accepted, cancelledSettled, cancelledPendingCleanup } = task.childCounts;
+          const unsettled = total - accepted - cancelledSettled;
+          const cleaning = task.status === 'cancelled' ? unsettled : cancelledPendingCleanup;
           const related: ResultItem[] = [
             ...(parentItem ? [parentItem] : []),
             ...view.children.map(child => ({ ref: { entity_type: 'task' as const, id: child.taskId },
-              label: child.title, summary: child.status.replaceAll('_', ' ') })),
+              label: child.title, summary: child.cancellationCleanupStatus === 'settled' ? 'cancelled · settled' :
+                child.cancellationCleanupStatus === 'cleanup_pending' || (task.status === 'cancelled' && child.status !== 'accepted')
+                  ? 'cleanup unresolved' : child.status.replaceAll('_', ' ') + (child.held ? ' · on hold' : '') })),
             ...(task.originMessageRef ? [{ ref: { entity_type: 'message' as const, id: task.originMessageRef.messageId }, label: 'Original Owner message' }] : []),
           ];
           const evidence = [...view.requirements.flatMap(requirement => requirement.links),
@@ -368,6 +373,10 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
           const deliveryTask = canDeliver ? ref('delivery_task', target, { schema: entityRef }) : undefined;
           const header = ['# ' + label(task.title), '',
             '- **Status:** ' + task.status.replaceAll('_', ' '),
+            ...(detail.showChildProgress ? ['- **Child tasks:** ' + total + ' total · ' + accepted + ' accepted' +
+              (cancelledSettled ? ' · ' + cancelledSettled + ' cancelled and settled' : '') +
+              (cleaning ? ' · ' + cleaning + ' awaiting cleanup' : '') +
+              (unsettled > cleaning ? ' · ' + (unsettled - cleaning) + ' still open' : '')] : []),
             ...(task.held ? ['- **On hold:** Coordinate through an authorized conversation. Existing separate tasks can continue.'] : []),
             '- **Assignee:** ' + links.link(label(task.assignee.displayName), 0),
             '- **Reviewer:** ' + links.link(label(task.reviewer.displayName), 1),

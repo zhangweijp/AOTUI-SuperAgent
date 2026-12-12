@@ -432,7 +432,10 @@ function detailView(db: OfficeDb, actor: EmployeeRow, navigation: DetailNavigati
         (view.task.deliveryStage === 'accepted_awaiting_chief_delivery' || view.task.deliveryStage === 'cancelled_awaiting_chief_delivery');
       const parent = view.parentSummary;
       const canSubmitParent = row.status === 'accepted' && parent?.assignee.employeeId === actor.employee_id && !parent.held && awaitsSubmission(parent.status);
-      return { kind: 'task' as const, target, view,
+      const showChildProgress = view.task.childCounts.total > 0 && (
+        actor.role === 'chief' && row.reviewer_id === actor.employee_id ||
+        actor.role === 'department_router' && row.assignee_id === actor.employee_id);
+      return { kind: 'task' as const, target, view, showChildProgress,
         observation: observation(row), commands: taskCommands(db, actor, row), canDeliver, canSubmitParent,
         cleanupAction: cancellationAction(db, row, principal) ?? null,
         cancellation: cancellationDetail(db, row, principal) };

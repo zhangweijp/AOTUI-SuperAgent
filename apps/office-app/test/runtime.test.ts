@@ -932,6 +932,16 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     expect(taskSignals(held)).toEqual(['Cleanup action: 2', 'On hold: 1', 'Submit: 1']);
     expect(person(held, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0 · On hold: 1');
     expect(held).not.toContain('Your review: submission');
+    for (const actor of [chief, router, executor]) {
+      await openTask(actor, root);
+      const state = await adopt(actor);
+      try {
+        const detail = state.observation.views.find(item => item.type === 'TaskDetail' && item.name === 'Open invoice work')!;
+        expect(detail.body).toMatch(/\[Pending current review\].*pending review · on hold/);
+        if (actor === executor) expect(detail.body).not.toContain('**Child tasks:**');
+        else expect(detail.body).toContain('**Child tasks:** 4 total · 1 accepted · 3 still open');
+      } finally { state.turn.release(); }
+    }
     expect((await office.readTask('test', pending)).task.status).toBe('pending_review');
     await taskAction(router, 'set_hold', 'Pending current review', { operation_key: 'release-current-review', held: false });
     const routerHome = await home(router, 'Open tasks you delegated: 1 · Awaiting your review: 1');
@@ -1191,6 +1201,9 @@ it('V10-EXT-02 replaces the departed Router’s root reporting and child confirm
     const waiting = await nativeTool(chief, 'Home', 'open_detail');
     try {
       expect(taskSignals(waiting.view.body)).toEqual(['Cleanup waiting: 1']);
+      const root = waiting.observation.views.find(view => view.type === 'TaskDetail' && view.name === rootTitle)!;
+      expect(root.body).toContain('**Child tasks:** 1 total · 0 accepted · 1 awaiting cleanup');
+      expect(root.body.split('\n').find(line => line.includes('[' + childTitle + ']'))).toContain('cleanup unresolved');
       expect(locate(waiting.observation, 'TaskDetail', 'cancel_task', rootTitle)).toBeNull();
     } finally { waiting.turn.release(); }
 
