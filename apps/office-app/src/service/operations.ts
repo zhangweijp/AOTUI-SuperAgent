@@ -11,6 +11,7 @@ import type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
 import { emptyWindow, extendConversation, type ConversationWindow } from './conversation-view.js';
 import { employeeOperation, type EmployeeOperation } from './employee-operations.js';
 import { currentKnowledgeNotice } from './knowledge.js';
+import { listOwnerPublishedKnowledge, publishCompanyKnowledge, readOwnerPublishedKnowledge, type CompanyKnowledgeReleaseInput } from './knowledge.js';
 import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, getOrganization, getPositionBrief, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
 import { officeSnapshot, privateMentionHome, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
@@ -51,6 +52,12 @@ export function officeOperations(options: OfficeServiceOptions) {
     renameOrganization: (tenantId: string, input: RenameOrganizationInput) =>
       db.write(() => renameOrganization(db, tenantId, options.spaceId, input)),
     readOrganization: (tenantId: string) => db.read(() => getOrganization(db, tenantId)),
+    listOwnerPublishedKnowledge: (tenantId:string, query?: {limit?:number; cursor?:string}) =>
+      db.read(() => listOwnerPublishedKnowledge(db,tenantId,options.spaceId,query)),
+    readOwnerPublishedKnowledge: (tenantId:string, knowledgeId:string) =>
+      db.read(() => readOwnerPublishedKnowledge(db,tenantId,options.spaceId,knowledgeId)),
+    publishCompanyKnowledge: (tenantId:string, knowledgeId:string, input:CompanyKnowledgeReleaseInput) =>
+      db.write(() => publishCompanyKnowledge(db,tenantId,options.spaceId,knowledgeId,input)),
     readPositionBrief: (tenantId: string, agentId: string) => db.read(() => getPositionBrief(db, tenantId, options.spaceId, agentId)),
     configureInstallation: (binding: OfficeWorkerBinding) => db.write(() => {
       requireOffice(db.employee(binding.tenantId, binding.employeeId).space_id === options.spaceId,

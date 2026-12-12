@@ -17,6 +17,12 @@ Knowledge：id/title/author/departmentId/audience/publishedVersion?/aggregateRev
 
 Home.submit_knowledge(title,body,source_tasks?,operation_key) 完整初投直接待审；Home.search/open_detail 打开当前合法 KnowledgeDetail multiple key=knowledgeId。已发布读者只看到当前合法发布版；作者/审核者获准查看工作稿和反馈。detail-mounted edit、submit_for_review、review_knowledge 的 Schema 见 A00 §4.3–4.5；当前 aggregateRevision 绑定冻结 ViewContext。首 edit 创建唯一工作稿，已发布版继续有效；pending_review 不开放 edit，退回后作者修订；发布与退回各自版本校验，反馈必需。来源引用按 A00 写时/读时 ACL。待审核通知 reviewer、退回通知作者；普通编辑/发布不广播唤醒。Home 显示获准待审/待修订事实与 overflow/actionable；E1 域失败按 A00 整份 fail closed。
 
+### 3.1 公司内公开已审定版本（最小增量）
+
+- 员工提交或修订，原部门主管按既有权限审核。主管或 Chief 不因职位自动获得扩大受众的能力。已经审核并发布的当前确定版本，才可从现有可信本机 Owner 入口预览和另行批准公开到该公司在职员工；Owner 不代审稿、不改正文，不接触私有工作稿。
+- 批准输入只有原知识 ID、准确工作记录 revision、原发布版本和操作键。必须当前已审定而无待审稿，检查同租户、当前版本、原文及可读 Task 引用；已做的相同操作回其旧回执，同键不同参数冲突。员工侧重新检查当前租户、在职资格和来源可读性，未知或不可读与不存在同态。拒绝跨租户、私聊、消息、Memory 或任意外部引用。一次批准不加工具/权限，不发新提醒、不唤醒员工，也不作为系统指令。
+- 已批准的确切版本可在部门写新私稿期间继续作为内部读物，但不公开草稿或反馈。部门真正发布后续版本时，公司权限不随版本流转，新的部门版须重新由 Owner 确认。原发布版本及原审核者/业务回执不改写。仍受独立 Knowledge 试用开关控制，无公开互联网受众。首个实际批准才新增这项数据库能力，老二进制拒读升级后空间。
+
 ## 4. 验收
 
 V09/V06/V03/J06：并发首 edit 唯一工作稿，旧 aggregateRevision 提交/审批拒绝，当前发布版不被草稿覆盖；合法审核发布新版本或退回，department 默认/company 显式选择，私有 Memory 不泄漏，来源无权同态不可用。未执行测试。

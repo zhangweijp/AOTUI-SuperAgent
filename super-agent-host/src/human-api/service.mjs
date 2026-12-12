@@ -21,7 +21,8 @@ const unavailable = (asOf) => ({ availability: 'unavailable', data: null, asOf, 
 function taskBrief(row) {
   return { taskId: row.taskId, title: row.title, status: row.status, assigneeId: row.assignee.employeeId, assigneeName: row.assignee.displayName,
     reviewerId: row.reviewer.employeeId, reviewerName: row.reviewer.displayName, cancellationCleanupStatus: row.cancellationCleanupStatus,
-    deliveryStage: row.deliveryStage, deliveryReceipt: row.deliveryReceipt, childCounts: row.childCounts, dueAt: row.dueAt, updatedAt: row.updatedAt };
+    deliveryStage: row.deliveryStage, deliveryReceipt: row.deliveryReceipt, childCounts: row.childCounts, dueAt: row.dueAt, updatedAt: row.updatedAt,
+    ...(row.held === true && {held:true}) };
 }
 
 const linkCollections = { task: 'tasks', employee: 'employees', department: 'departments', dm: 'conversations', message: 'messages' };
@@ -60,6 +61,13 @@ function relatedTasks({ asAssignee, asReviewer, cleanupResponsibilities }) {
 
 export function createHumanService({ store, office, events, vault, scheduler }) {
   const system = createCompanies({ store, office, vault, events });
+  const supportsCompanyKnowledgeRelease=office && ['listOwnerPublishedKnowledge','readOwnerPublishedKnowledge','publishCompanyKnowledge']
+    .every(method=>Object.hasOwn(office,method) && typeof office[method]==='function');
+  function knowledgeCall(method, tenantId,...args) {
+    system.company(tenantId);
+    if (!supportsCompanyKnowledgeRelease) throw apiError('NOT_FOUND','Published knowledge unavailable.');
+    return officeCall(method,tenantId,...args);
+  }
   function officeCall(method, ...args) {
     if (typeof office[method] !== 'function') throw apiError('HOST_UNAVAILABLE', 'Office 数据源暂不可用。');
     return office[method](...args);
@@ -113,12 +121,29 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const employees = await Promise.all(org.employees.map(async employee => profile(org, employee, await activity(tenantId, employee))));
       return { tenant: companySummary(system.company(tenantId), org.tenant), canCreateDepartment: true, canRenameOrganization: true,
         supportsStaffingMemoryOptOut: true,
+        ...(supportsCompanyKnowledgeRelease && {supportsCompanyKnowledgeRelease:true}),
         ...(system.supportsStaffingPositionBrief && {supportsStaffingPositionBrief:true}), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
         departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
           const router = members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null;
           return { departmentId: d.departmentId, name: d.name, overview: d.overview, revision: d.revision, router, ...(router && hasOfficeGrant(store, router.agentId) && {canAddExecutor:true}),
             executors: members.filter(e => e.role === 'executor' && e.employmentStatus === 'active'), inactiveMembers: members.filter(e => e.employmentStatus !== 'active') };
         }), unassignedOrInactiveEmployees: employees.filter(e => (e.role !== 'chief' && !e.departmentId) || e.employmentStatus !== 'active'), asOf: org.asOf };
+    },
+    listOwnerPublishedKnowledge({tenantId},query) {
+      const {limit,cursor}=queryValues(query);
+      return knowledgeCall('listOwnerPublishedKnowledge',tenantId,{limit,cursor});
+    },
+    readOwnerPublishedKnowledge({tenantId,knowledgeId}) {
+      return knowledgeCall('readOwnerPublishedKnowledge',tenantId,knowledgeId);
+    },
+    async publishCompanyKnowledge({tenantId,knowledgeId}, _q, body) {
+      const {operationKey,expectedRevision,publishedVersion}=body;
+      if (Object.keys(body).some(key=>!['operationKey','expectedRevision','publishedVersion'].includes(key)) ||
+          ![expectedRevision,publishedVersion].every(v=>Number.isSafeInteger(v)&&v>0))
+        throw apiError('VALIDATION_ERROR','Select the exact current published knowledge version.');
+      const result=await knowledgeCall('publishCompanyKnowledge',tenantId,knowledgeId,{operationKey,expectedRevision,publishedVersion});
+      events.invalidate(tenantId,['organization']);
+      return result;
     },
     async editCompany({ tenantId }, _q, { operationKey, expectedRevision, name, overview }) {
       const record = system.company(tenantId);

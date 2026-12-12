@@ -938,6 +938,11 @@ Tenant 取当前受信路径，主体只取已认证本机 Owner；跨租户、�
 
 **Owner 在首个模型请求前更换员工配置。** `GET .../organization/employees/:employeeId` 的 `profile.initialModelControlRevision?: number` 只在当前员工依现有治理暂停、无模型发送记录或旧会话内容、实际资源已释放且没有未决恢复时出现；旧 Host 省略。现有 ModelProfile 摘要的 `configurationRevision?: number` 标识配置代次，只有已知版本且可用的现有配置可选。请求 `{operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision}`，成功 `{agentId,modelProfileId,controlRevision}`。原键原参先返回原回执，不重新改绑，即使其后已开跑或配置已失效；同键改参、过期配置或已经进入发送准入均拒绝。前端读取当前事实，保持暂停、不自动恢复。此路径不适用于已有模型请求的会话，不是热切换。
 
+**Owner 明确扩大已审定知识的公司内受众。** 只在当前 `OrganizationSnapshot.supportsCompanyKnowledgeRelease === true` 时显示，公司隔离仍由可信本机会话与路由检查。已有的部门主管审核不受此能力改变。接口仅处理本公司已审定快照：
+- `GET .../organization/published-knowledge`，可给 `limit` 与 `cursor`，回复 `{items,nextCursor}`。条目为 `{knowledgeId,title,departmentId,publishedVersion,audience}`。
+- `GET .../organization/published-knowledge/:knowledgeId`，回复条目加 `{revision,body,sourceTasks,publishedAt}`；私有待审/工作稿与不存在同态，不从旧列表推断权限。
+- `POST .../organization/published-knowledge/:knowledgeId/company-release`，输入准确 `{operationKey,expectedRevision,publishedVersion}`，回执 `{knowledgeId,publishedVersion,revision,audience:"company"}`。只可批准读过的正文、版本和受众，不编辑正文、不广播、不自动推广后续版本；未知结果保留原键、目标和版本，不保存正文为浏览器草稿。明确过期要重新读，不用新版本替换原意图。
+
 **Owner 更正显示名称。** 仅 `OrganizationSnapshot.canRenameOrganization === true` 且目标有当前 revision 时显示入口，缺能力的旧 Host 没有写入口。仍用原部门/员工 ID；名称为去首尾空白后非空且至多 200 UTF‑8 字节的合法文本，不能带 ASCII 控制字节。这不是普通资料写入。Owner、作用域、版本与重放规则同上；刷新当前名称，不以旧回执显示旧名称。
 
 ```ts
@@ -985,6 +990,7 @@ export interface OrganizationSnapshot {
   canRenameOrganization?: true;
   supportsStaffingPositionBrief?: true;
   supportsStaffingMemoryOptOut?: true;
+  supportsCompanyKnowledgeRelease?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
