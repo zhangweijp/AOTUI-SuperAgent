@@ -3,7 +3,7 @@ import { cancelTask, cancellationDetail, grantCleanup, recordVerification, revok
   type CancellationInput, type GrantCleanupInput, type HumanCleanupAction, type HumanVerificationInput } from './cleanup.js';
 import { digest, employeePrincipal, HUMAN, iso, type OfficeDb, requireOffice, text } from './database.js';
 import { getTenant } from './organization.js';
-import { getConversation, getMessage, getTask, memberOf, type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
+import { getConversation, getMessage, getTask, memberOf, openWorkSql, type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
 import { observation, taskDetail, taskSummary } from './tasks.js';
 
 interface PageQuery {
@@ -196,8 +196,8 @@ export function overviewTasks(db: OfficeDb, tenantId: string) {
       AND NOT EXISTS (SELECT 1 FROM human_deliveries d WHERE d.tenant_id = t.tenant_id AND d.root_task_id = t.task_id
         AND d.terminal_revision = t.revision AND d.status = 'delivered'))
     ORDER BY t.updated_at DESC, t.task_id LIMIT 24`, tenantId).map(task => taskSummary(db, task, HUMAN));
-  const upcoming = db.all<TaskRow & { due_at: number }>(`SELECT * FROM tasks WHERE tenant_id = ? AND due_at IS NOT NULL
-    AND status NOT IN ('accepted', 'cancelled') ORDER BY due_at, task_id LIMIT 24`, tenantId).map(task => ({
+  const upcoming = db.all<TaskRow & { due_at: number }>(`SELECT t.* FROM tasks t WHERE t.tenant_id = ? AND t.due_at IS NOT NULL
+    AND ${openWorkSql} ORDER BY t.due_at, t.task_id LIMIT 24`, tenantId).map(task => ({
     source: 'task' as const, taskId: task.task_id, title: task.title, assigneeId: task.assignee_id,
     assigneeName: db.employee(tenantId, task.assignee_id, false).name, dueAt: iso(task.due_at), status: task.status,
   }));

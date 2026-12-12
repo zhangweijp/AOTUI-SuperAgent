@@ -45,6 +45,11 @@ export type TaskRow = {
   updated_at: number;
 };
 
+// Open responsibility includes held work, but not a child left for cleanup after its parent was cancelled.
+export const openWorkSql = `t.status IN ('assigned', 'revision_requested', 'pending_review')
+  AND NOT EXISTS (SELECT 1 FROM tasks p
+    WHERE p.tenant_id = t.tenant_id AND p.task_id = t.parent_id AND p.status = 'cancelled')`;
+
 export const isTerminal = (task: TaskRow): boolean => task.status === 'accepted' || task.status === 'cancelled';
 
 export function memberOf(conversation: ConversationRow, principal: string): boolean {

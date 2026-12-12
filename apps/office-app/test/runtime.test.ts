@@ -888,7 +888,9 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     const assignee = (id: string) => ({ entity_type: 'employee', id });
     const parent = (id: string) => ({ entity_type: 'task', id });
     const root = await createTask(chief, 'Open invoice work', { internal_only: true, assignee: assignee(routerRoute.employeeId) });
-    const pending = await createTask(router, 'Pending current review', { parent_task: parent(root), assignee: assignee(executorRoute.employeeId) });
+    const pending = await createTask(router, 'Pending current review', {
+      parent_task: parent(root), assignee: assignee(executorRoute.employeeId), due_at: '2027-01-03T00:00:00Z',
+    });
     const done = await createTask(router, 'Accepted invoice', { parent_task: parent(root), assignee: assignee(executorRoute.employeeId) });
     await createTask(router, 'Nina open task', { parent_task: parent(root), assignee: assignee(nina.employeeId) });
     await createTask(router, 'Zulu has a real assignment', { parent_task: parent(root), assignee: assignee('zulu') });
@@ -900,15 +902,18 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     await taskAction(router, 'review_work', 'Accepted invoice', { operation_key: 'accept-finished', decision: 'accept' });
     const cancelled = await createTask(chief, 'Cancelled invoice work', { internal_only: true, assignee: assignee(routerRoute.employeeId) });
     const orphan = await createTask(router, 'Still open child under a cancelled parent',
-      { parent_task: parent(cancelled), assignee: assignee(executorRoute.employeeId) });
+      { parent_task: parent(cancelled), assignee: assignee(executorRoute.employeeId), due_at: '2027-01-02T00:00:00Z' });
     await openTask(executor, orphan);
     await taskAction(executor, 'submit_work', 'Still open child under a cancelled parent', {
       operation_key: 'submit-before-parent-cancel', result: 'A draft that cannot now be accepted.',
     });
+    const upcoming = async () => (await office.overviewTasks('test')).upcoming.map(task => task.taskId);
+    expect(await upcoming()).toEqual([orphan, pending]);
     await openTask(chief, cancelled);
     await taskAction(chief, 'cancel_task', 'Cancelled invoice work',
       { operation_key: 'cancel-dashboard-parent', reason: 'Owner withdrew the assignment.', external_effects: 'none' });
-    expect((await office.readTask('test', orphan)).task.status).toBe('pending_review');
+    expect((await office.readTask('test', orphan)).task).toMatchObject({ status: 'pending_review', dueAt: '2027-01-02T00:00:00.000Z' });
+    expect(await upcoming()).toEqual([pending]);
 
     async function home(actor: Actor, containing: string) {
       const active = await turnWithTool(actor, 'Home', 'open_detail', containing);
@@ -929,6 +934,7 @@ it('shows only the current reviewer’s open delegation counts in the role’s O
     await openTask(router, pending);
     await taskAction(router, 'set_hold', 'Pending current review', { operation_key: 'hold-current-review', held: true });
     const held = await home(router, 'Awaiting your review: 0 · On hold: 1');
+    expect(await upcoming()).toEqual([pending]);
     expect(taskSignals(held)).toEqual(['Cleanup action: 2', 'On hold: 1', 'Submit: 1']);
     expect(person(held, 'David')).toContain('Open tasks you delegated: 1 · Awaiting your review: 0 · On hold: 1');
     expect(held).not.toContain('Your review: submission');

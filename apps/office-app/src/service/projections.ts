@@ -7,7 +7,7 @@ import { conversationView, emptyWindow, extendConversation, type ConversationWin
 import { employeePrincipal, HUMAN, OfficeError, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 import { readKnowledge, visibleKnowledge, type KnowledgeView } from './knowledge.js';
 import { getDepartment, myRole, organizationDetail } from './organization.js';
-import { assertReference, deliveryReceipt, deliveryStage, getConversation, getVisibleMessage, getTask, isTerminal, visibleLinks,
+import { assertReference, deliveryReceipt, deliveryStage, getConversation, getVisibleMessage, getTask, isTerminal, openWorkSql, visibleLinks,
   type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
 import { awaitsSubmission, observation, taskCommands, taskDetail } from './tasks.js';
 
@@ -155,10 +155,7 @@ export function privateMentionHome(db: OfficeDb, actor: EmployeeRow) {
   return { items: mentions.slice(0,5).map(privateMentionItem), total: mentions.length };
 }
 
-const openDelegations = `t.tenant_id = ? AND t.reviewer_id = ?
-  AND t.status IN ('assigned', 'revision_requested', 'pending_review')
-  AND NOT EXISTS (SELECT 1 FROM tasks p
-    WHERE p.tenant_id = t.tenant_id AND p.task_id = t.parent_id AND p.status = 'cancelled')`;
+const openDelegations = `t.tenant_id = ? AND t.reviewer_id = ? AND ${openWorkSql}`;
 
 function delegationCounts(db: OfficeDb, actor: EmployeeRow) {
   // Older Office spaces acquire held only on the first original hold write.
