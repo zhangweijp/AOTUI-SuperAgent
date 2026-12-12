@@ -1065,6 +1065,8 @@ export interface GovernanceAgentHostState {
     recoveryBlocked: boolean;
     recoveryBlockReason?: string | null;
     revocationConverging: boolean;
+    /** 真时不提供普通 Resume；缺省保持旧 Host 显示行为。不是新的治理操作。 */
+    modelCutoverPending?: true;
   };
   appGrants: AgentAppGrantStatus[];
   lastCloseReport: CloseReportSummary | null;
