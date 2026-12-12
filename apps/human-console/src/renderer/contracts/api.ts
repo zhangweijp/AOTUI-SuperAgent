@@ -284,7 +284,7 @@ export interface ActiveTaskBrief {
   reviewerId: string;
   reviewerName: string;
   cancellationCleanupStatus: CancellationCleanupStatus | null;
-  deliveryStage: RootTaskDeliveryStage;
+  deliveryStage: RootTaskDeliveryStage | null;
   deliveryReceipt: HumanDeliveryReceipt | null;
   childCounts: TaskChildCounts;
   dueAt: IsoUtcString | null;

@@ -492,7 +492,7 @@ export const OverviewPage: React.FC<{ tenantId: string }> = ({ tenantId }) => {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate text-[13.5px] font-medium">{task.title}</span>
-                          {task.status === 'cancelled' ? (
+                          {task.status === 'cancelled' || task.deliveryStage === null ? (
                             <TaskStatusBadge
                               status={task.status}
                               cleanupStatus={task.cancellationCleanupStatus}
