@@ -307,6 +307,7 @@ export function officeViews(appId: string, calendarEnabled: boolean, actions: Ac
         ...renderSection('Conversations requiring attention', home.conversations, conversations.link,
           'Use search with scope=actionable and entity_types=[dm].'),
         ...renderSection('Tasks requiring action', home.tasks, tasks.link, 'Use search with scope=actionable and entity_types=[task].'),
+        ...(home.tasks.signals ? ['My task signals: ' + home.tasks.signals, ''] : []),
         ...(home.reminders && reminders ? renderSection('My due reminders', home.reminders, reminders.link,
           'Use search with scope=actionable and entity_types=[reminder].', reminderSources?.link) : []),
         ...(home.knowledge && knowledge ? renderSection('Knowledge requiring review or revision', home.knowledge, knowledge.link,

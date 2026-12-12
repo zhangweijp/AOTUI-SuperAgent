@@ -7,7 +7,7 @@ import { conversationView, emptyWindow, extendConversation, type ConversationWin
 import { employeePrincipal, HUMAN, OfficeError, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
 import { readKnowledge, visibleKnowledge, type KnowledgeView } from './knowledge.js';
 import { getDepartment, myRole, organizationDetail } from './organization.js';
-import { assertReference, deliveryReceipt, getConversation, getVisibleMessage, getTask, isTerminal,
+import { assertReference, deliveryReceipt, deliveryStage, getConversation, getVisibleMessage, getTask, isTerminal, visibleLinks,
   type ConversationRow, type MessageRow, type TaskRow } from './read-model.js';
 import { awaitsSubmission, observation, taskCommands, taskDetail } from './tasks.js';
 
@@ -52,19 +52,32 @@ function employeeItem(row: EmployeeRow): ResultItem {
   return { ref: ref('employee', row.employee_id), label: row.name, summary: teaser(row.profile) };
 }
 
-function readyTask(db: OfficeDb, actor: EmployeeRow, task: TaskRow): boolean {
-  if (task.cleanup_status === 'cleanup_pending' || task.parent_id !== null && getTask(db, task.tenant_id, task.parent_id).status === 'cancelled') {
-    return cancellationAction(db, task, employeePrincipal(actor.employee_id)) !== undefined ||
-      task.cleanup_status === 'cleanup_pending' && (task.assignee_id === actor.employee_id || task.reviewer_id === actor.employee_id);
-  }
-  if (!isTerminal(task) && task.held) return task.assignee_id === actor.employee_id || task.reviewer_id === actor.employee_id;
-  if (task.reviewer_id === actor.employee_id && task.status === 'pending_review') return true;
-  if (task.assignee_id === actor.employee_id && awaitsSubmission(task.status)) return true;
-  return task.reviewer_id === actor.employee_id && actor.role === 'chief' && task.origin_message_id !== null &&
-    isTerminal(task) && deliveryReceipt(db, task)?.status !== 'delivered';
+function deliverySignal(db: OfficeDb, actor: EmployeeRow, task: TaskRow) {
+  if (actor.role !== 'chief' || task.reviewer_id !== actor.employee_id || !task.origin_message_id ||
+      !isTerminal(task) || task.cleanup_status === 'cleanup_pending') return;
+  const stage = deliveryStage(task, deliveryReceipt(db, task));
+  if (stage === 'delivered') return;
+  if (stage === 'delivery_pending' || stage === 'delivery_unknown' ||
+      !visibleLinks(db, task.tenant_id, employeePrincipal(actor.employee_id), JSON.stringify([ref('message', task.origin_message_id)])).length)
+    return 'Check delivery';
+  return 'Deliver';
 }
 
-function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow, showActionCue = false): ResultItem {
+function taskSignal(db: OfficeDb, actor: EmployeeRow, task: TaskRow) {
+  const responsible = task.assignee_id === actor.employee_id || task.reviewer_id === actor.employee_id;
+  if (task.cleanup_status === 'cleanup_pending' || task.parent_id !== null && getTask(db, task.tenant_id, task.parent_id).status === 'cancelled') {
+    if (cancellationAction(db, task, employeePrincipal(actor.employee_id))) return 'Cleanup action';
+    if (task.cleanup_status === 'cleanup_pending' && responsible) return 'Cleanup waiting';
+    return;
+  }
+  if (!isTerminal(task) && task.held) return responsible ? 'On hold' : undefined;
+  if (task.reviewer_id === actor.employee_id && task.status === 'pending_review') return 'Review';
+  if (task.assignee_id === actor.employee_id && awaitsSubmission(task.status))
+    return task.status === 'revision_requested' ? 'Revise' : 'Submit';
+  return deliverySignal(db, actor, task);
+}
+
+function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow & { signal?: string }, showActionCue = false): ResultItem {
   const canReview = showActionCue && task.status === 'pending_review' && taskCommands(db, actor, task).includes('review_work');
   const needsRevision = showActionCue && task.status === 'revision_requested' && taskCommands(db, actor, task).includes('submit_work');
   const submission = canReview ? db.get<{ subVersion: number; submitter: string }>(`
@@ -72,25 +85,30 @@ function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow, showActionCue
     JOIN employees e ON e.tenant_id = s.tenant_id AND e.employee_id = s.submitter_id
     WHERE s.tenant_id = ? AND s.task_id = ? AND s.submission_id = ? AND s.req_version = ?
   `, task.tenant_id, task.task_id, task.latest_submission_id, task.req_version) : undefined;
-  const needsDelivery = actor.role === 'chief' && task.reviewer_id === actor.employee_id && task.origin_message_id &&
-    isTerminal(task) && task.cleanup_status !== 'cleanup_pending' && deliveryReceipt(db, task)?.status !== 'delivered';
+  const signal = task.signal ?? deliverySignal(db, actor, task);
   return { ref: ref('task', task.task_id), label: task.title, summary: [
-    ...(!isTerminal(task) && task.held ? ['On hold · coordinate before resuming this task'] : []),
+    ...(!isTerminal(task) && task.held && signal !== 'Cleanup action' ? ['On hold · coordinate before resuming this task'] : []),
     task.status.replaceAll('_', ' '), 'requirements v' + task.req_version,
     submission ? 'Your review: submission v' + submission.subVersion + ' by ' + submission.submitter.replace(/\s+/g, ' ') +
       '. Open with `Home.open_detail`.' : db.employee(task.tenant_id, task.assignee_id, false).name,
     ...(task.cleanup_status === 'cleanup_pending' ? ['cleanup pending'] : []),
     ...(needsRevision ? ['Your revision: open with `Home.open_detail` and use the latest review feedback.'] : []),
-    ...(needsDelivery ? ['formal delivery requires attention. Open with `Home.open_detail` and follow the Original Owner message link.'] : []),
+    ...(signal === 'Cleanup action' ? ['Your cleanup action: open with `Home.open_detail` to check your current responsibility.'] : []),
+    ...(signal === 'Cleanup waiting' ? ['No cleanup action assigned to you now.'] : []),
+    ...(signal === 'Check delivery' ? ['Check the original delivery status; do not resend.'] : []),
+    ...(signal === 'Deliver' ? ['formal delivery requires attention. Open with `Home.open_detail` and follow the Original Owner message link.'] : []),
   ].join(' · ') };
 }
 
-function actionableTasks(db: OfficeDb, actor: EmployeeRow): TaskRow[] {
+function actionableTasks(db: OfficeDb, actor: EmployeeRow) {
   return db.all<TaskRow>(`SELECT t.* FROM tasks t WHERE t.tenant_id = ? AND
     (t.assignee_id = ? OR t.reviewer_id = ? OR EXISTS (SELECT 1 FROM cleanup_grants g
       WHERE g.tenant_id = t.tenant_id AND g.task_id = t.task_id AND g.substitute = ? AND g.revoked_at IS NULL))
     ORDER BY t.updated_at DESC, t.task_id`, actor.tenant_id, actor.employee_id, actor.employee_id, employeePrincipal(actor.employee_id))
-    .filter(task => readyTask(db, actor, task));
+    .flatMap(task => {
+      const signal = taskSignal(db, actor, task);
+      return signal ? [{ ...task, signal }] : [];
+    });
 }
 
 interface DmReadRow extends ConversationRow { unread: number; last_read: number }
@@ -164,6 +182,10 @@ function home(db: OfficeDb, actor: EmployeeRow, counts: ReturnType<typeof delega
   const dmRows = actorConversations(db, actor);
   const priority = priorities(db, actor);
   const taskRows = priorityFirst(actionableTasks(db, actor), priority, row => row.task_id);
+  const signals = new Map<string, number>();
+  if (actor.role !== 'executor') {
+    for (const { signal } of taskRows) signals.set(signal, (signals.get(signal) ?? 0) + 1);
+  }
   const conversations = priorityFirst(dmRows.filter(dm => dm.unread > 0 || priority.has(dm.conversation_id))
     .map(row => dmItem(db, actor, row)), priority, item => item.ref.id);
   const delegated = db.all<TaskRow>(`SELECT t.* FROM tasks t WHERE ${openDelegations}
@@ -188,7 +210,8 @@ function home(db: OfficeDb, actor: EmployeeRow, counts: ReturnType<typeof delega
     ...(reminders ? { reminders: { items: reminders.slice(0, 5).map(reminderItem), total: reminders.length } } : {}),
     ...(knowledge ? { knowledge: { items: knowledge.slice(0, 5).map(knowledgeItem), total: knowledge.length } } : {}),
     actorName: actor.name, role: actor.role,
-    tasks: { items: taskRows.slice(0, 5).map(row => taskItem(db, actor, row, true)), total: taskRows.length },
+    tasks: { items: taskRows.slice(0, 5).map(row => taskItem(db, actor, row, true)), total: taskRows.length,
+      ...(signals.size && { signals: [...signals].map(([label, n]) => label + ': ' + n).join(' · ') }) },
     conversations: { items: conversations.slice(0, 5), total: conversations.length },
     delegated: { items: delegated.map(row => taskItem(db, actor, row)), total: delegatedTotal },
     directory: { items: directory.slice(0, 5), total: directory.length },
