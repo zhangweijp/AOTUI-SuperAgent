@@ -1,4 +1,4 @@
-import { companySummary, createCompanies, hasOfficeGrant, now } from './companies.mjs';
+import { companySummary, createCompanies, hasOfficeGrant, now, staffInstructions } from './companies.mjs';
 import { apiError } from './http.mjs';
 import { publicProfile } from '../model/profiles.mjs';
 import { prepareHandoff, readHandoffSource } from '../model/handoff.mjs';
@@ -137,6 +137,17 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
   }
   const supportsEditPositionBrief=office && Object.hasOwn(office,'editPositionBrief') &&
     typeof office.editPositionBrief==='function' && typeof scheduler?.withQuiescentAgent==='function';
+  const supportsRouterHandoff=office && ['readRouterHandoff','confirmRouterHandoff'].every(method=>
+    Object.hasOwn(office,method) && typeof office[method]==='function') &&
+    typeof store?.routerHandoffReady==='function' && typeof scheduler?.withQuiescentAgent==='function' &&
+    typeof scheduler.syncRouterPosition==='function' && typeof scheduler.isChangingPosition==='function';
+  function requireRouterHandoff(tenantId) {
+    system.company(tenantId);
+    if (!supportsRouterHandoff) throw apiError('NOT_FOUND','当前服务不支持主管交接。');
+  }
+  function checkPositionLock(agentId) {
+    if (scheduler.isChangingPosition?.(agentId)) throw apiError('CONFLICT','该员工正在确认岗位变动，稍后请核对当前状态。');
+  }
   const supportsExecutorTransfer=office && Object.hasOwn(office,'transferExecutor') &&
     typeof office.transferExecutor==='function' && typeof scheduler?.withQuiescentAgent==='function';
   const supportsCompanyKnowledgeRelease=office && ['listOwnerPublishedKnowledge','readOwnerPublishedKnowledge','publishCompanyKnowledge']
@@ -205,6 +216,7 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
         supportsStaffingMemoryOptOut: true,
         ...(supportsCompanyKnowledgeRelease && {supportsCompanyKnowledgeRelease:true}),
         ...(supportsExecutorTransfer && {supportsExecutorTransfer:true}),
+        ...(supportsRouterHandoff && {supportsRouterHandoff:true}),
         ...(system.supportsStaffingPositionBrief && {supportsStaffingPositionBrief:true}), chief: employees.find(e => e.role === 'chief' && e.employmentStatus === 'active') ?? null,
         departments: org.departments.map(d => { const members = employees.filter(e => e.departmentId === d.departmentId);
           const router = members.find(e => e.role === 'department_router' && e.employmentStatus === 'active') ?? null;
@@ -278,6 +290,39 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       events.invalidate(tenantId,['organization']);
       return result;
     },
+    readRouterHandoff({tenantId,taskId}) {
+      requireRouterHandoff(tenantId);
+      return officeCall('readRouterHandoff',tenantId,taskId);
+    },
+    async confirmRouterHandoff({tenantId,taskId},_q,body) {
+      requireRouterHandoff(tenantId);
+      const ids=['departmentId','submissionId','outgoingEmployeeId','incomingEmployeeId'];
+      const versions=['taskRevision','documentVersion','outgoingRevision','incomingRevision'];
+      if (Object.keys(body).some(k=>!['operationKey',...ids,...versions].includes(k)) ||
+          ids.some(k=>typeof body[k]!=='string' || !body[k] || body[k].trim()!==body[k] || body[k].length>200 || /[\x00-\x1f]/.test(body[k])) ||
+          versions.some(k=>!Number.isSafeInteger(body[k]) || body[k]<1) || body.incomingEmployeeId===body.outgoingEmployeeId)
+        throw apiError('VALIDATION_ERROR','请核对原任、接任者及已验收的交接版本。');
+      const org=await office.readOrganization(tenantId);
+      const pair=[body.outgoingEmployeeId,body.incomingEmployeeId].map(id=>org.employees.find(e=>e.active&&e.employeeId===id));
+      const chief=org.employees.find(e=>e.active&&e.role==='chief');
+      if (!chief || pair.some(e=>!e)) throw apiError('NOT_FOUND','当前任职关系不可用。');
+      const result=await scheduler.withQuiescentAgent(pair[0].agentId,first=>
+        scheduler.withQuiescentAgent(pair[1].agentId,async second=>{
+          const agents=pair.map(e=>store.getAgent(e.agentId));
+          const ready=first && second && hasOfficeGrant(store,chief.agentId) && agents.every((agent,i)=>
+            agent?.tenantId===tenantId && staffInstructions(agent,pair[i].role) && hasOfficeGrant(store,agent.agentId) &&
+            store.routerHandoffReady(tenantId,agent.agentId) && store.listPendingCrashFacts(agent.agentId,1).length===0);
+          // Even while busy, Office may return an already applied receipt. It cannot apply a new change.
+          const receipt=await officeCall('confirmRouterHandoff',tenantId,{taskId,...body},ready);
+          if (ready) {
+            try {await Promise.all(agents.map(agent=>scheduler.syncRouterPosition(agent)));}
+            catch {throw apiError('STORAGE_UNAVAILABLE','岗位确认后尚未核实独立会话，请按原参数核对回执。');}
+          }
+          return receipt;
+        }));
+      events.invalidate(tenantId,['overview','organization','tasks','governance_host']);
+      return result;
+    },
     async transferExecutor({tenantId,employeeId}, _q, body) {
       system.company(tenantId);
       if (!supportsExecutorTransfer) throw apiError('NOT_FOUND','Employee transfer unavailable.');
@@ -312,6 +357,7 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const org=await office.readOrganization(tenantId);
       const member=org.employees.find(row=>row.active&&row.employeeId===employeeId);
       if(!member) throw apiError('NOT_FOUND','Employee unavailable.');
+      checkPositionLock(member.agentId);
       const result=store.setInitialEmployeeModel({tenantId,agentId:member.agentId,operationKey,modelProfileId,
         expectedControlRevision,expectedProfileRevision},profile=>vault.available(profile.credentialRef));
       events.invalidate(tenantId,['overview','organization','governance_host']);
@@ -326,6 +372,7 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
       const org = await office.readOrganization(tenantId);
       const employee = org.employees.find(e => e.agentId === body.agentId);
       if (!employee) throw apiError('NOT_FOUND', 'Employee unavailable.');
+      checkPositionLock(employee.agentId);
       store.setControl({ ...body, tenantId });
       await scheduler.control(employee, body);
       events.invalidate(tenantId, ['overview','organization','governance_host']);

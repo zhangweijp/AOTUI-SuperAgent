@@ -14,6 +14,15 @@ const roles = [
     work: '你是执行员工。阅读最新任务、获准材料和审核反馈，自主选择合法工具和做法。复核重要结论并附逐项可查的出处；证据不足时明确告诉主管缺什么，不能借任务读取未授权的私聊。在同一任务按当前版本提交成果或修订。' },
 ];
 
+// Only the original product roles may be exchanged; never promote editable Office text to System.
+export function staffInstructions(agent,role) {
+  const staff=roles.filter(r=>r.role!=='chief');
+  const selected=staff.find(r=>r.role===role);
+  const instructions=r=>sharedInstructions+'\n\n'+r.work;
+  if (selected && staff.some(r=>agent.instructions===instructions(r) || agent.instructions===r.legacyInstructions))
+    return instructions(selected);
+}
+
 export const now = () => new Date().toISOString();
 
 function textField(value, label, max = 512, required = true) {

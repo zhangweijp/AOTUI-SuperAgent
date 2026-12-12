@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { staffInstructions } from '../human-api/companies.mjs';
 import { productApplications } from './product-applications.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { bindRuntimeJournal } from './runtime-journal.mjs';
@@ -128,6 +129,16 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     scopedChanges.add(agentId);
     try {return await apply(true);}
     finally {scopedChanges.delete(agentId);wake();}
+  }
+  const hasRouterPosition=office && Object.hasOwn(office,'readRouterPosition') &&
+    typeof office.readRouterPosition==='function' && typeof store.adoptRouterPosition==='function';
+  async function syncRouterPosition(agent) {
+    const {tenantId,agentId}=agent;
+    const position=await office.readRouterPosition(tenantId,agentId);
+    const instructions=position===null ? agent.instructions : staffInstructions(agent,position?.role);
+    if (position!==null && !instructions) throw blocked('OFFICE_POSITION_UNAVAILABLE','无法核对主管交接后的岗位指令。');
+    const revision=store.adoptRouterPosition(tenantId,agentId,position);
+    return {...agent,instructions,controlRevision:revision ?? agent.controlRevision};
   }
   function current(pack) {
     if (stopped || journalBlock || scopedChanges.has(pack.agent.agentId) || pack.sealed || packs.get(pack.agent.agentId) !== pack) return false;
@@ -645,6 +656,10 @@ export function createScheduler({ store, office, vault, events, root, applicatio
     pack.driver.start();
   }
   async function activate(pack) {
+    if (hasRouterPosition) {
+      pack.agent=await syncRouterPosition(pack.agent);
+      check(pack);
+    }
     const {agent} = pack;
     if (!store.reserveRecoveryActivation(agent.agentId,pack.activationId).permitted) throw blocked('HOST_RECOVERY_BLOCKED','Previous recovery work needs inspection.');
     const api = await platform();
@@ -874,6 +889,7 @@ export function createScheduler({ store, office, vault, events, root, applicatio
       pendingAttentionCount:pending,associatedTasks:[],asOf:new Date().toISOString()};
   }
   return {wake,activity,modelCutoverQuiescent,withQuiescentAgent,supportsIsolatedModelValidation:!freeModelsOnly,
+    ...(hasRouterPosition && {syncRouterPosition,isChangingPosition:agentId=>scopedChanges.has(agentId)}),
     async start() { if (!stopped && !pulse) {pulse = setInterval(wake,1000); pulse.unref(); wake();} },
     capacity:() => ({maxConcurrentRuns,activeRuns:permits.size,queuedRuns:queue.size,maxWorkers,
       activeWorkers:[...packs.values()].reduce((n,p) => n+(p.desktop?.listApps().filter(a => a.status !== 'registered').length ?? 0),0),
