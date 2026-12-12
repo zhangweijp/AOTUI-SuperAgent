@@ -28,6 +28,7 @@ import { createAttentionRequestId, openHostFromParent, provisionHostSpace } from
 
 const entry = fileURLToPath(import.meta.url);
 const marker = 'host-storage-test';
+const switchProof = (source, target) => hashValue([source.profileId,source.revision,target.profileId,target.revision]);
 
 async function runChild() {
   process.once('disconnect', () => process.exit(0));
@@ -42,6 +43,9 @@ async function runChild() {
         switch (method) {
           case 'duplicateOpen':
             await openHostFromParent();
+            break;
+          case 'stageModelSwitch':
+            result = store.stageModelSwitch(args[0], args[1]===false ? ()=>{throw new Error('Proof unavailable.');} : switchProof);
             break;
           case 'startActualWorker': {
             const reservation = store.beginResource(args[0]);
@@ -214,6 +218,24 @@ if (!isMainThread) {
   });
   const partsFor = (ops) =>
     ops.map((op) => ({ type: 'tool-call', toolCallId: op.toolCallId, toolName: op.publicToolName, input: {} }));
+  const targetProfile = {...profile,operationKey:'model-b-create',profileId:'model-b',modelId:'test-model-b'};
+  const modelSelection = {tenantId:definition.tenantId,agentId:definition.agentId,employeeId:'employee',
+    operationKey:'switch-b',expectedControlRevision:1,expectedSwitchRevision:0,currentProfileId:profile.profileId,
+    currentProfileRevision:1,modelProfileId:targetProfile.profileId,expectedProfileRevision:1};
+  const switchAttempt = (session,requestId,attentionIds=[],extra={}) => ({
+    agentId:session.agentId,sessionId:session.sessionId,requestId,runId:requestId+'-run',permitId:requestId+'-permit',
+    purpose:'business',mode:'normal',attemptOrdinal:1,inputDigest:requestId+'-digest',inputBytes:128,controlRevision:1,
+    profileRevision:1,publicationSeq:session.publicationSeq,checkpointId:session.activeCheckpointId,attentionIds,...extra,
+  });
+  const acceptSwitchAttempt = (h,req,fields={}) => h.call('recordAcceptedResponse',{
+    requestId:req.requestId,attemptOrdinal:req.attemptOrdinal,inputDigest:req.inputDigest,
+    finishReason:'stop',parts:[{type:'text',text:'Settled.'}],...fields,
+  });
+  const settleSwitchAttempt = (h,req,kind='normal-final') => h.call('recordRunSettlement',{
+    agentId:req.agentId,runId:req.runId,permitId:req.permitId,kind,
+    attempts:[{attempt:{...req,requestCorrelation:req.requestId,run:{runId:req.runId,permitId:req.permitId}},
+      transport:'attempted',acceptance:'committed'}],committedBatchRefs:[req.requestId],
+  });
   const code = (expected) => (error) => error.code === expected;
   const probe = (path) => {
     const p = fork(entry, ['probe', path], {
@@ -643,6 +665,136 @@ if (!isMainThread) {
     await h.stop();const after=await open(t,root);
     assert.deepEqual(await after.call('listRuntimeReceiptIssues',b.agentId),[block]);
     assert.equal((await after.call('getAgent',b.agentId)).recoveryBlockReason,'LATE_RECEIPT_UNBOUND');
+    await after.clean();
+  });
+
+  test('staging waits for the original retry, Tool result, A follow-up and H; only the first real B attempt applies', async t=>{
+    const {root}=temp(t), h=await open(t,root), b=await seed(h);
+    const target=await h.call('putModelProfile',targetProfile);
+    await h.call('ensureAgentBinding',{...definition,agentId:'peer',desktopId:'peer-desktop'});
+    const originalSession=await h.call('getSession',b.agentId);
+    const first=await h.call('acceptAttention',...notice(b,Date.now(),'first'));
+    const next=await h.call('acceptAttention',...notice(b,Date.now(),'next'));
+    const a=switchAttempt(originalSession,'a',[first.attentionId]);
+    await h.call('armModelAttempt',a);
+    const receipt={status:'pending',modelProfileId:target.profileId};
+    assert.deepEqual(await h.call('stageModelSwitch',modelSelection),receipt);
+    assert.equal((await h.call('getAgent',b.agentId)).controlRevision,1);
+    const decision=await h.call('getModelSwitch',b.agentId);
+    const proof={operationKey:decision.operationKey,proofDigest:decision.proofDigest,allowedResourceRunIds:[]};
+    await assert.rejects(h.call('armModelAttempt',switchAttempt(originalSession,'too-early',[next.attentionId],{modelSwitch:proof})),code('HOST_CONFLICT'));
+    const retry={...a,attemptOrdinal:2,inputDigest:'a-retry'};
+    await h.call('armModelAttempt',retry);
+    const ops=[scopedOp('example',b)];
+    const [op]=(await acceptSwitchAttempt(h,retry,{finishReason:'tool-calls',parts:partsFor(ops),operations:ops,
+      coveredAttentionIds:[first.attentionId]})).operations;
+    assert.equal(await h.call('modelSwitchReady',b.agentId),false);
+    await h.call('armOperation',{operationId:op.operationId});
+    const f=await h.call('recordOperationFact',{operationId:op.operationId,factId:'original-result',status:'succeeded',
+      source:'runtime',result:{ok:true}});
+    const part={type:'tool-result',toolCallId:op.toolCallId,toolName:op.publicToolName,output:{type:'json',value:{ok:true}}};
+    const delivery=await h.call('recordToolDelivery',{operationId:op.operationId,executionRecordRef:f.recordRef,part});
+    await h.call('publishInteraction',{requestId:a.requestId,toolResults:[part],deliveryRecordRefs:[delivery.recordRef]});
+    await settleSwitchAttempt(h,retry,'tool-round');
+    assert.equal(await h.call('modelSwitchReady',b.agentId),false);
+    const followup=switchAttempt(await h.call('getSession',b.agentId),'a-followup');
+    await h.call('armModelAttempt',followup);
+    assert.equal((await h.call('getModelRequest',followup.requestId)).modelProfileId,profile.profileId);
+    await acceptSwitchAttempt(h,followup);
+    assert.equal(await h.call('modelSwitchReady',b.agentId),false);
+    await settleSwitchAttempt(h,followup);
+    assert.equal(await h.call('modelSwitchReady',b.agentId),true);
+
+    const session=await h.call('getSession',b.agentId), nextRequest=switchAttempt(session,'b',[next.attentionId]);
+    assert.equal(session.sessionId,originalSession.sessionId);
+    await assert.rejects(h.call('armModelAttempt',nextRequest),code('HOST_MODEL_SWITCH_PENDING'));
+    const worker=await h.call('beginResource',{...b,ownership:'in_process_worker'});
+    await h.call('bindResourceInstance',{resourceRunId:worker.resourceRunId,runtimeInstanceId:'b-instance'});
+    await assert.rejects(h.call('armModelAttempt',{...nextRequest,modelSwitch:proof}),code('HOST_CONFLICT'));
+    proof.allowedResourceRunIds=[worker.resourceRunId];
+    // Even a failure after the switch write rolls back the profile, receipt and C together.
+    await assert.rejects(h.call('armModelAttempt',{...nextRequest,attentionIds:['unknown-candidate'],modelSwitch:proof}),code('HOST_CONFLICT'));
+    assert.equal((await h.call('getAgent',b.agentId)).modelProfileId,profile.profileId);
+    assert.equal((await h.call('getModelSwitch',b.agentId)).status,'pending');
+    assert.equal(await h.call('getModelRequest',nextRequest.requestId),null);
+    assert.equal((await h.call('listPendingAttention',b.agentId))[0].attempts,0);
+    const c=await h.call('armModelAttempt',{...nextRequest,modelSwitch:proof});
+    assert.equal(c.controlRevision,2);
+    const bRequest=await h.call('getModelRequest',nextRequest.requestId);
+    assert.deepEqual([bRequest.modelProfileId,bRequest.controlRevision,bRequest.sessionId],[target.profileId,2,originalSession.sessionId]);
+    assert.equal((await h.call('getAgent','peer')).modelProfileId,profile.profileId);
+    assert.equal((await h.call('getInstallation',b.agentId,b.installationId)).grantId,b.grantId);
+    assert.equal((await h.call('getModelSwitch',b.agentId)).status,'applied');
+    assert.deepEqual(await h.call('stageModelSwitch',modelSelection,false),receipt);
+    await assert.rejects(h.call('armModelAttempt',{...nextRequest,modelSwitch:proof}),code('HOST_CONFLICT'));
+    const bRetry={...nextRequest,controlRevision:c.controlRevision,attemptOrdinal:2,inputDigest:'b-retry'};
+    await h.call('armModelAttempt',bRetry);
+    await acceptSwitchAttempt(h,bRetry,{coveredAttentionIds:[next.attentionId]});
+    await settleSwitchAttempt(h,bRetry);
+    assert.deepEqual((await h.call('listInteractionHistory',b.agentId)).map(unit=>unit.requestId),['a','a-followup','b']);
+    assert.equal((await h.call('listPendingAttention',b.agentId)).length,0);
+    await h.call('recordResourceClose',{resourceRunId:worker.resourceRunId,runtimeInstanceId:'b-instance',report:{resourcesReleased:true}});
+    await h.clean();
+  });
+
+  test('selection compare-and-swap, restart, changed profile/grant evidence and explicit cancellation preserve original attention', async t=>{
+    const {root}=temp(t), h=await open(t,root), b=await seed(h);
+    await h.call('putModelProfile',targetProfile);
+    assert.deepEqual(await h.call('modelSwitchState',b.tenantId,b.agentId),{status:'available',controlRevision:1,
+      switchRevision:0,currentProfileId:profile.profileId,currentProfileRevision:1});
+    assert.equal(await h.call('modelSwitchState','other-tenant',b.agentId),null);
+    await assert.rejects(h.call('stageModelSwitch',{...modelSelection,tenantId:'other-tenant'}),code('HOST_NOT_FOUND'));
+    await assert.rejects(h.call('stageModelSwitch',modelSelection,false),code('HOST_CONFLICT'));
+    await h.call('stageModelSwitch',modelSelection);
+    await assert.rejects(h.call('stageModelSwitch',{...modelSelection,expectedProfileRevision:2}),code('HOST_CONFLICT'));
+    await assert.rejects(h.call('stageModelSwitch',{...modelSelection,operationKey:'other-stale-key'}),code('HOST_CONFLICT'));
+    const attention=await h.call('acceptAttention',...notice(b,Date.now(),'next'));
+    await h.clean();
+
+    const after=await open(t,root), first=await after.call('getModelSwitch',b.agentId);
+    assert.equal(first.status,'pending');
+    const edited=await after.call('putModelProfile',{...targetProfile,operationKey:'edit-target',modelId:'different-b'});
+    assert.equal((await after.call('getModelSwitch',b.agentId)).status,'blocked');
+    const publicState=await after.call('modelSwitchState',b.tenantId,b.agentId);
+    assert.equal(publicState.status,'blocked');
+    assert.match(publicState.reason,/模型配置已变化/);
+    assert.equal(Object.hasOwn(publicState,'proofDigest'),false);
+    assert.equal(await after.call('blockModelSwitch',b.agentId,first.operationKey,'目标模型不符合要求。'),true);
+    const retry={...modelSelection,operationKey:'replace-b',expectedSwitchRevision:1,expectedProfileRevision:edited.revision};
+    await after.call('stageModelSwitch',retry);
+    assert.equal(await after.call('blockModelSwitch',b.agentId,first.operationKey,'迟到的检查。'),false);
+    const session=await after.call('getSession',b.agentId), next=switchAttempt(session,'next',[attention.attentionId]);
+    await assert.rejects(after.call('armModelAttempt',{...next,modelSwitch:{operationKey:first.operationKey,
+      proofDigest:first.proofDigest,allowedResourceRunIds:[]}}),code('HOST_CONFLICT'));
+    await after.call('ensureAgentBinding',{...definition,installationId:'second-app',appDefinitionId:'test.extra'});
+    assert.match((await after.call('getModelSwitch',b.agentId)).reason,/授权已变化/);
+    await assert.rejects(after.call('armModelAttempt',next),code('HOST_MODEL_SWITCH_PENDING'));
+    assert.equal((await after.call('listPendingAttention',b.agentId))[0].attempts,0);
+    assert.deepEqual(await after.call('stageModelSwitch',{...modelSelection,operationKey:'keep-a',expectedSwitchRevision:2,
+      modelProfileId:profile.profileId},false),{status:'available',modelProfileId:profile.profileId});
+    assert.equal((await after.call('modelSwitchState',b.tenantId,b.agentId)).switchRevision,3);
+    await after.call('armModelAttempt',next);
+    await acceptSwitchAttempt(after,next,{coveredAttentionIds:[attention.attentionId]});
+    await settleSwitchAttempt(after,next);
+    assert.equal((await after.call('getModelRequest',next.requestId)).modelProfileId,profile.profileId);
+    await after.clean();
+  });
+
+  test('proved predecessor exit does not strand a staged switch after a published A final without H', async t=>{
+    const {root}=temp(t), h=await open(t,root), b=await seed(h);
+    await h.call('putModelProfile',targetProfile);
+    const session=await h.call('getSession',b.agentId), a=switchAttempt(session,'a-final');
+    await h.call('armModelAttempt',a);
+    await h.call('stageModelSwitch',modelSelection);
+    await acceptSwitchAttempt(h,a);
+    assert.equal(await h.call('modelSwitchReady',b.agentId),false);
+    await h.stop();
+    const after=await open(t,root);
+    assert.equal(await after.call('modelSwitchReady',b.agentId),true);
+    const decision=await after.call('getModelSwitch',b.agentId);
+    assert.equal(decision.status,'pending');
+    assert.equal((await after.call('getSession',b.agentId)).sessionId,session.sessionId);
+    assert.deepEqual((await after.call('listInteractionHistory',b.agentId)).map(unit=>unit.requestId),['a-final']);
     await after.clean();
   });
 
