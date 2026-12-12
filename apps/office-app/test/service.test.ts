@@ -434,12 +434,41 @@ describe('Office service consumer', () => {
     expect(teammate.details).toMatchObject([{ kind: 'task', canDeliver: false }]);
 
     // Neither the Owner's 24-row preview nor the employee's last 100 records bound current duties.
+    const newerRoots: string[] = [];
     for (let i = 0; i < 100; i++) {
-      expect((await asChief('execute', { kind: 'create_task', input: {
+      const created = await asChief<Observation>('execute', { kind: 'create_task', input: {
         operationKey: 'newer-' + i, title: 'Newer ' + i, brief: 'Check supporting records.',
         assignee: { entity_type: 'employee', id: 'router' }, internalOnly: true,
-      } })).ok).toBe(true);
+      } });
+      expect(created.ok).toBe(true);
+      newerRoots.push(created.result!.taskId);
     }
+    await office.configureInstallation({ ...chief, employeeId: 'executor', agentId: 'agent-e',
+      installationId: 'office-e', grantId: 'grant-e' });
+    expect(await asRouter('execute', { kind: 'create_task', input: { operationKey: 'pagination-child',
+      title: 'Not a root', brief: 'Check one record.', parentTask: { entity_type: 'task', id: newerRoots[0] },
+      assignee: { entity_type: 'employee', id: 'executor' },
+    } })).toMatchObject({ ok: true });
+
+    const query = { rootOnly: true, limit: 100 };
+    const first = await office.listTasks('test', query);
+    const firstIds = first.items.map(task => task.taskId);
+    expect(firstIds).toHaveLength(100);
+    expect(new Set(firstIds)).toEqual(new Set(newerRoots));
+    expect(first).toMatchObject({ hasMore: true, nextCursor: expect.any(String) });
+    const cursor = first.nextCursor!;
+    const second = await office.listTasks('test', { ...query, cursor });
+    const secondIds = second.items.map(task => task.taskId);
+    expect(secondIds.sort()).toEqual([normal.ref.id, unresolved.ref.id].sort());
+    expect(second).toMatchObject({ hasMore: false, nextCursor: null });
+    expect(new Set([...firstIds, ...secondIds]).size).toBe(102);
+    for (const filter of [{ status: 'accepted' as const }, { rootOnly: false }]) {
+      await expect(office.listTasks('test', { ...query, ...filter, cursor })).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
+    }
+    await office.provisionTenant({ ...seed, tenant: { ...seed.tenant, tenantId: 'other' },
+      employees: seed.employees.map(employee => ({ ...employee, agentId: 'other-' + employee.agentId })) });
+    await expect(office.listTasks('other', { ...query, cursor })).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
+
     const work = await office.getEmployeeWork('test', chief.employeeId);
     expect(work.tasks.asReviewer).toHaveLength(100);
     expect(work.tasks.asReviewer.map(item => item.taskId)).not.toContain(unresolved.ref.id);
