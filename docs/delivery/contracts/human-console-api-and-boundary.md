@@ -949,6 +949,11 @@ Tenant 取当前受信路径，主体只取已认证本机 Owner；跨租户、�
 - `POST .../organization/employees/:employeeId/model-cutover/restore` 原参 `{operationKey,expectedControlRevision}`。只有当原接收配置、原会话、授予且后继未发都可证，才能显式恢复到原会话与精确原配置，仍暂停；回执 status 为 `restored`，不自动发新请求。两路原操作只读重放均不重新变更，不接受客户端声称的静默、受权或授权来源。
 - `POST .../organization/employees/:employeeId/model-cutover/validate` 仅在真实 Host 明确 `modelCutover.canValidate === true` 且目标版本仍精确、兼容的纯文本传输可验证时接受。输入 `{operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision,content}`，其中 content 是 Owner 此次手动明确交给已选收件方的一段新文本，非空、最多 2048 UTF-8 字节、不含 NUL。回执 `{agentId,modelProfileId,controlRevision,status:"queued"}` 不提升控制版本，也不是实际已发；真正状态从员工详情读回，`validation.status` 分为 queued、sent-unconfirmed、answered、not-sent、rejected，只有实际接纳纯文本响应才返回 text。浏览器不持久化新正文、不自动重发；失联只核对已存事实。实际发送准入之后不能再用原恢复入口。该单次验证不恢复员工运行，不启用旧 Session、Office、Memory、App、Tool 或自动回放。
 
+**只读单任务交接（H03 §9.3）。** `profile.modelCutover` 可给 `canHandoff:true,targetProfileRevision` 和独立 `handoff?:{status,text?}`（同验证状态词，不能混用两次结果）。只在当前明确可用时显示操作；已用的普通隔离验证只有确已回答且结算后才能继续。下列路径相对员工的 `model-cutover`：
+- `GET /handoff/source/:taskId`：从现有 asAssignee/asReviewer 选择一个合格任务。返回 `{taskId,revision,reqVersion,brief,evidence:[{taskId,revision,reqVersion,brief}]}`，仅本机展示。不能把整个来源对象提交或当作许可。
+- `POST /handoff/preview`：输入 `{operationKey,expectedControlRevision,modelProfileId,expectedProfileRevision,task,evidence?}`。task 和可选的单条 evidence 各为 `{taskId,revision,reqVersion,excerpt}`；excerpt 为对应当前 brief 非空连续原文，单段至多 4096 UTF-8 字节。只读、不排队；返回 `{approval,target:{profileId,configurationRevision,providerId,baseURL,modelId},system,content,budget:{estimated,inputLimit,outputReserved,contextWindow}}`。Owner 核对确切收件方和两段完整出站文本（含版本和选定片段）；未知上限、超限或过期均不出站。approval 为当前 Host 绑定原数据、目标、预算和身份的预览凭据，不是业务权限。
+- `POST /handoff`：Owner 确认后，以上同一选择再带 approval 和本次 operationKey；只返回验证同形的 queued 回执。失联只通过详情读取 handoff 状态，不重新提交。内容与预览不存浏览器，修改任一选项须重新预览；只有实际接纳建议才在 handoff.text 返回。拒绝保持原权限/业务事实不变；不开放 Resume。
+
 **Owner 更正显示名称。** 仅 `OrganizationSnapshot.canRenameOrganization === true` 且目标有当前 revision 时显示入口，缺能力的旧 Host 没有写入口。仍用原部门/员工 ID；名称为去首尾空白后非空且至多 200 UTF‑8 字节的合法文本，不能带 ASCII 控制字节。这不是普通资料写入。Owner、作用域、版本与重放规则同上；刷新当前名称，不以旧回执显示旧名称。
 
 ```ts
