@@ -67,9 +67,14 @@ test('the product desktop isolates a used model change across reboot and only th
     await start();
     const oldInput={operationKey:'old',providerId:'compatible',modelId:'old-model',
       baseURL:'http://127.0.0.1:'+model.server.address().port+'/v1',apiKey:'old-synthetic-only'};
-    const {profile:original}=await api('system/model-profiles',oldInput);
+    const {profile:unusedProfile}=await api('system/model-profiles',oldInput);
     const {profile:target}=await api('system/model-profiles',{operationKey:'target',providerId:'compatible',modelId:'new-model',
       baseURL:'http://127.0.0.1:'+separate.address().port+'/v1',apiKey:'new-synthetic-only'});
+    const unusedEdit={...oldInput,profileId:unusedProfile.profileId,operationKey:'edit-before-use',baseURL:target.baseURL,modelId:'unused-draft'};
+    const {profile:unused}=await api('system/model-profiles',unusedEdit);
+    assert.equal(unused.baseURL,target.baseURL);
+    assert.equal(unused.configurationRevision,unusedProfile.configurationRevision+1);
+    const {profile:original}=await api('system/model-profiles',{...oldInput,profileId:unusedProfile.profileId,operationKey:'choose-original-before-use'});
     const seed={operationKey:'company',name:'Cutover synthetic',overview:'No production data.',
       modelProfileId:original.profileId,employeeNames:{chief:'Chief',router:'Router',executor:'Executor'}};
     const company=await api('companies',seed), other=await api('companies',{...seed,operationKey:'other-company'});
@@ -85,8 +90,14 @@ test('the product desktop isolates a used model change across reboot and only th
     await api('tenants/'+other.tenantId+'/'+employee+'/model-cutover',attempt,404);
     await api(route,{...attempt,expectedControlRevision:1},409);
 
+    const vault=join(root,'model-credentials');
     await api(path+'chief/messages',{operationKey:'old-intake',content:oldCase});
     await model.chief.demand('Owner');
+    const routeInput={...oldInput,profileId:original.profileId};
+    const beforeArmedEdit=(await readdir(vault)).sort();
+    assert.equal((await api('system/model-profiles',{...routeInput,operationKey:'try-edit-in-flight',modelId:'blocked-in-flight'},409))
+      .error.code,'CONFLICT');
+    assert.deepEqual((await readdir(vault)).sort(),beforeArmedEdit);
     await model.chief.open('Home','Owner');
     assert.ok((await model.chief.take()).view('Conversation','Owner').body.includes(oldCase));
     await model.chief.finish();
@@ -94,6 +105,21 @@ test('the product desktop isolates a used model change across reboot and only th
     await control('pause','pause-and-release',1);
     const ready=await until(inspect,profile=>profile.modelCutover?.status==='available');
     assert.equal(ready.modelCutover.controlRevision,2);
+    const beforeUsedEdits=(await readdir(vault)).sort();
+    for (const [field, value] of [['baseURL',target.baseURL],['providerId','openrouter'],['modelId','different-at-gateway'],
+      ['apiKey','unexpected-replacement']]) {
+      assert.equal((await api('system/model-profiles',{...routeInput,[field]:value,operationKey:'used-change-'+field},409))
+        .error.code,'CONFLICT');
+    }
+    assert.deepEqual((await api('system/model-profiles',unusedEdit)).profile,unused);
+    assert.deepEqual((await readdir(vault)).sort(),beforeUsedEdits);
+    assert.deepEqual(proposedWire,[]);
+    const stillOriginal=(await api('system/bootstrap-status')).modelProfiles.find(row=>row.profileId===original.profileId);
+    assert.deepEqual(stillOriginal,original);
+    const {profile:labelOnly}=await api('system/model-profiles',{...routeInput,operationKey:'before-stage-label',
+      baseURL:original.baseURL+'/',label:'Renamed before cutover'});
+    assert.equal(labelOnly.label,'Renamed before cutover');
+    assert.equal(labelOnly.configurationRevision,original.configurationRevision);
     const stale=await api(route,{...attempt,expectedProfileRevision:target.configurationRevision+1},409);
     assert.equal(stale.error.code,'REVISION_CONFLICT');
     const result=await api(route,attempt);
@@ -116,7 +142,6 @@ test('the product desktop isolates a used model change across reboot and only th
     await api(path+'chief/messages',{operationKey:'while-isolated',content:'Synthetic never offered to staged recipient.'});
     await until(governs,record=>record.pendingAttentionCount===1);
     await control('resume','still-blocked-after-restart',3,409);
-    const vault=join(root,'model-credentials');
     const beforeRejected=(await readdir(vault)).sort();
     await api('system/model-profiles',{...oldInput,profileId:original.profileId,operationKey:'bypass-original',modelId:'forbidden-drift',
       baseURL:target.baseURL,apiKey:'unexpected-replacement'},409);

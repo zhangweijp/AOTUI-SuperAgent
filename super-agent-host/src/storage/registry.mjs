@@ -136,6 +136,19 @@ function pinnedProfile(db, profileId) {
      json_extract(s.modelCutover,'$.profileId')=?) LIMIT 1`).get(profileId,profileId));
 }
 
+const sameModelEndpoint = (a,b) => a === b ||
+  new URL(a).href.replace(/\/$/, '') === new URL(b).href.replace(/\/$/, '');
+
+function requireModelProfileEdit(db, prior, next) {
+  if (!prior) return false;
+  const recipientChanged = prior.providerId !== next.providerId || !sameModelEndpoint(prior.baseURL,next.baseURL);
+  const changed = recipientChanged || prior.modelId !== next.modelId || prior.credentialRef !== next.credentialRef;
+  if (changed && (pinnedProfile(db, prior.profileId) || db.prepare(`SELECT 1 FROM modelRequests
+    WHERE modelProfileId=? AND (? OR status IN ('send_armed','accepted')) LIMIT 1`).get(prior.profileId,Number(recipientChanged))))
+    conflict('此配置已被模型请求使用或保留用于会话恢复，不能原位变更相应接收设置。请新建模型配置。');
+  return changed;
+}
+
 function cutoverReady(db, agent, session, quiescent, requireNoPending = true) {
   return Boolean(quiescent === true && agent?.enabled && agent.paused && !agent.recoveryBlocked && !agent.revocationConverging &&
     session?.continuation === 'idle' && (!requireNoPending || agent.pendingAttentionCount === 0) &&
@@ -330,22 +343,21 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
           const key = profileId ?? randomUUID();
           const prior=db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(key);
           const effectiveRef=prior && prior.credentialRef===sameCredentialAs ? prior.credentialRef : credentialRef;
-          const changed=prior && (prior.credentialRef!==effectiveRef || ['providerId','modelId','baseURL'].some(field=>prior[field]!==metadata[field]));
-          if (changed && pinnedProfile(db, key))
-            conflict('此模型配置用于安全恢复旧会话，不能原位更改接收方。请另建配置。');
+          const changed=requireModelProfileEdit(db,prior,{...metadata,credentialRef:effectiveRef});
+          const effectiveURL=prior && sameModelEndpoint(prior.baseURL,metadata.baseURL) ? prior.baseURL : metadata.baseURL;
           db.prepare(
             `INSERT INTO modelProfiles VALUES(?,?,?,?,?,?,1,?)
           ON CONFLICT(profileId) DO UPDATE SET label=excluded.label,providerId=excluded.providerId,
           modelId=excluded.modelId,baseURL=excluded.baseURL,credentialRef=excluded.credentialRef,
           revision=modelProfiles.revision+?,updatedAt=excluded.updatedAt`,
-          ).run(key, label, providerId, modelId, metadata.baseURL, effectiveRef, clock(),changed?1:0);
+          ).run(key, label, providerId, modelId, effectiveURL, effectiveRef, clock(),changed?1:0);
           if(changed) for(const row of db.prepare('SELECT agentId FROM agents WHERE modelProfileId=?').all(key)) resetProviderRetry(db,row.agentId);
           return db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(key);
         }),
       );
     },
-    isModelProfilePinned(profileId) {
-      return read(db => pinnedProfile(db, id(profileId)));
+    checkModelProfileEdit(input) {
+      return read(db => requireModelProfileEdit(db, readProfile(db, id(input.profileId)), input));
     },
     getModelProfile(profileId) {
       return read((db) => db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(id(profileId)) ?? null);
