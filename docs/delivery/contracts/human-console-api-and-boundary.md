@@ -1397,3 +1397,10 @@ export interface AgentActivitySummary {
 4. **任务内部已验收但尚未收到 Chief 汇报**：`Overview` 与 Chief 任务锚点卡明确显示 `accepted_awaiting_chief_delivery`（“成果已验收 · 等待 Chief 汇总交付”）并同步给出 Chief 当前运行/阻塞态，绝不静默卡死，也绝不假称已交付。
 5. **取消任务出现外部效果 `unknown` 或责任人失能**：`Needs You` 立即置顶标出缺失的报告/确认角色与任务深链；进入 `Task Detail` 后可直接执行 `A03 §4` 替代授权、人工核查录入与合规动作，全程显式展示目标子任务 `revision` 与报告/确认主体分离约束。
 6. **旧资源释放失败或后端进程离线**：`Overview` 与 `Governance` 立刻呈现 `ResourceBlocked`（带 `CloseReport.resourcesReleased=false` 证据与 `retry_close` 入口）或 `OfflineUnknown` 全局离线横幅，绝不伪装成 `Dormant` 或 `0 条告警`。
+
+### 同部门主管交接（A01 §3.3）
+
+组织快照明确返回 `supportsRouterHandoff:true` 才显示。复用既有 Chief 对话与内部任务；不得通过通用任务 API、搜索、事件或日志分发正文。以下两项均为经认证的本机 Owner，路径 `/api/v1/tenants/:tenantId/organization/router-handoffs/:taskId`：
+
+- GET 只读：仅精确接任人认可、Chief 验收且仍匹配现任关系的当前稿，返回 `{departmentId,taskId,taskRevision,submissionId,documentVersion,body,outgoingEmployeeId,outgoingRevision,incomingEmployeeId,incomingRevision}`。原文按不可信纯文本呈现。部门、任务或租户变化即丢弃旧预览。
+- POST：提交上述字段中除 `taskId`（来自路径）及 `body`（永不由页面回写）之外的全部字段和原 `operationKey`。只回读同组标识、任务与文档版本及变更后的两名员工 revision，不返回正文。未决时只能以原键原参核对回执，不能凭超时重发新操作或按新的主管反向对调。

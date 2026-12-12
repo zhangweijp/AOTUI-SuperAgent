@@ -86,6 +86,11 @@
 
 ### 仍须分别决定的最小范围（非已开放权限）
 
-- **更换主管**：[一个部门一位现任主管](../../apps/office-app/src/service/schema.ts)，[调岗](../../apps/office-app/src/service/executor-transfer.ts)只覆盖执行人。若要任命，先明确同部门原任、继任、原任去向及受影响的直属关系。两人未结审核、清理、岗位说明和旧权收窄后的历史隔离没有结论前，不替换身份或隐式移交。
 - **在职补装**：[入职应用选择](../../super-agent-host/src/human-api/companies.mjs)不同于[恢复已撤销的原授权](../../super-agent-host/src/storage/registry.mjs)。最小候选是 Owner 明确指定一位入职时未装 Memory 的员工，只装空白个人 Memory；不继承其他人的内容，不含新的工具或第三方应用。
 - **换模后正常工作**：[普通 Resume](../../super-agent-host/src/storage/registry.mjs)拒绝隔离中的模型。持续运行需要单独明确接收方、可持续读取的当前业务范围、允许执行的操作、预算与旧历史隔离。一次连接验证或一份材料的同意都不包含这些权限。
+
+### §5–§8 同部门主管交接实施顺序（已批准的窄范围）
+
+1. [A01 §3.3](../apps/01-organization.md#33-在职主管交接同部门两人明确置换)：把非公开正文附在内部任务的特定提交上，按被采用的详情和现有版本核定接任认可、Chief 验收。只在指定人的既有 Office 入口提醒，不新增人事流程引擎。
+2. 可信 Owner 入口只确认一对现任者。Office 单事务复核、两人对调及回执；Host 沿用两人的短时准入锁，依据真实生效的提交标识隔离旧 Session，确认与恢复均幂等，不改私有库或授权。
+3. [Owner 接口](contracts/human-console-api-and-boundary.md) 与团队页仅按已验收当前版本预览和确认，未知结果保留原参数但不保存正文；[验收](agent-organization-acceptance-plan.md) 分开记录隔离证据、冷重启和仍未实测的外部条件。
