@@ -15,6 +15,7 @@ import type {
   BootstrapStatusResponse,
   ChiefMessageItem,
   ChiefMessagesQuery,
+  CompanyKnowledgeReleaseResult,
   CompanyOverviewResponse,
   CompanyProvisioningResult,
   CompanySummary,
@@ -35,6 +36,8 @@ import type {
   ModelProfileSummary,
   NeedsYouItem,
   OrganizationSnapshot,
+  PublishedKnowledgeDetail,
+  PublishedKnowledgePage,
   RecordHumanVerificationInput,
   RenameOrganizationInput,
   RequestOptions,
@@ -2169,6 +2172,14 @@ export class FixtureHumanApiClient implements HumanApiClient {
       asOf: nowIso(),
     };
   }
+
+  private knowledgeUnavailable(): never {
+    throw new ApiClientError(404, { code: 'NOT_FOUND', message: '演示环境不开放公司知识发布。' });
+  }
+
+  async listOwnerPublishedKnowledge(): Promise<PublishedKnowledgePage> { return this.knowledgeUnavailable(); }
+  async readOwnerPublishedKnowledge(): Promise<PublishedKnowledgeDetail> { return this.knowledgeUnavailable(); }
+  async publishCompanyKnowledge(): Promise<CompanyKnowledgeReleaseResult> { return this.knowledgeUnavailable(); }
 
   private initialModelControl(t: TenantFixtureData, employee: EmployeeProfileSummary) {
     if (!this.untouchedAgents.has(employee.agentId) || employee.employmentStatus !== 'active') return;

@@ -10,6 +10,8 @@ import type {
   BootstrapStatusResponse,
   ChiefMessageItem,
   ChiefMessagesQuery,
+  CompanyKnowledgeReleaseInput,
+  CompanyKnowledgeReleaseResult,
   CompanyOverviewResponse,
   CompanyProvisioningResult,
   CompanySummary,
@@ -26,6 +28,9 @@ import type {
   HostControlActionResult,
   HumanApiClient,
   OrganizationSnapshot,
+  PublishedKnowledgeDetail,
+  PublishedKnowledgePage,
+  PublishedKnowledgeSummary,
   RecordHumanVerificationInput,
   RenameOrganizationInput,
   RequestOptions,
@@ -66,6 +71,24 @@ export class ApiClientError extends Error {
 
 function receiptId(value: unknown): value is string {
   return typeof value === 'string' && Boolean(value.trim());
+}
+
+function knowledgeRoute(tenantId: string, knowledgeId?: string): string {
+  const root = `/tenants/${encodeURIComponent(tenantId)}/organization/published-knowledge`;
+  return knowledgeId === undefined ? root : `${root}/${encodeURIComponent(knowledgeId)}`;
+}
+
+function knowledgeVersion(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function validKnowledgeSummary(item: PublishedKnowledgeSummary): boolean {
+  return receiptId(item?.knowledgeId) && receiptId(item.title) && receiptId(item.departmentId) &&
+    knowledgeVersion(item.publishedVersion) && (item.audience === 'department' || item.audience === 'company');
+}
+
+function unreadableKnowledge(): ApiClientError {
+  return new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '无法核对已审核的知识版本，请重新读取。' });
 }
 
 function unconfirmedAddition() {
@@ -391,6 +414,42 @@ export class LocalHumanApiClient implements HumanApiClient {
       undefined,
       opts,
     );
+  }
+
+  async listOwnerPublishedKnowledge(
+    tenantId: string,
+    query?: { limit?: number; cursor?: string },
+    opts?: RequestOptions,
+  ): Promise<PublishedKnowledgePage> {
+    const result = await this.requestJson<PublishedKnowledgePage>(
+      'GET', knowledgeRoute(tenantId) + buildQuery({ ...query }), undefined, opts);
+    if (!Array.isArray(result?.items) || !result.items.every(validKnowledgeSummary) ||
+        !(result.nextCursor === null || receiptId(result.nextCursor))) throw unreadableKnowledge();
+    return result;
+  }
+
+  async readOwnerPublishedKnowledge(tenantId: string, knowledgeId: string, opts?: RequestOptions): Promise<PublishedKnowledgeDetail> {
+    const result = await this.requestJson<PublishedKnowledgeDetail>('GET', knowledgeRoute(tenantId, knowledgeId), undefined, opts);
+    if (!validKnowledgeSummary(result) || result.knowledgeId !== knowledgeId || !knowledgeVersion(result.revision) ||
+        typeof result.body !== 'string' || !receiptId(result.publishedAt) || !Array.isArray(result.sourceTasks) ||
+        !result.sourceTasks.every(source => source?.entity_type === 'task' && receiptId(source.id))) throw unreadableKnowledge();
+    return result;
+  }
+
+  async publishCompanyKnowledge(
+    tenantId: string,
+    knowledgeId: string,
+    { operationKey, expectedRevision, publishedVersion }: CompanyKnowledgeReleaseInput,
+    opts?: RequestOptions,
+  ): Promise<CompanyKnowledgeReleaseResult> {
+    const receipt = await this.requestJson<CompanyKnowledgeReleaseResult>('POST', knowledgeRoute(tenantId, knowledgeId) + '/company-release',
+      { operationKey, expectedRevision, publishedVersion }, opts);
+    if (receipt?.knowledgeId !== knowledgeId || receipt.publishedVersion !== publishedVersion ||
+        receipt.audience !== 'company' || !knowledgeVersion(receipt.revision) ||
+        ![expectedRevision, expectedRevision + 1].includes(receipt.revision)) {
+      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '发布结果未确认，请按原版本重试。', retryable: true });
+    }
+    return receipt;
   }
 
   editCompany(

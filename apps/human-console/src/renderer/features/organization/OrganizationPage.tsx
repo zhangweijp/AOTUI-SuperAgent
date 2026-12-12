@@ -22,6 +22,8 @@ import {
   TaskStatusBadge,
 } from '../../components/status/StatusBadges';
 
+import { CompanyKnowledgeDialog } from './CompanyKnowledgeDialog';
+
 type OrganizationDraft = {
   tenantId: string;
   name: string;
@@ -73,6 +75,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const [editor, setEditor] = useState<OrganizationDraft | null>(null);
   const [modelTarget, setModelTarget] = useState<InitialModelTarget | null>(null);
   const [staffingTarget, setStaffingTarget] = useState<StaffingTarget | null>(null);
+  const [knowledgeTenant, setKnowledgeTenant] = useState<string | null>(null);
   const pending = useUiStore((s) => s.pendingStaffingDraft);
   const pendingHere = pending?.tenantId === tenantId ? pending : null;
   const addingHere = staffingTarget?.tenantId === tenantId ? staffingTarget : null;
@@ -93,6 +96,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const supportsPositionBrief = ready && orgQuery.data?.supportsStaffingPositionBrief === true;
   const supportsMemoryOptOut = ready && orgQuery.data?.supportsStaffingMemoryOptOut === true;
   const canRename = ready && orgQuery.data?.canRenameOrganization === true;
+  const supportsCompanyKnowledge = ready && orgQuery.data?.supportsCompanyKnowledgeRelease === true;
   const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
     validRevision(revision) ? { ...currentCompany, revision } : null;
   const otherCompanyDraft = Boolean(editor && editor.tenantId !== tenantId);
@@ -158,6 +162,10 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
           {canCreateDepartment && !pending && (
             <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)}
               onClick={() => setStaffingTarget({ kind: 'department', tenantId })}>新建部门</GlassButton>
+          )}
+          {supportsCompanyKnowledge && (
+            <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor || addingHere || modelTarget)}
+              onClick={() => setKnowledgeTenant(tenantId)}>公司知识</GlassButton>
           )}
           {ready && pendingHere && !addingHere && (
             <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)}
@@ -539,6 +547,10 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
           )}
         </div>
       </section>
+      {supportsCompanyKnowledge && knowledgeTenant === tenantId && (
+        <CompanyKnowledgeDialog key={tenantId} tenantId={tenantId} companyName={currentCompany?.name ?? ''}
+          onClose={() => setKnowledgeTenant(null)} />
+      )}
       {addingHere && (
         <StaffingDialog key={addingHere.tenantId + ':' + (addingHere.kind === 'executor' ? addingHere.departmentId : 'new-department')}
           target={addingHere} modelProfiles={modelProfiles} supportsPositionBrief={supportsPositionBrief}

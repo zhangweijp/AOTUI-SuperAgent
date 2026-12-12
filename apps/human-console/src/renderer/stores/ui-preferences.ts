@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CreateCompanyInput, type CreateDepartmentInput } from '../contracts/api';
+import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CompanyKnowledgeReleaseInput, type CreateCompanyInput, type CreateDepartmentInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
@@ -91,6 +91,36 @@ function writeStoredString(key: string, value: string | null): boolean {
   } catch {
     return false;
   }
+}
+
+export type PendingCompanyKnowledgeRelease = CompanyKnowledgeReleaseInput & { tenantId: string; knowledgeId: string };
+
+function knowledgeDraftKey(tenantId: string) {
+  return `${STORAGE_PREFIX}:tenant:${encodeURIComponent(tenantId)}:pending-company-knowledge`;
+}
+
+export function readCompanyKnowledgeDraft(tenantId: string): PendingCompanyKnowledgeRelease | null {
+  try {
+    const raw = readStoredString(knowledgeDraftKey(tenantId));
+    if (!raw) return null;
+    const { tenantId: storedTenant, knowledgeId, operationKey, expectedRevision, publishedVersion } = JSON.parse(raw);
+    if (storedTenant !== tenantId ||
+        ![knowledgeId, operationKey].every(value => typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 200 && !value.includes('\0')) ||
+        ![expectedRevision, publishedVersion].every(value => Number.isSafeInteger(value) && value > 0)) return null;
+    return { tenantId, knowledgeId, operationKey, expectedRevision, publishedVersion };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCompanyKnowledgeDraft({ tenantId, knowledgeId, operationKey, expectedRevision, publishedVersion }: PendingCompanyKnowledgeRelease): boolean {
+  return writeStoredString(knowledgeDraftKey(tenantId), JSON.stringify({ tenantId, knowledgeId, operationKey, expectedRevision, publishedVersion }));
+}
+
+export function clearCompanyKnowledgeDraft(draft: PendingCompanyKnowledgeRelease): boolean {
+  const current = readCompanyKnowledgeDraft(draft.tenantId);
+  if (current?.operationKey !== draft.operationKey) return false;
+  return writeStoredString(knowledgeDraftKey(draft.tenantId), null);
 }
 
 function readStaffingDraft(kind: PendingStaffingDraft['kind']): PendingStaffingDraft | null {

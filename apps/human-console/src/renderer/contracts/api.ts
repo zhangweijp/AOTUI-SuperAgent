@@ -731,10 +731,41 @@ export interface OrganizationSnapshot {
   canRenameOrganization?: true;
   supportsStaffingPositionBrief?: true;
   supportsStaffingMemoryOptOut?: true;
+  supportsCompanyKnowledgeRelease?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
   asOf: IsoUtcString;
+}
+
+export interface PublishedKnowledgeSummary {
+  knowledgeId: string;
+  title: string;
+  departmentId: string;
+  publishedVersion: number;
+  audience: 'department' | 'company';
+}
+
+export type PublishedKnowledgePage = Pick<CursorPage<PublishedKnowledgeSummary>, 'items' | 'nextCursor'>;
+
+export interface PublishedKnowledgeDetail extends PublishedKnowledgeSummary {
+  revision: number;
+  body: string;
+  sourceTasks: { entity_type: 'task'; id: string }[];
+  publishedAt: IsoUtcString;
+}
+
+export interface CompanyKnowledgeReleaseInput {
+  operationKey: string;
+  expectedRevision: number;
+  publishedVersion: number;
+}
+
+export interface CompanyKnowledgeReleaseResult {
+  knowledgeId: string;
+  publishedVersion: number;
+  revision: number;
+  audience: 'company';
 }
 
 export interface SetInitialEmployeeModelInput {
@@ -1051,6 +1082,22 @@ export interface HumanApiClient {
     tenantId: string,
     opts?: RequestOptions,
   ): Promise<OrganizationSnapshot>;
+  listOwnerPublishedKnowledge(
+    tenantId: string,
+    query?: { limit?: number; cursor?: string },
+    opts?: RequestOptions,
+  ): Promise<PublishedKnowledgePage>;
+  readOwnerPublishedKnowledge(
+    tenantId: string,
+    knowledgeId: string,
+    opts?: RequestOptions,
+  ): Promise<PublishedKnowledgeDetail>;
+  publishCompanyKnowledge(
+    tenantId: string,
+    knowledgeId: string,
+    input: CompanyKnowledgeReleaseInput,
+    opts?: RequestOptions,
+  ): Promise<CompanyKnowledgeReleaseResult>;
   editCompany(
     tenantId: string,
     input: EditCompanyInput,
