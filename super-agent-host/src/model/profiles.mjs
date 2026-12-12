@@ -65,6 +65,27 @@ export function modelKeyFiles(dataDir) {
     resolve(ref) {
       try { return readPrivateFile(filename(ref)); } catch { throw invalid('CREDENTIAL_UNAVAILABLE'); }
     },
+    switchLimits(source,target) {
+      try {
+        const rows=JSON.parse(readPrivateFile(join(dataDir,'model-switch-limits.json')));
+        const matches=rows.filter(r=>r.sourceProfileId===source.profileId && r.targetProfileId===target.profileId);
+        if (matches.length!==1) return null;
+        const row=matches[0];
+        const {contextWindow,maxInputTokens,maxOutputTokens,validUntilMs}=row;
+        if (Object.keys(row).length!==14 || row.wirePolicy!=='same-recipient-compatible-chat-tools-utf8-v1' ||
+            row.providerId!=='compatible' || source.providerId!==row.providerId || target.providerId!==row.providerId ||
+            row.baseURL!==source.baseURL || row.baseURL!==target.baseURL ||
+            row.sourceRevision!==source.revision || row.targetRevision!==target.revision ||
+            row.sourceModelId!==source.modelId || row.targetModelId!==target.modelId ||
+            ![contextWindow,maxInputTokens,maxOutputTokens,validUntilMs].every(v=>Number.isSafeInteger(v)&&v>0) ||
+            validUntilMs<=Date.now() || maxOutputTokens>=contextWindow) return null;
+        const credential=this.resolve(source.credentialRef);
+        if (!credential || credential!==this.resolve(target.credentialRef) ||
+            row.credentialSha256!==createHash('sha256').update(credential).digest('hex')) return null;
+        return {contextWindow,maxInputTokens,maxOutputTokens,validUntilMs,
+          proofDigest:createHash('sha256').update(JSON.stringify(row)).digest('hex')};
+      } catch {return null;}
+    },
     handoffLimits(profile) {
       try {
         const record = JSON.parse(readPrivateFile(join(dataDir, 'model-handoff-limits.json')));
