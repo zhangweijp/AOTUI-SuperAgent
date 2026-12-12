@@ -23,6 +23,8 @@ import {
 } from '../../components/status/StatusBadges';
 
 import { CompanyKnowledgeDialog } from './CompanyKnowledgeDialog';
+import { ModelCutoverControl } from './ModelCutoverControl';
+import { versionedModelOptions } from './model-cutover';
 
 type OrganizationDraft = {
   tenantId: string;
@@ -43,13 +45,6 @@ type InitialModelTarget = {
   controlRevision: number;
   currentModelProfileId?: string;
 };
-
-function initialModelOptions(profiles: ModelProfileSummary[], currentModelProfileId?: string) {
-  return profiles.flatMap(profile => profile.status === 'valid' && validRevision(profile.configurationRevision) &&
-    profile.profileId !== currentModelProfileId
-    ? [{ ...profile, configurationRevision: profile.configurationRevision,
-        value: JSON.stringify([profile.profileId, profile.configurationRevision]) }] : []);
-}
 
 type StaffingTarget = { tenantId: string } & (
   { kind: 'executor'; departmentId: string; departmentName: string } | { kind: 'department' }
@@ -113,7 +108,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
 
   const employee = inspectorQuery.isSuccess ? inspectorQuery.data.profile : null;
   const modelControlRevision = employee?.initialModelControlRevision;
-  const modelOptions = initialModelOptions(modelProfiles, employee?.modelProfile?.profileId);
+  const modelOptions = versionedModelOptions(modelProfiles, employee?.modelProfile?.profileId);
   const canEditInitialModel = ready && employee?.employeeId === activeEmployeeId && employee?.employmentStatus === 'active' &&
     validRevision(modelControlRevision) && modelOptions.length > 0;
   const editableEmployee = client && employee?.employmentStatus === 'active' && validRevision(employee?.profileRevision)
@@ -399,6 +394,11 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                             controlRevision: modelControlRevision, currentModelProfileId: employee.modelProfile?.profileId,
                           })}>首次调用前更换模型</GlassButton>
                       )}
+                      {employee?.employeeId === activeEmployeeId && inspectorQuery.data && (
+                        <ModelCutoverControl key={JSON.stringify([tenantId, employee.employeeId, employee.agentId])}
+                          tenantId={tenantId} inspector={inspectorQuery.data} modelProfiles={modelProfiles}
+                          disabled={!ready || inspectorQuery.isFetching || Boolean(editor || addingHere || modelTarget)} />
+                      )}
                     </div>
                     <div>
                       <span style={{ color: 'var(--text-tertiary)' }}>在职与授权</span>
@@ -591,7 +591,7 @@ function InitialModelEditor({ target, modelProfiles, visible, currentControlRevi
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const attempt = useRef<SetInitialEmployeeModelInput | null>(null);
-  const options = initialModelOptions(modelProfiles, target.currentModelProfileId);
+  const options = versionedModelOptions(modelProfiles, target.currentModelProfileId);
   const chosen = options.find(profile => profile.value === selection);
   const refresh = () => queryClient.invalidateQueries({
     queryKey: tenantQueryKey(target.tenantId, 'organization', 'employee', target.employeeId), exact: true,

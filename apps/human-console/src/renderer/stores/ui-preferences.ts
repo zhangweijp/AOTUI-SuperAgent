@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CompanyKnowledgeReleaseInput, type CreateCompanyInput, type CreateDepartmentInput } from '../contracts/api';
+import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CompanyKnowledgeReleaseInput, type CreateCompanyInput, type CreateDepartmentInput, type RestoreModelCutoverInput, type StageModelCutoverInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
@@ -91,6 +91,59 @@ function writeStoredString(key: string, value: string | null): boolean {
   } catch {
     return false;
   }
+}
+
+type ModelCutoverScope = { tenantId: string; employeeId: string; agentId: string };
+
+export type PendingModelCutover = ModelCutoverScope & { fromProfileId: string } & (
+  { kind: 'stage'; input: StageModelCutoverInput } |
+  { kind: 'restore'; input: RestoreModelCutoverInput; originalModelProfileId?: string }
+);
+
+function cutoverDraftKey({ tenantId, employeeId }: ModelCutoverScope) {
+  return `${STORAGE_PREFIX}:tenant:${encodeURIComponent(tenantId)}:employee:${encodeURIComponent(employeeId)}:pending-model-cutover`;
+}
+
+const cutoverId = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 200 && !value.includes('\0');
+
+export function readModelCutoverDraft(scope: ModelCutoverScope): PendingModelCutover | null {
+  try {
+    const raw = readStoredString(cutoverDraftKey(scope));
+    if (!raw) return null;
+    const { tenantId, employeeId, agentId, kind, fromProfileId, originalModelProfileId, input } = JSON.parse(raw);
+    if (scope.tenantId !== tenantId || scope.employeeId !== employeeId || scope.agentId !== agentId ||
+        !cutoverId(fromProfileId) || !cutoverId(input?.operationKey) ||
+        !Number.isSafeInteger(input.expectedControlRevision) || input.expectedControlRevision < 1) return null;
+    const identity = { ...scope, fromProfileId };
+    const fixed = { operationKey: input.operationKey, expectedControlRevision: input.expectedControlRevision };
+    if (kind === 'stage' && cutoverId(input.modelProfileId) && input.modelProfileId !== fromProfileId &&
+        Number.isSafeInteger(input.expectedProfileRevision) && input.expectedProfileRevision > 0) {
+      return { ...identity, kind, input: { ...fixed, modelProfileId: input.modelProfileId, expectedProfileRevision: input.expectedProfileRevision } };
+    }
+    if (kind === 'restore' && (originalModelProfileId === undefined ||
+      cutoverId(originalModelProfileId) && originalModelProfileId !== fromProfileId)) {
+      return { ...identity, kind, input: fixed, ...(originalModelProfileId !== undefined && { originalModelProfileId }) };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveModelCutoverDraft(draft: PendingModelCutover): boolean {
+  const { tenantId, employeeId, agentId, fromProfileId, kind, input: { operationKey, expectedControlRevision } } = draft;
+  const key = cutoverDraftKey(draft);
+  if (readStoredString(key) !== null) return false;
+  const base = { tenantId, employeeId, agentId, fromProfileId, kind, input: { operationKey, expectedControlRevision } };
+  return writeStoredString(key, JSON.stringify(draft.kind === 'stage' ? {
+    ...base, input: { ...base.input, modelProfileId: draft.input.modelProfileId, expectedProfileRevision: draft.input.expectedProfileRevision },
+  } : { ...base, originalModelProfileId: draft.originalModelProfileId }));
+}
+
+export function clearModelCutoverDraft(draft: PendingModelCutover): boolean {
+  const current = readModelCutoverDraft(draft);
+  return current?.input.operationKey === draft.input.operationKey && writeStoredString(cutoverDraftKey(draft), null);
 }
 
 export type PendingCompanyKnowledgeRelease = CompanyKnowledgeReleaseInput & { tenantId: string; knowledgeId: string };

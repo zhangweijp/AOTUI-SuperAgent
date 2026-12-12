@@ -27,6 +27,7 @@ import type {
   HostControlActionInput,
   HostControlActionResult,
   HumanApiClient,
+  ModelCutoverResult,
   OrganizationSnapshot,
   PublishedKnowledgeDetail,
   PublishedKnowledgePage,
@@ -34,11 +35,13 @@ import type {
   RecordHumanVerificationInput,
   RenameOrganizationInput,
   RequestOptions,
+  RestoreModelCutoverInput,
   RevokeCleanupRoleInput,
   SendChiefMessageInput,
   SendChiefMessageResponse,
   SetInitialEmployeeModelInput,
   SetInitialEmployeeModelResult,
+  StageModelCutoverInput,
   StaffingOptions,
   SubmitAuthorizedCleanupActionInput,
   TaskDetailResponse,
@@ -71,6 +74,18 @@ export class ApiClientError extends Error {
 
 function receiptId(value: unknown): value is string {
   return typeof value === 'string' && Boolean(value.trim());
+}
+
+function confirmedModelCutover(
+  result: ModelCutoverResult, status: ModelCutoverResult['status'], expectedControlRevision: number, target?: string,
+): ModelCutoverResult {
+  if (!receiptId(result?.agentId) || !receiptId(result.modelProfileId) || result.status !== status ||
+      (target !== undefined && result.modelProfileId !== target) ||
+      !Number.isSafeInteger(result.controlRevision) || result.controlRevision !== expectedControlRevision + 1) {
+    throw new ApiClientError(502, { code:'INTERNAL_ERROR', message:'模型切换结果未确认。请按原参数重试。', retryable:true });
+  }
+  const { agentId, modelProfileId, controlRevision } = result;
+  return { agentId, modelProfileId, controlRevision, status };
 }
 
 function knowledgeRoute(tenantId: string, knowledgeId?: string): string {
@@ -551,6 +566,27 @@ export class LocalHumanApiClient implements HumanApiClient {
     }
     const { agentId, controlRevision } = result;
     return { agentId, modelProfileId, controlRevision };
+  }
+
+  async stageModelCutover(
+    tenantId: string, employeeId: string,
+    { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision }: StageModelCutoverInput,
+    opts?: RequestOptions,
+  ): Promise<ModelCutoverResult> {
+    const result = await this.requestJson<ModelCutoverResult>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/model-cutover`,
+      { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision }, opts);
+    return confirmedModelCutover(result, 'awaiting_source_approval', expectedControlRevision, modelProfileId);
+  }
+
+  async restoreModelCutover(
+    tenantId: string, employeeId: string, { operationKey, expectedControlRevision }: RestoreModelCutoverInput,
+    opts?: RequestOptions,
+  ): Promise<ModelCutoverResult> {
+    const result = await this.requestJson<ModelCutoverResult>('POST',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/model-cutover/restore`,
+      { operationKey, expectedControlRevision }, opts);
+    return confirmedModelCutover(result, 'restored', expectedControlRevision);
   }
 
   getGovernanceSnapshot(

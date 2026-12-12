@@ -783,12 +783,29 @@ export interface SetInitialEmployeeModelResult {
   controlRevision: number;
 }
 
+export interface EmployeeModelCutover {
+  status: 'available' | 'awaiting_source_approval';
+  controlRevision: number;
+  modelProfileId: string;
+  originalModelProfileId?: string;
+  canRestore?: boolean;
+}
+
+export type StageModelCutoverInput = SetInitialEmployeeModelInput;
+export type RestoreModelCutoverInput = Pick<StageModelCutoverInput, 'operationKey' | 'expectedControlRevision'>;
+
+export interface ModelCutoverResult extends SetInitialEmployeeModelResult {
+  status: 'awaiting_source_approval' | 'restored';
+}
+
 export interface EmployeeInspectorResponse {
+  supportsModelCutover?: true;
   profile: EmployeeProfileSummary & {
     bioOrInstructionsSummary?: string | null;
     positionBrief?: string;
     profileRevision?: number;
     initialModelControlRevision?: number;
+    modelCutover?: EmployeeModelCutover;
     createdAt: IsoUtcString;
   };
   tasks: {
@@ -1136,6 +1153,18 @@ export interface HumanApiClient {
     input: SetInitialEmployeeModelInput,
     opts?: RequestOptions,
   ): Promise<SetInitialEmployeeModelResult>;
+  stageModelCutover?(
+    tenantId: string,
+    employeeId: string,
+    input: StageModelCutoverInput,
+    opts?: RequestOptions,
+  ): Promise<ModelCutoverResult>;
+  restoreModelCutover?(
+    tenantId: string,
+    employeeId: string,
+    input: RestoreModelCutoverInput,
+    opts?: RequestOptions,
+  ): Promise<ModelCutoverResult>;
 
   getGovernanceSnapshot(
     tenantId: string,
