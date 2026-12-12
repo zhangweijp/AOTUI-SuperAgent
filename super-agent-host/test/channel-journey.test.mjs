@@ -323,10 +323,14 @@ test('private Channel creation, cold mentions, and a Router-led advisory review 
     assert.equal(parent.root_message_id,ask.message_id);
     const answerNote=await router.demand('Mention in '+coordThread);
     assert.ok(!JSON.stringify((await router.take()).wire).includes(internalPrivate));
-    await open(router,ref('message',findMessage(internalPrivate).message_id),'NOT_FOUND');
+    // The mention belongs to this adopted Home. A later Home may already acknowledge its handoff.
     await router.open('Home','Mention in '+coordThread);
     const evidence=(await router.take()).view('Conversation',coordThread).body;
     assert.ok(evidence.includes(proposal)&&evidence.includes(expert));
+    await open(router,ref('message',findMessage(internalPrivate).message_id),'NOT_FOUND');
+    const afterDenial=await router.take();
+    assert.ok(!JSON.stringify(afterDenial.wire).includes(internalPrivate));
+    assert.ok(afterDenial.view('Conversation',coordThread).body.includes(expert));
     await router.open('Home',coordTitle);
     await router.step('TaskDetail','submit_work',p=>({operation_key:'coord-combined',result:combined,
       links:[p.ref('Conversation','Message 1',coordThread)]}),{name:coordTitle,refs:['links[0]']});
