@@ -130,6 +130,8 @@ None.
 
 取消清理/交付的 Home 待办由 A03 的有效责任派生；不可仅看 Task.status 过滤终态，cleanup_pending 和 Human Delivery pending/unknown 仍须在当前合法责任人的 actionable 中可发现。Human-only 阻塞在可信管理入口可核查，不假装 Agent Tool。Home 各区的真实总数不暴露无权对象。
 
+Chief 与 Router 的 Home 同时按本人完整 `actionable` 任务索引汇总当前责任，不是公司或部门总负载。每项只计一类：清理动作或等待、明确暂缓、本人待审、待提交/修订、可正式交付或交付待核。范围先于首屏五条裁切；沿用 `search(scope=actionable, entity_types=[task])` 和原任务详情追查。以 A03 的当前有效清理职责为准，不能把父任务取消后的清理当作正常待审；暂缓仅约束指定任务。交付 pending/unknown 只提示核查，不能引导重发。汇总不授予动作、读取新领域、产生通知或推断员工是否空闲。
+
 ### 4.2 ViewType
 
 | View / 呈现区 | 模式与 key | 业务职责 |
