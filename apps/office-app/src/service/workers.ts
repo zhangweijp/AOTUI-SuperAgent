@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { AppReleaseProof, OfficeAttention, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding } from '../contracts.js';
 import { digest, type EmployeeRow, type OfficeDb, requireOffice, text } from './database.js';
-import { currentRouterHandoffNoticeSql } from './router-handoff.js';
+import { currentRouterHandoffNoticeSql, hasRouterHandoffNoticeSql, supersededRouterHandoffNoticeSql } from './router-handoff.js';
 
 const LEASE_MS = 15_000;
 
@@ -179,6 +179,7 @@ export interface PublishedAttentionFilter {
 
 export interface PublishedAttention {
   requestIds: string[];
+  supersededHandoffRequestIds?: string[];
   registrationId: string;
   homeProjectionSeq: number;
   sourceEpoch: number | null;
@@ -201,15 +202,21 @@ export function readPublishedAttention(db: OfficeDb, options: OfficeServiceOptio
     WHERE l.binding_id = ? AND l.runtime_instance_id = ? AND l.space_id = ? AND l.launch_id = ? AND l.host_epoch = ?
     AND l.released_at IS NULL`, db.now(), filter.bindingId, filter.runtimeInstanceId, options.spaceId, options.launchId, options.hostEpoch);
   if (!publication) return null;
-  const handoff = db.hasRouterHandoffs() ? `AND (NOT EXISTS (SELECT 1 FROM router_handoff_documents h
-    WHERE h.incoming_notice_id = o.request_id) OR ${currentRouterHandoffNoticeSql(db)})` : '';
-  const requestIds = [...new Set(filter.requestIds)].filter(id => db.get(`SELECT 1 FROM outbox o
-    WHERE request_id = ? AND tenant_id = ? AND employee_id = ? AND installation_id = ? AND incarnation_id = ?
-    AND grant_id = ? AND home_projection_seq <= ? AND accepted_at IS NOT NULL ${handoff}`,
-  id, publication.tenant_id, publication.employee_id, publication.installation_id, publication.incarnation_id,
-  publication.grant_id, publication.last_published_seq));
+  const hasHandoffs = db.hasRouterHandoffs();
+  const current = hasHandoffs ? `(NOT ${hasRouterHandoffNoticeSql} OR ${currentRouterHandoffNoticeSql(db)})` : '1';
+  const superseded = hasHandoffs ? `(o.handed_off_at IS NULL AND ${supersededRouterHandoffNoticeSql})` : '0';
+  const requestIds: string[] = [], supersededHandoffRequestIds: string[] = [];
+  for (const id of new Set(filter.requestIds)) {
+    const fact = db.get<{ current: number; superseded: number }>(`SELECT ${current} AS current, ${superseded} AS superseded
+      FROM outbox o WHERE o.request_id = ? AND o.tenant_id = ? AND o.employee_id = ? AND o.installation_id = ?
+      AND o.incarnation_id = ? AND o.grant_id = ? AND o.home_projection_seq <= ? AND o.accepted_at IS NOT NULL`,
+    id, publication.tenant_id, publication.employee_id, publication.installation_id, publication.incarnation_id,
+    publication.grant_id, publication.last_published_seq);
+    if (fact?.current) requestIds.push(id);
+    else if (fact?.superseded) supersededHandoffRequestIds.push(id);
+  }
   return { requestIds, registrationId: publication.registration_id, homeProjectionSeq: publication.last_published_seq,
-    sourceEpoch: publication.source_epoch };
+    sourceEpoch: publication.source_epoch, ...(supersededHandoffRequestIds.length ? { supersededHandoffRequestIds } : {}) };
 }
 export function pendingAttentions(db: OfficeDb, limit = 32, after?: OfficeAttentionCursor, requestId?: string): OfficeAttention[] {
   requireOffice(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100, 'INVALID_INPUT', 'Use an attention page size from 1 to 100.');
@@ -217,6 +224,7 @@ export function pendingAttentions(db: OfficeDb, limit = 32, after?: OfficeAttent
     requireOffice(Number.isSafeInteger(after.createdAt) && after.createdAt >= 0, 'INVALID_CURSOR', 'The attention timestamp is invalid.');
     text(after.requestId, 'attention cursor request ID', 512);
   }
+  const ordinary = db.hasRouterHandoffs() ? `NOT ${hasRouterHandoffNoticeSql}` : '1';
   return db.all<OfficeAttention>(`SELECT o.request_id AS requestId, o.tenant_id AS tenantId, o.employee_id AS employeeId,
     e.agent_id AS agentId, o.installation_id AS installationId, o.incarnation_id AS incarnationId, o.grant_id AS grantId,
     o.home_projection_seq AS homeProjectionSeq, o.created_at AS createdAt FROM outbox o
@@ -228,10 +236,10 @@ export function pendingAttentions(db: OfficeDb, limit = 32, after?: OfficeAttent
       AND r.lease_expires_at > ? AND r.last_published_seq >= o.home_projection_seq
     WHERE o.accepted_at IS NULL AND (? IS NULL OR o.request_id = ?) AND (l.binding_id IS NULL OR (l.installation_id = i.installation_id
       AND l.incarnation_id = i.incarnation_id AND l.grant_id = i.grant_id AND r.registration_id IS NOT NULL))
-    AND (o.subject_type <> 'task' OR EXISTS (SELECT 1 FROM tasks t WHERE t.tenant_id = o.tenant_id AND t.task_id = o.subject_id
-      AND (t.assignee_id = o.employee_id OR t.reviewer_id = o.employee_id OR EXISTS (SELECT 1 FROM cleanup_grants g
-        WHERE g.tenant_id = t.tenant_id AND g.task_id = t.task_id AND g.revoked_at IS NULL AND g.substitute = 'employee:' || o.employee_id)
-        OR ${currentRouterHandoffNoticeSql(db)})))
+    AND (o.subject_type <> 'task' OR ${currentRouterHandoffNoticeSql(db)} OR (${ordinary} AND EXISTS (
+      SELECT 1 FROM tasks t WHERE t.tenant_id = o.tenant_id AND t.task_id = o.subject_id
+        AND (t.assignee_id = o.employee_id OR t.reviewer_id = o.employee_id OR EXISTS (SELECT 1 FROM cleanup_grants g
+          WHERE g.tenant_id = t.tenant_id AND g.task_id = t.task_id AND g.revoked_at IS NULL AND g.substitute = 'employee:' || o.employee_id)))))
     AND (? IS NULL OR o.created_at > ? OR o.created_at = ? AND o.request_id > ?)
     ORDER BY o.created_at, o.request_id LIMIT ?`, db.now(), requestId ?? null, requestId ?? null, after?.createdAt ?? null, after?.createdAt ?? null,
   after?.createdAt ?? null, after?.requestId ?? null, limit);

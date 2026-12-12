@@ -13,7 +13,7 @@ import { employeeOperation, type EmployeeOperation } from './employee-operations
 import { currentKnowledgeNotice } from './knowledge.js';
 import { listOwnerPublishedKnowledge, publishCompanyKnowledge, readOwnerPublishedKnowledge, type CompanyKnowledgeReleaseInput } from './knowledge.js';
 import { transferExecutor, type TransferExecutorInput } from './executor-transfer.js';
-import { confirmRouterHandoff, readRouterHandoff, readRouterPosition, type ConfirmRouterHandoffInput } from './router-handoff.js';
+import { confirmRouterHandoff, isRouterHandoffNotice, readRouterHandoff, readRouterPosition, type ConfirmRouterHandoffInput } from './router-handoff.js';
 import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, editPositionBrief, getOrganization, getPositionBrief, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
 import { officeSnapshot, privateMentionHome, openDetail, type DetailNavigation, type Navigation } from './projections.js';
 import { readModelHandoffSource } from './tasks.js';
@@ -111,6 +111,9 @@ export function officeOperations(options: OfficeServiceOptions) {
     canForwardAttention: (requestId: string) => db.read(() => {
       const original = attentionSource(requestId);
       if (!original || (db.channelsEnabled && original.kind==='message' && original.room===null)) return false;
+      if (original.kind === 'task' && isRouterHandoffNotice(db, requestId)) {
+        return pendingAttentions(db, 1, undefined, requestId).length === 1;
+      }
       const privateNotice=original.room==='channel'||original.room==='thread';
       if (!privateNotice && original.kind !== 'reminder' && original.kind !== 'knowledge') return true;
       const [candidate] = pendingAttentions(db, 1, undefined, requestId);

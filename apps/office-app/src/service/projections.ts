@@ -96,7 +96,7 @@ function taskItem(db: OfficeDb, actor: EmployeeRow, task: TaskRow & { signal?: s
       '. Open with `Home.open_detail`.' : db.employee(task.tenant_id, task.assignee_id, false).name,
     ...(task.cleanup_status === 'cleanup_pending' ? ['cleanup pending'] : []),
     ...(needsRevision ? ['Your revision: open with `Home.open_detail` and use the latest review feedback.'] : []),
-    ...(waitingForHandoff ? ['The dated handoff acknowledgment is not current. You can request revisions, but cannot accept yet.'] : []),
+    ...(waitingForHandoff ? ['Waiting for the designated successor to acknowledge the current handoff. You can request revisions, but cannot accept yet.'] : []),
     ...(signal === 'Cleanup action' ? ['Your cleanup action: open with `Home.open_detail` to check your current responsibility.'] : []),
     ...(signal === 'Acknowledge handoff' ? ['You are the designated successor. Open this task to read and explicitly acknowledge the current document.'] : []),
     ...(signal === 'Cleanup waiting' ? ['No cleanup action assigned to you now.'] : []),

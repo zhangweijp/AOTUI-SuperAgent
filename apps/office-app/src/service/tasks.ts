@@ -3,7 +3,7 @@ import type { EntityRef, TaskStatus } from '../contracts.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, OfficeError, parseTime, requireOffice, text } from './database.js';
 import { checkedLinks, childCounts, deliveryReceipt, deliveryStage, getMessage, getTask, isTerminal, visibleLinks, type TaskRow } from './read-model.js';
 import { acknowledgeRouterHandoff, canAcknowledgeRouterHandoff, eligibleRouterHandoffMembers, notifyRouterHandoff, requireRouterHandoffAcknowledgment,
-  routerHandoffCandidate, saveRouterHandoffDocument } from './router-handoff.js';
+  routerHandoffCandidate, routerHandoffSuccessor, saveRouterHandoffDocument } from './router-handoff.js';
 
 export interface NewTask {
   operationKey: string;
@@ -113,6 +113,8 @@ export function readModelHandoffSource(db: OfficeDb, actor: EmployeeRow, taskId:
 
 export function touchTaskParties(db: OfficeDb, task: TaskRow, other: Iterable<string> = []): void {
   const affected = new Set([task.assignee_id, task.reviewer_id, ...other]);
+  const successor = routerHandoffSuccessor(db, task);
+  if (successor) affected.add(successor);
   const parent = parentOf(db, task);
   if (parent) {
     affected.add(parent.assignee_id);
@@ -342,7 +344,8 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
     tenantId, current.task_id, nextRev, history.kind, reqVersion, latest?.sub_version ?? null, actor.employee_id, history.feedback,
     history.newAssignee === null ? null : current.assignee_id, history.newAssignee, now);
     const result = getTask(db, tenantId, current.task_id);
-    touchTaskParties(db, result, handoffRecipient ? [current.assignee_id, handoffRecipient] : [current.assignee_id]);
+    const previousSuccessor = submissionId !== current.latest_submission_id ? routerHandoffSuccessor(db, current) : undefined;
+    touchTaskParties(db, result, previousSuccessor ? [current.assignee_id, previousSuccessor] : [current.assignee_id]);
     if (handoffRecipient) notifyRouterHandoff(db, result, handoffRecipient);
     if (notify) notifyTaskParty(db, result, notify);
     return observation(result);

@@ -850,9 +850,33 @@ it('exchanges same-department roles only after a private, current handoff is ack
     const candidates = async () => (await office.listPendingAttentions()).filter(item => item.employeeId === incoming.route.employeeId);
     const [first] = await candidates();
     expect(first?.requestId).toBeTypeOf('string');
-    await office.acknowledgeAttention(first!.requestId);
+    const ordinary = (await office.listPendingAttentions()).find(item => item.employeeId === outgoing.route.employeeId);
+    expect(ordinary?.requestId).toBeTypeOf('string');
+    expect(await office.canForwardAttention(ordinary!.requestId)).toBe(true);
+    await office.acknowledgeAttention(ordinary!.requestId);
+    expect(await office.canForwardAttention(first!.requestId)).toBe(true);
     const publication = { bindingId: incoming.bindingId, runtimeInstanceId: incoming.app.instanceId, requestIds: [first!.requestId] };
-    expect(await office.readPublishedAttention(publication)).toMatchObject({ requestIds: [first!.requestId] });
+    const prove = async (filter = publication) => {
+      const proof = await office.readPublishedAttention(filter);
+      expect(proof).not.toBeNull();
+      return { current: proof!.requestIds, superseded: proof!.supersededHandoffRequestIds };
+    };
+    await taskAction(chief, 'set_hold', body1, { operation_key: 'hold-first', held: true });
+    expect(await office.canForwardAttention(first!.requestId)).toBe(false);
+    // Simulate an original request already accepted by the bridge just as this hold took effect.
+    await office.acknowledgeAttention(first!.requestId);
+    expect(await prove()).toEqual({ current: [], superseded: undefined });
+    await expect.poll(async () => {
+      const { turn, observation } = await adopt(incoming);
+      try {
+        return {
+          held: observation.views.find(view => view.type === 'TaskDetail' && view.name === title)?.body.includes('**On hold:**'),
+          canAcknowledge: !!locate(observation, 'TaskDetail', 'acknowledge_handoff', title),
+        };
+      } finally { turn.release(); }
+    }, { timeout: 5000 }).toEqual({ held: true, canAcknowledge: false });
+    await taskAction(chief, 'set_hold', '**On hold:**', { operation_key: 'unhold-first', held: false });
+    expect(await prove()).toEqual({ current: [first!.requestId], superseded: undefined });
     const approveEarly = async (body: string, key: string) => {
       const review = await turnWithTool(chief, 'TaskDetail', 'review_work', body);
       expect(review.view.body).toContain('cannot accept yet');
@@ -873,15 +897,26 @@ it('exchanges same-department roles only after a private, current handoff is ack
     const ack1 = await turnWithTool(incoming, 'TaskDetail', 'acknowledge_handoff', body1);
     expect(ack1.view.body).toContain('does not write to Memory');
     expect((await invoke(ack1, { operation_key: 'acknowledge-first' })).success).toBe(true);
+    expect(await prove()).toEqual({ current: [], superseded: [first!.requestId] });
     await taskAction(chief, 'review_work', 'The successor acknowledged this version.',
       { operation_key: 'revise-first', decision: 'revise', feedback: 'Include the monthly register.' });
-    expect(await office.readPublishedAttention(publication)).toMatchObject({ requestIds: [] });
+    expect(await office.canForwardAttention(first!.requestId)).toBe(false);
     await taskAction(outgoing, 'submit_handoff', title, { operation_key: 'share-second', body: body2 });
     await approveEarly(body2, 'old-consent-is-not-current');
     const ack2 = await turnWithTool(incoming, 'TaskDetail', 'acknowledge_handoff', body2);
     const [second] = await candidates();
     expect(second?.requestId).toBeTypeOf('string');
     expect(second?.requestId).not.toBe(first!.requestId);
+    expect(await office.canForwardAttention(second!.requestId)).toBe(true);
+    const mixedIds = [first!.requestId, second!.requestId, ordinary!.requestId];
+    expect(await prove({ ...publication, requestIds: mixedIds })).toEqual({ current: [], superseded: [first!.requestId] });
+    await office.acknowledgeAttention(second!.requestId);
+    expect(await prove({ ...publication, requestIds: mixedIds })).toEqual({
+      current: [second!.requestId], superseded: [first!.requestId],
+    });
+    expect(await prove({ bindingId: outgoing.bindingId, runtimeInstanceId: outgoing.app.instanceId, requestIds: mixedIds }))
+      .toEqual({ current: [ordinary!.requestId], superseded: undefined });
+    expect(await office.readPublishedAttention({ ...publication, bindingId: outgoing.bindingId })).toBeNull();
     expect(ack2.view.body).not.toContain(body1);
     expect((await invoke(ack2, { operation_key: 'acknowledge-second' })).success).toBe(true);
     await expect(office.readRouterHandoff(tenant, taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
@@ -920,9 +955,10 @@ it('exchanges same-department roles only after a private, current handoff is ack
     await expect(office.confirmRouterHandoff(tenant, confirm, true)).rejects.toMatchObject({
       code: 'CONFLICT', message: expect.stringContaining('原任务通知未完成'),
     });
-    // Simulate trusted Host receipts only for original, current work, never for the superseded v1 notice.
+    // Simulate trusted Host receipts only for ordinary work. Explicitly acknowledging the document
+    // can retire either of its obsolete notices, but does not fabricate publication receipts.
     for (const { request_id, employee_id } of before) {
-      if (employee_id !== outgoing.route.employeeId && request_id !== second!.requestId) continue;
+      if (employee_id !== outgoing.route.employeeId) continue;
       await office.acknowledgeAttention(request_id);
       await office.acknowledgeHandoff(request_id);
     }
@@ -930,7 +966,8 @@ it('exchanges same-department roles only after a private, current handoff is ack
     const applied = await office.confirmRouterHandoff(tenant, confirm, true);
     expect(applied).toEqual({ ...selection, outgoingRevision: 2, incomingRevision: 3 });
     expect(taskNotices()).toEqual(afterReceipts);
-    expect(afterReceipts.find(row => row.request_id === first!.requestId)?.handed_off_at).toBeNull();
+    for (const id of [first!.requestId, second!.requestId])
+      expect(afterReceipts.find(row => row.request_id === id)?.handed_off_at).toBeNull();
     expect(await office.confirmRouterHandoff(tenant, confirm, false)).toEqual(applied);
     await expect(office.confirmRouterHandoff(tenant, { ...confirm, documentVersion: 1 }, true))
       .rejects.toMatchObject({ code: 'OPERATION_KEY_CONFLICT' });

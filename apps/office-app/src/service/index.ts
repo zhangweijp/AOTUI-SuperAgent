@@ -203,7 +203,7 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     submitAuthorizedCleanupAction: (tenantId: string, taskId: string, input: HumanCancellationInput) =>
       call('submitAuthorizedCleanupAction', tenantId, taskId, input),
     listPendingAttentions: (limit?: number, after?: OfficeAttentionCursor) => call('listPendingAttentions', limit, after),
-    ...(options.calendarEnabled === true || options.knowledgeEnabled === true || options.channelsEnabled === true ? { canForwardAttention: (requestId: string) => call('canForwardAttention', requestId) } : {}),
+    canForwardAttention: (requestId: string) => call('canForwardAttention', requestId),
     acknowledgeAttention: (requestId: string) => call('acknowledgeAttention', requestId),
     acknowledgeHandoff: (requestId: string) => call('acknowledgeHandoff', requestId),
     readPublishedAttention: (filter: PublishedAttentionFilter) => call('readPublishedAttention', filter),

@@ -140,6 +140,32 @@ export function currentRouterHandoffNoticeSql(db: OfficeDb): string {
   )`;
 }
 
+export function isRouterHandoffNotice(db: OfficeDb, requestId: string): boolean {
+  return db.hasRouterHandoffs() && !!db.get('SELECT 1 FROM router_handoff_documents WHERE incoming_notice_id = ?', requestId);
+}
+
+export const hasRouterHandoffNoticeSql = `EXISTS (
+  SELECT 1 FROM router_handoff_documents h WHERE h.incoming_notice_id = o.request_id
+)`;
+
+// Retirement is not a publication receipt. A hold or temporary loss of access does not retire a notice.
+export const supersededRouterHandoffNoticeSql = `EXISTS (
+  SELECT 1 FROM router_handoff_documents h
+  JOIN submissions s ON s.tenant_id = h.tenant_id AND s.submission_id = h.submission_id
+  JOIN tasks plan ON plan.tenant_id = s.tenant_id AND plan.task_id = s.task_id
+  JOIN employees predecessor ON predecessor.tenant_id = h.tenant_id AND predecessor.employee_id = h.outgoing_employee_id
+  JOIN employees successor ON successor.tenant_id = h.tenant_id AND successor.employee_id = h.incoming_employee_id
+  WHERE h.incoming_notice_id = o.request_id AND h.tenant_id = o.tenant_id AND h.incoming_employee_id = o.employee_id
+    AND o.subject_type = 'task' AND plan.task_id = o.subject_id
+    AND (h.acknowledged_at IS NOT NULL OR plan.status IN ('revision_requested', 'accepted', 'cancelled')
+      OR plan.latest_submission_id IS NOT h.submission_id OR plan.req_version <> s.req_version
+      OR predecessor.revision > h.outgoing_revision OR successor.revision > h.incoming_revision)
+)`;
+
+export function routerHandoffSuccessor(db: OfficeDb, task: TaskRow): string | undefined {
+  return currentDocument(db, task)?.incoming_employee_id;
+}
+
 function visibleDocument(db: OfficeDb, task: TaskRow, actor: EmployeeRow) {
   const doc = currentDocument(db, task);
   if (!doc || !actor.active || ![doc.outgoing_employee_id, doc.incoming_employee_id, task.reviewer_id].includes(actor.employee_id)) return;
@@ -250,6 +276,7 @@ export function confirmRouterHandoff(db: OfficeDb, tenantId: string, spaceId: st
       WHERE o.tenant_id = ? AND o.employee_id IN (?, ?) AND o.subject_type = 'task' AND o.handed_off_at IS NULL
         AND (t.assignee_id = o.employee_id OR t.reviewer_id = o.employee_id OR EXISTS (SELECT 1 FROM router_handoff_documents h
           WHERE h.tenant_id = t.tenant_id AND h.submission_id = t.latest_submission_id AND h.incoming_notice_id = o.request_id))
+        AND NOT ${supersededRouterHandoffNoticeSql}
       LIMIT 1`, tenantId, ...ids),
     'CONFLICT', '仍有原任务通知未完成认知交接，请先等待或处理。');
 
