@@ -433,13 +433,20 @@ describe('Office service consumer', () => {
     expect(teammate.search?.items).not.toContainEqual(expect.objectContaining({ ref: unresolved.ref }));
     expect(teammate.details).toMatchObject([{ kind: 'task', canDeliver: false }]);
 
-    // The Owner's review queue must not depend on the 24 most recent active tasks.
-    for (let i = 0; i < 24; i++) {
+    // Neither the Owner's 24-row preview nor the employee's last 100 records bound current duties.
+    for (let i = 0; i < 100; i++) {
       expect((await asChief('execute', { kind: 'create_task', input: {
         operationKey: 'newer-' + i, title: 'Newer ' + i, brief: 'Check supporting records.',
         assignee: { entity_type: 'employee', id: 'router' }, internalOnly: true,
       } })).ok).toBe(true);
     }
+    const work = await office.getEmployeeWork('test', chief.employeeId);
+    expect(work.tasks.asReviewer).toHaveLength(100);
+    expect(work.tasks.asReviewer.map(item => item.taskId)).not.toContain(unresolved.ref.id);
+    expect(work.associatedTasks).toHaveLength(101);
+    expect(work.associatedTasks.filter(item => item.relation === 'chief_delivery').map(item => item.taskId))
+      .toEqual([unresolved.ref.id]);
+    expect(work.associatedTasks.map(item => item.taskId)).not.toContain(normal.ref.id);
     const { activeTasks, needsYou } = await office.overviewTasks('test');
     expect(activeTasks).toHaveLength(24);
     expect(activeTasks.map(task => task.taskId)).not.toContain(unresolved.ref.id);

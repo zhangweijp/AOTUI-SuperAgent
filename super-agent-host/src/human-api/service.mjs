@@ -52,14 +52,6 @@ function humanTask(detail) {
     cancellationRecord: detail.cancellationRecord && { ...detail.cancellationRecord, entries: links(detail.cancellationRecord.entries, 'links') } };
 }
 
-function relatedTasks({ asAssignee, asReviewer, cleanupResponsibilities }) {
-  const active = row => row.status !== 'accepted' && row.status !== 'cancelled';
-  const ref = (row, relation) => ({ taskId: row.taskId, title: row.title, status: row.status, cancellationCleanupStatus: row.cancellationCleanupStatus, relation });
-  return [...asAssignee.filter(active).map(row => ref(row, 'assignee')), ...asReviewer.filter(active).map(row => ref(row, 'reviewer')),
-    ...cleanupResponsibilities.map(row => ref(row, 'cleanup_actor')),
-    ...asReviewer.filter(row => row.level === 'root' && ['accepted_awaiting_chief_delivery', 'cancelled_awaiting_chief_delivery', 'delivery_pending', 'delivery_unknown'].includes(row.deliveryStage)).map(row => ref(row, 'chief_delivery'))];
-}
-
 export function createHumanService({ store, office, events, vault, scheduler }) {
   const system = createCompanies({ store, office, vault, events });
   const supportsModelCutover=typeof scheduler?.modelCutoverQuiescent==='function' &&
@@ -166,7 +158,8 @@ export function createHumanService({ store, office, events, vault, scheduler }) 
   }
   async function activity(tenantId, employee, work) {
     const assignment = work ?? await officeCall('getEmployeeWork', tenantId, employee.employeeId);
-    return { ...scheduler.activity(employee), associatedTasks: relatedTasks(assignment.tasks) };
+    if (!Array.isArray(assignment.associatedTasks)) throw apiError('HOST_UNAVAILABLE', '当前任务责任不可用。');
+    return { ...scheduler.activity(employee), associatedTasks: assignment.associatedTasks };
   }
   function profile(org, employee, currentActivity) {
     const agent = store.getAgent(employee.agentId);

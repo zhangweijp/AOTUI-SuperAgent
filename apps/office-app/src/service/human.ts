@@ -189,13 +189,16 @@ export function submitAuthorizedCleanupAction(db: OfficeDb, tenantId: string, ta
   return readTask(db, tenantId, taskId);
 }
 
+const needsDeliverySql = `t.parent_id IS NULL AND t.origin_message_id IS NOT NULL
+  AND (t.status = 'accepted' OR t.cleanup_status = 'settled')
+  AND NOT EXISTS (SELECT 1 FROM human_deliveries d WHERE d.tenant_id = t.tenant_id AND d.root_task_id = t.task_id
+    AND d.terminal_revision = t.revision AND d.human_target = ? AND d.status = 'delivered')`;
+
 export function overviewTasks(db: OfficeDb, tenantId: string) {
   getTenant(db, tenantId);
   const activeTasks = db.all<TaskRow>(`SELECT t.* FROM tasks t WHERE t.tenant_id = ? AND t.parent_id IS NULL AND
-    (t.status NOT IN ('accepted', 'cancelled') OR t.cleanup_status = 'cleanup_pending' OR t.origin_message_id IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM human_deliveries d WHERE d.tenant_id = t.tenant_id AND d.root_task_id = t.task_id
-        AND d.terminal_revision = t.revision AND d.status = 'delivered'))
-    ORDER BY t.updated_at DESC, t.task_id LIMIT 24`, tenantId).map(task => taskSummary(db, task, HUMAN));
+    (t.status NOT IN ('accepted', 'cancelled') OR t.cleanup_status = 'cleanup_pending' OR ${needsDeliverySql})
+    ORDER BY t.updated_at DESC, t.task_id LIMIT 24`, tenantId, HUMAN).map(task => taskSummary(db, task, HUMAN));
   const upcoming = db.all<TaskRow & { due_at: number }>(`SELECT t.* FROM tasks t WHERE t.tenant_id = ? AND t.due_at IS NOT NULL
     AND ${openWorkSql} ORDER BY t.due_at, t.task_id LIMIT 24`, tenantId).map(task => ({
     source: 'task' as const, taskId: task.task_id, title: task.title, assigneeId: task.assignee_id,
@@ -249,25 +252,39 @@ export function overviewTasks(db: OfficeDb, tenantId: string) {
 export function getEmployeeWork(db: OfficeDb, tenantId: string, employeeId: string) {
   db.employee(tenantId, employeeId, false);
   const principal = employeePrincipal(employeeId);
-  const rows = db.all<TaskRow>(`SELECT t.* FROM tasks t WHERE t.tenant_id = ? AND (
-    t.assignee_id = ? OR t.reviewer_id = ? OR EXISTS (SELECT 1 FROM cleanup_grants g WHERE g.tenant_id = t.tenant_id
-      AND g.task_id = t.task_id AND g.substitute = ? AND g.revoked_at IS NULL)) ORDER BY t.updated_at DESC, t.task_id`,
-  tenantId, employeeId, employeeId, principal);
+  const rows = db.all<TaskRow & { openWork: number; needsDelivery: number }>(`
+    SELECT t.*, (${openWorkSql}) AS openWork, (${needsDeliverySql}) AS needsDelivery
+    FROM tasks t WHERE t.tenant_id = ? AND (
+      t.assignee_id = ? OR t.reviewer_id = ? OR EXISTS (SELECT 1 FROM cleanup_grants g WHERE g.tenant_id = t.tenant_id
+        AND g.task_id = t.task_id AND g.substitute = ? AND g.revoked_at IS NULL)) ORDER BY t.updated_at DESC, t.task_id`,
+  HUMAN, tenantId, employeeId, employeeId, principal);
+  // The inspector's recent history is not the ledger of outstanding responsibilities.
   const taskItems = rows.slice(0, 100).map(row => taskSummary(db, row, HUMAN));
-  const cleanupResponsibilities = rows.filter(row => {
-    if (row.status === 'accepted' || row.cleanup_status === 'settled') return false;
-    const cleanup = cancellationDetail(db, row, HUMAN);
-    return cleanup && !cleanup.ownCleanupConfirmed &&
-      (cleanup.effectiveReportActor?.kind === 'agent' && cleanup.effectiveReportActor.employeeId === employeeId ||
-        cleanup.effectiveConfirmActor?.kind === 'agent' && cleanup.effectiveConfirmActor.employeeId === employeeId);
-  }).slice(0, 100).map(row => taskSummary(db, row, HUMAN));
+  const cleanupResponsibilities = [];
+  const associatedTasks = [];
+  for (const row of rows) {
+    let relation: 'assignee' | 'reviewer' | 'cleanup_actor' | 'chief_delivery';
+    if (row.openWork && row.assignee_id === employeeId) relation = 'assignee';
+    else if (row.openWork && row.reviewer_id === employeeId) relation = 'reviewer';
+    else if (row.needsDelivery && row.reviewer_id === employeeId) relation = 'chief_delivery';
+    else {
+      if (row.status === 'accepted' || row.cleanup_status === 'settled') continue;
+      const cleanup = cancellationDetail(db, row, HUMAN);
+      if (!cleanup || cleanup.ownCleanupConfirmed || ![cleanup.effectiveReportActor, cleanup.effectiveConfirmActor]
+        .some(actor => actor?.kind === 'agent' && actor.employeeId === employeeId)) continue;
+      relation = 'cleanup_actor';
+      if (cleanupResponsibilities.length < 100) cleanupResponsibilities.push(taskSummary(db, row, HUMAN));
+    }
+    associatedTasks.push({ taskId: row.task_id, title: row.title, status: row.status,
+      cancellationCleanupStatus: row.cleanup_status, relation });
+  }
   const recentConversations = db.all<ConversationRow>(`SELECT * FROM conversations WHERE tenant_id = ?
     AND ? IN (participant_a, participant_b) ORDER BY updated_at DESC, conversation_id LIMIT 24`, tenantId, principal)
     .map(row => auditSummary(db, row));
   return {
     tasks: { asAssignee: taskItems.filter(task => task.assignee.employeeId === employeeId),
       asReviewer: taskItems.filter(task => task.reviewer.employeeId === employeeId), cleanupResponsibilities },
-    recentConversations,
+    associatedTasks, recentConversations,
     asOf: iso(db.now()),
   };
 }

@@ -147,6 +147,13 @@ async function cancellationJourney(t) {
       {kind:'agent',employeeId:beforeChild.task.assignee.employeeId});
     assert.deepEqual(waitingChild.cancellationRecord.effectiveConfirmActor,
       {kind:'agent',employeeId:beforeChild.task.reviewer.employeeId});
+    const pulse = (await request('overview')).sections.activePulse;
+    assert.equal(pulse.availability, 'ok');
+    for (const employeeId of [beforeChild.task.assignee.employeeId, beforeChild.task.reviewer.employeeId]) {
+      const { associatedTasks } = pulse.data.find(employee => employee.employeeId === employeeId);
+      assert.deepEqual(associatedTasks.filter(item => item.taskId === childId).map(item => item.relation),
+        ['cleanup_actor'], 'The original execution or review is not an extra open task.');
+    }
     stage = 'revoke the active Executor grant and discard its previously captured write';
     const original = (await request('governance/host')).agents.find(a => a.role === 'executor');
     const oldGrant = original.appGrants.find(g => g.installationId === 'office');
