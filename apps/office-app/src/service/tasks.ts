@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { EntityRef, TaskStatus } from '../contracts.js';
-import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, parseTime, requireOffice, text } from './database.js';
+import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, OfficeError, parseTime, requireOffice, text } from './database.js';
 import { checkedLinks, childCounts, deliveryReceipt, deliveryStage, getMessage, getTask, isTerminal, visibleLinks, type TaskRow } from './read-model.js';
 
 export interface NewTask {
@@ -66,6 +66,44 @@ export function unresolvedChildren(db: OfficeDb, task: TaskRow): boolean {
 
 function parentOf(db: OfficeDb, task: TaskRow): TaskRow | undefined {
   return task.parent_id === null ? undefined : getTask(db, task.tenant_id, task.parent_id);
+}
+
+export function readModelHandoffSource(db: OfficeDb, actor: EmployeeRow, taskId: string) {
+  text(taskId, 'task ID');
+  const unblocked = (task: TaskRow) => {
+    if (task.held || task.status === 'cancelled') return false;
+    const parent = parentOf(db, task);
+    return !parent?.held && parent?.status !== 'cancelled';
+  };
+  const requirement = (task: TaskRow) => db.get<Pick<RequirementRow, 'brief' | 'links'>>(
+    'SELECT brief, links FROM requirements WHERE tenant_id = ? AND task_id = ? AND req_version = ?',
+    task.tenant_id, task.task_id, task.req_version);
+  const excerpt = (task: TaskRow, brief: string) =>
+    ({ taskId: task.task_id, revision: task.revision, reqVersion: task.req_version, brief });
+
+  const task = getTask(db, actor.tenant_id, taskId);
+  requireOffice((task.assignee_id === actor.employee_id || task.reviewer_id === actor.employee_id) &&
+    !isTerminal(task) && unblocked(task), 'NOT_FOUND', 'The requested task source is unavailable.');
+  const current = requirement(task);
+  requireOffice(current, 'OFFICE_STORAGE_ERROR', 'The current task requirements are unavailable.');
+  const evidence: ReturnType<typeof excerpt>[] = [];
+  const seen = new Set([taskId]);
+  for (const ref of JSON.parse(current.links) as EntityRef[]) {
+    if (ref.entity_type !== 'task' || seen.has(ref.id)) continue;
+    seen.add(ref.id);
+    let linked: TaskRow;
+    try {
+      // Task references use the existing tenant-scoped Office read ACL; do not resolve other kinds of links.
+      linked = getTask(db, actor.tenant_id, ref.id);
+    } catch (error) {
+      if (error instanceof OfficeError && error.code === 'NOT_FOUND') continue;
+      throw error;
+    }
+    if (!unblocked(linked)) continue;
+    const linkedRequirement = requirement(linked);
+    if (linkedRequirement) evidence.push(excerpt(linked, linkedRequirement.brief));
+  }
+  return { ...excerpt(task, current.brief), evidence };
 }
 
 export function touchTaskParties(db: OfficeDb, task: TaskRow, other: Iterable<string> = []): void {

@@ -15,8 +15,9 @@ import { listOwnerPublishedKnowledge, publishCompanyKnowledge, readOwnerPublishe
 import { transferExecutor, type TransferExecutorInput } from './executor-transfer.js';
 import { addDepartment, addExecutor, editCompany, editOwnerOrganizationText, editPositionBrief, getOrganization, getPositionBrief, getTenant, provisionTenant, readAddedDepartment, readAddedExecutor, renameOrganization } from './organization.js';
 import { officeSnapshot, privateMentionHome, openDetail, type DetailNavigation, type Navigation } from './projections.js';
+import { readModelHandoffSource } from './tasks.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
-  pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, workerActor,
+  pendingAttentions, prepareWorker, readPublishedAttention, recordRelease, registerWorker, renewWorker, requireCurrentInstallationBinding, workerActor,
   type PublishedAttentionFilter } from './workers.js';
 
 export function officeOperations(options: OfficeServiceOptions) {
@@ -83,6 +84,8 @@ export function officeOperations(options: OfficeServiceOptions) {
     listChiefMessages: (tenantId: string, query?: ChiefMessagesQuery) => db.read(() => listChiefMessages(db, tenantId, query)),
     listTasks: (tenantId: string, query?: TaskListQuery) => db.read(() => listTasks(db, tenantId, query)),
     readTask: (tenantId: string, taskId: string) => db.read(() => readTask(db, tenantId, taskId)),
+    readModelHandoffSource: (binding: OfficeWorkerBinding, taskId: string) => db.read(() =>
+      readModelHandoffSource(db, requireCurrentInstallationBinding(db, options.spaceId, binding), taskId)),
     overviewTasks: (tenantId: string) => db.read(() => overviewTasks(db, tenantId)),
     getEmployeeWork: (tenantId: string, employeeId: string) => db.read(() => getEmployeeWork(db, tenantId, employeeId)),
     listAuditConversations: (tenantId: string, query?: AuditConversationsQuery) =>

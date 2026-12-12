@@ -168,6 +168,11 @@ export async function openOfficeService(options: OfficeServiceOptions) {
     listChiefMessages: (tenantId: string, query?: ChiefMessagesQuery) => call('listChiefMessages', tenantId, query),
     listTasks: (tenantId: string, query?: TaskListQuery) => call('listTasks', tenantId, query),
     readTask: (tenantId: string, taskId: string) => call('readTask', tenantId, taskId),
+    async readModelHandoffSource(binding: OfficeWorkerBinding, taskId: string) {
+      const expectedNextId = nextId + 1;
+      const source = await call('readModelHandoffSource', binding, taskId);
+      return { source, isCurrent: () => !fatal && !closeRequested && nextId === expectedNextId };
+    },
     overviewTasks: (tenantId: string) => call('overviewTasks', tenantId),
     getEmployeeWork: (tenantId: string, employeeId: string) => call('getEmployeeWork', tenantId, employeeId),
     listAuditConversations: (tenantId: string, query?: AuditConversationsQuery) => call('listAuditConversations', tenantId, query),

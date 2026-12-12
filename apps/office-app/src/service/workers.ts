@@ -30,14 +30,20 @@ interface RegistrationRow {
   healthy: 0 | 1;
 }
 
-export function prepareWorker(db: OfficeDb, options: OfficeServiceOptions, binding: OfficeWorkerBinding):
-  { bindingId: string; credential: string } {
+export function requireCurrentInstallationBinding(db: OfficeDb, spaceId: string, binding: OfficeWorkerBinding): EmployeeRow {
   const { tenantId, employeeId, agentId, installationId, incarnationId, grantId } = binding;
   const employee = db.employee(tenantId, employeeId);
   const installation = db.installation(tenantId, employeeId);
-  requireOffice(employee.space_id === options.spaceId && employee.agent_id === agentId && installation &&
+  requireOffice(employee.space_id === spaceId && employee.agent_id === agentId && installation &&
     installation.installation_id === installationId && installation.incarnation_id === incarnationId &&
     installation.grant_id === grantId, 'INSTALLATION_UNAVAILABLE', 'The Office installation binding is not current.');
+  return employee;
+}
+
+export function prepareWorker(db: OfficeDb, options: OfficeServiceOptions, binding: OfficeWorkerBinding):
+  { bindingId: string; credential: string } {
+  requireCurrentInstallationBinding(db, options.spaceId, binding);
+  const { tenantId, employeeId, installationId, incarnationId, grantId } = binding;
   requireOffice(!db.get('SELECT 1 FROM worker_launches WHERE tenant_id = ? AND employee_id = ? AND released_at IS NULL',
     tenantId, employeeId), 'RELEASE_UNVERIFIED', 'An earlier Office Worker has no confirmed release.');
   const bindingId = randomUUID();

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openOfficeService, type OfficeService, type OfficeWorkerBinding, type OfficeWorkerLaunch,
-  type ProvisionTenantInput } from '../dist/service/index.js';
+  type EntityRef, type ProvisionTenantInput } from '../dist/service/index.js';
 import { digest, OfficeDb } from '../dist/service/database.js';
 import { sendChiefMessage } from '../dist/service/chat.js';
 import { provisionTenant } from '../dist/service/organization.js';
@@ -472,6 +472,124 @@ describe('Office service consumer', () => {
     expect(await office.listPendingAttentions()).toEqual([]);
   });
 
+  it('projects only the current primary brief and eligible direct task evidence through the trusted handoff entry', async () => {
+    await office.provisionTenant(seed);
+    const router = { ...chief, employeeId: 'router', agentId: 'agent-r', installationId: 'office-r', grantId: 'grant-r' };
+    const executor = { ...chief, employeeId: 'executor', agentId: 'agent-e', installationId: 'office-e', grantId: 'grant-e' };
+    const asChief = await employeeWorker(office, chief);
+    const asRouter = await employeeWorker(office, router);
+    const worker = await registeredWorker(office, executor);
+    const asExecutor = <T>(operation: unknown) => worker<T>('execute', operation);
+    const taskRef = (task: Observation): EntityRef => ({ entity_type: 'task', id: task.taskId });
+    const source = ({ taskId, revision, reqVersion }: Observation, brief: string) => ({ taskId, revision, reqVersion, brief });
+    async function execute<T = Observation>(actor: typeof asChief, operation: unknown): Promise<T> {
+      const receipt = await actor<T>(operation);
+      expect(receipt).toMatchObject({ ok: true });
+      return receipt.result!;
+    }
+    const newRoot = (name: string, brief: string, ownerMessageId?: string) => execute(asChief, { kind: 'create_task', input: {
+      operationKey: name, title: 'Excluded title: ' + name, brief, assignee: { entity_type: 'employee', id: 'router' },
+      ...(ownerMessageId ? { originMessage: { entity_type: 'message', id: ownerMessageId } } : { internalOnly: true }),
+    } });
+    const newChild = (name: string, brief: string, parent: Observation) => execute(asRouter, { kind: 'create_task', input: {
+      operationKey: name, title: 'Excluded title: ' + name, brief,
+      assignee: { entity_type: 'employee', id: 'executor' }, parentTask: taskRef(parent),
+    } });
+    const change = (actor: typeof asChief, observed: Observation, operationKey: string, brief: string, links: EntityRef[]) =>
+      execute(actor, { kind: 'update_task', observed,
+        command: { kind: 'update_requirements', operationKey, brief, links, reason: 'Not part of the candidate source.' } });
+    const hold = (observed: Observation) => execute(asChief, { kind: 'update_task', observed,
+      command: { kind: 'set_hold', operationKey: 'hold-' + observed.taskId, held: true } });
+    const cancel = (observed: Observation) => execute(asChief, { kind: 'cancel_task', observed,
+      input: { operationKey: 'cancel-' + observed.taskId, reason: 'Excluded cancellation reason.', externalEffects: 'unknown' } });
+
+    const { message } = await office.sendChiefMessage('test', { operationKey: 'private-intake', content: 'Private Owner DM sentinel.' });
+    const parent = await newRoot('approved parent', 'Parent brief, not explicitly referenced.', message.messageId);
+    let primary = await newChild('primary', 'Obsolete primary brief.', parent);
+    const historicalOnly = await newRoot('old ref', 'Prior-only evidence sentinel.');
+    primary = await change(asRouter, primary, 'old-links', 'Old requirements sentinel.', [taskRef(historicalOnly)]);
+    const nested = await newRoot('nested ref', 'Transitive evidence sentinel.');
+    const initialEvidence = await newRoot('approved evidence', 'Obsolete linked brief.');
+    const approved = 'Approved evidence: PO02 / GR02, both 40 units.';
+    const revisedEvidence = await change(asChief, initialEvidence, 'approve-facts', approved, [taskRef(nested)]);
+    const submission = await execute(asRouter, { kind: 'update_task', observed: revisedEvidence,
+      command: { kind: 'submit_work', operationKey: 'evidence-submission', result: 'Excluded linked submission.' } });
+    const evidence = await execute(asChief, { kind: 'update_task', observed: submission,
+      command: { kind: 'review_work', operationKey: 'evidence-acceptance', decision: 'accept', feedback: 'Excluded review.' } });
+    const held = await newRoot('held link', 'Held evidence sentinel.');
+    const cancelled = await newRoot('cancelled link', 'Cancelled evidence sentinel.');
+    const otherParent = await newRoot('other parent', 'Unreferenced parent brief.');
+    const otherChild = await newChild('other child', 'Independent evidence.', otherParent);
+    const { conversationId } = await execute<{ conversationId: string }>(asRouter, { kind: 'open_dm', employeeId: 'executor' });
+    const { messageId } = await execute<SendReceipt>(asRouter, { kind: 'send_message', conversationId, observed: 0,
+      input: { operationKey: 'direct-dm', content: 'Excluded even though both parties can read it.', requestAttention: false } });
+    const current = 'Current requirement: reconcile the two approved records.';
+    primary = await change(asRouter, primary, 'current-links', current, [taskRef(primary), taskRef(evidence), taskRef(evidence),
+      taskRef(held), taskRef(cancelled), taskRef(otherChild), { entity_type: 'dm', id: conversationId }, { entity_type: 'message', id: messageId }]);
+    primary = await execute(asExecutor, { kind: 'update_task', observed: primary,
+      command: { kind: 'submit_work', operationKey: 'primary-submission', result: 'Excluded primary submission.', links: [taskRef(nested)] } });
+    await hold(held);
+    await cancel(cancelled);
+
+    const expected = { ...source(primary, current), evidence: [source(evidence, approved), source(otherChild, 'Independent evidence.')] };
+    expect((await office.readModelHandoffSource(executor, primary.taskId)).source).toEqual(expected);
+    expect((await office.readModelHandoffSource(router, primary.taskId)).source).toEqual(expected);
+    await expect(office.readModelHandoffSource(chief, primary.taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(office.readModelHandoffSource(router, evidence.taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    for (const unavailable of [held, cancelled]) {
+      await expect(office.readModelHandoffSource(router, unavailable.taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    }
+    expect(await worker('readModelHandoffSource', executor, primary.taskId)).toMatchObject({ ok: false, code: 'INVALID_OPERATION' });
+
+    const parentHeld = await hold(otherParent);
+    const oneSource = { ...expected, evidence: [source(evidence, approved)] };
+    expect((await office.readModelHandoffSource(executor, primary.taskId)).source).toEqual(oneSource);
+    await expect(office.readModelHandoffSource(executor, otherChild.taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const parentReleased = await execute(asChief, { kind: 'update_task', observed: parentHeld,
+      command: { kind: 'set_hold', operationKey: 'release-other-parent', held: false } });
+    expect((await office.readModelHandoffSource(executor, primary.taskId)).source).toEqual(expected);
+    await cancel(parentReleased);
+    expect((await office.readModelHandoffSource(executor, primary.taskId)).source).toEqual(oneSource);
+    await expect(office.readModelHandoffSource(executor, otherChild.taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('requires the exact active binding and invalidates a handoff source on dispatch and close', async () => {
+    await office.provisionTenant(seed);
+    const asChief = await employeeWorker(office, chief);
+    const router = { ...chief, employeeId: 'router', agentId: 'agent-r', installationId: 'office-r', grantId: 'grant-r' };
+    await office.configureInstallation(router);
+    const task = await asChief<Observation>({ kind: 'create_task', input: { operationKey: 'handoff-root', title: 'One task',
+      assignee: { entity_type: 'employee', id: router.employeeId }, brief: 'Current source.', internalOnly: true } });
+    expect(task).toMatchObject({ ok: true });
+    const taskId = task.result!.taskId;
+    for (const key of ['tenantId', 'employeeId', 'agentId', 'installationId', 'incarnationId', 'grantId'] as const) {
+      const code = key === 'tenantId' || key === 'employeeId' ? 'NOT_FOUND' : 'INSTALLATION_UNAVAILABLE';
+      await expect(office.readModelHandoffSource({ ...router, [key]: 'wrong-' + key }, taskId)).rejects.toMatchObject({ code });
+    }
+    const wrongSpace = await openOfficeService({ ...options(), spaceId: 'another-space' });
+    try {
+      await expect(wrongSpace.readModelHandoffSource(router, taskId)).rejects.toMatchObject({ code: 'INSTALLATION_UNAVAILABLE' });
+    } finally { await wrongSpace.close(); }
+    const pending = office.readModelHandoffSource(router, taskId);
+    const laterCall = office.readCompany('test');
+    expect((await pending).isCurrent()).toBe(false);
+    await laterCall;
+    const observed = await office.readModelHandoffSource(router, taskId);
+    expect(observed.isCurrent()).toBe(true);
+    const revocation = office.revokeInstallation(router);
+    expect(observed.isCurrent()).toBe(false);
+    await revocation;
+    await expect(office.readModelHandoffSource(router, taskId)).rejects.toMatchObject({ code: 'INSTALLATION_UNAVAILABLE' });
+    const restored = { ...router, grantId: 'new-router-grant' };
+    await office.restoreInstallation(restored, router.grantId);
+    await expect(office.readModelHandoffSource(router, taskId)).rejects.toMatchObject({ code: 'INSTALLATION_UNAVAILABLE' });
+    const latest = await office.readModelHandoffSource(restored, taskId);
+    expect(latest.isCurrent()).toBe(true);
+    const closing = office.close();
+    expect(latest.isCurrent()).toBe(false);
+    await closing;
+  });
+
   it('preserves independent cleanup and formal delivery through a revoked worker and a verified substitute', async () => {
     await office.provisionTenant(seed);
     const router = { ...chief, employeeId: 'router', agentId: 'agent-r', installationId: 'office-r', grantId: 'grant-r' };
@@ -574,6 +692,10 @@ describe('Office service consumer', () => {
       assignee: { entity_type: 'employee', id: 'backup' },
     } })).result!;
     expect(moved.taskId).toBe(original.taskId);
+    await expect(office.readModelHandoffSource(executor, original.taskId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect((await office.readModelHandoffSource(replacement, original.taskId)).source).toEqual({
+      taskId: moved.taskId, revision: moved.revision, reqVersion: moved.reqVersion, brief: 'Review the invoice ledger.', evidence: [],
+    });
     expect(await asExecutor({ kind: 'update_task', observed: original,
       command: { kind: 'submit_work', result: 'Attempt from former assignee.', operationKey: 'former-write' } }))
       .toMatchObject({ ok: false, code: 'FORBIDDEN' });
