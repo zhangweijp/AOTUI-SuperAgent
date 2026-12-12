@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fail, hashValue } from './files.mjs';
-import { applyModelSwitch, checkOriginalModelAdmission, currentGrant, currentProviderRetry, currentSession, modelValidationAuthorization, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
+import { applyModelSwitch, checkOriginalModelAdmission, currentGrant, currentProviderRetry, currentSession, modelValidationAuthorization, pendingCrashFacts, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
 import { armWorkerDispatch, checkOriginalTerminal, terminalStatus } from './runtime-receipts.mjs';
 import { conflict, id, invalid, json, pageSize, unavailable, uniqueIds } from './validation.mjs';
 
@@ -206,7 +206,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       conflict('A send for this Agent and purpose is already in flight.');
     if (purpose === 'business' && session.continuation === 'awaiting_results')
       conflict('The previous Tool response still owns the session.');
-    if (!isolated) checkOriginalModelAdmission(db,agent,session,hostEpoch);
+    if (!isolated) checkOriginalModelAdmission(db,agent,session,hostEpoch,candidates);
     const profile = db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(agent.modelProfileId);
     db.prepare(
       `INSERT INTO modelRequests(requestId,sessionId,hostEpoch,agentId,modelProfileId,profileRevision,controlRevision,purpose,status,armedAtMs)
@@ -898,18 +898,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       });
     },
     listPendingCrashFacts(agentId, limit = 100) {
-      return read((db) =>
-        db
-          .prepare(
-            `SELECT o.* FROM activeRecoveryItems o JOIN modelRequests q USING(requestId) JOIN sessions s ON s.sessionId=q.sessionId
-              WHERE o.agentId=? AND s.archivedAtMs IS NULL AND o.hostEpoch<?
-              AND (o.grantId IS NULL OR EXISTS(SELECT 1 FROM grants g WHERE g.grantId=o.grantId AND g.status='active'))
-              AND NOT EXISTS(SELECT 1 FROM crashHandoffs h WHERE h.hostEpoch=? AND h.operationId=o.operationId AND h.factVersion=o.factVersion)
-              ORDER BY o.hostEpoch,o.requestId,o.ordinal LIMIT ?`,
-          )
-          .all(id(agentId), hostEpoch, hostEpoch, pageSize(limit))
-          .map((r) => ({ ...r, reference: r.reference && JSON.parse(r.reference) })),
-      );
+      return read(db=>pendingCrashFacts(db,agentId,hostEpoch,pageSize(limit))
+        .map(r=>({...r,reference:r.reference&&JSON.parse(r.reference)})));
     },
     getSession(agentId) {
       return read((db) => currentSession(db, id(agentId)) ?? null);

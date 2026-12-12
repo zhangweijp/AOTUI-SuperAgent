@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { fail, hashValue } from './files.mjs';
+import { fail, hashValue, HostStorageError } from './files.mjs';
 import { modelEndpoint } from '../model/profiles.mjs';
 import {
   conflict,
@@ -226,10 +226,18 @@ export function readyForModelSwitch(db, agent, session, hostEpoch) {
       .get({agent:agent.agentId,session:session.sessionId,source:session.sourceRequestId,epoch:hostEpoch}));
 }
 
-export function checkOriginalModelAdmission(db, agent, session, hostEpoch) {
+export function pendingCrashFacts(db, agentId, hostEpoch, limit = 1) {
+  return db.prepare(`SELECT o.* FROM activeRecoveryItems o JOIN modelRequests q USING(requestId) JOIN sessions s ON s.sessionId=q.sessionId
+    WHERE o.agentId=? AND s.archivedAtMs IS NULL AND o.hostEpoch<?
+    AND (o.grantId IS NULL OR EXISTS(SELECT 1 FROM grants g WHERE g.grantId=o.grantId AND g.status='active'))
+    AND NOT EXISTS(SELECT 1 FROM crashHandoffs h WHERE h.hostEpoch=? AND h.operationId=o.operationId AND h.factVersion=o.factVersion)
+    ORDER BY o.hostEpoch,o.requestId,o.ordinal LIMIT ?`).all(id(agentId),hostEpoch,hostEpoch,limit);
+}
+
+export function checkOriginalModelAdmission(db, agent, session, hostEpoch, candidates) {
   const {decision}=latestModelSwitch(db,agent) ?? {};
   if (['pending','blocked'].includes(decision?.status) &&
-      readyForModelSwitch(db,getAgent(db,agent.agentId),session,hostEpoch))
+      (candidates.length || (session.continuation==='idle' && !pendingCrashFacts(db,agent.agentId,hostEpoch).length)))
     fail('HOST_MODEL_SWITCH_PENDING','The next business request belongs to the active model selection.',409);
 }
 
@@ -664,7 +672,14 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
           let proofDigest=null;
           if (!cancel) {
             try { proofDigest=id(proofFor(source,target),'model switch proof'); }
-            catch { conflict('无法核对两个配置的接收方和容量证明，请选择有可信证明的现有配置。','MODEL_SWITCH_UNVERIFIED'); }
+            catch (error) {
+              const known=error instanceof HostStorageError && error.code==='HOST_CONFLICT' && [
+                '接收方不同或接口不兼容，不能沿用当前会话。',
+                '尚未核实这两个配置的同一接收方、工具兼容性或有效容量，未切换模型。',
+                '接收方或容量凭据已变化，请重新选择模型。',
+              ].includes(error.message);
+              conflict(known ? error.message : '无法核对两个配置的接收方和容量证明，请选择有可信证明的现有配置。','MODEL_SWITCH_UNVERIFIED');
+            }
           }
           const status=cancel?'available':'pending';
           return {receipt:{status,modelProfileId},decision:{...input,status,switchRevision,operationKey,proofDigest,

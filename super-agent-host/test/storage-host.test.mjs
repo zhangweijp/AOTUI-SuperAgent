@@ -698,10 +698,13 @@ if (!isMainThread) {
     await settleSwitchAttempt(h,retry,'tool-round');
     assert.equal(await h.call('modelSwitchReady',b.agentId),false);
     const followup=switchAttempt(await h.call('getSession',b.agentId),'a-followup');
+    await assert.rejects(h.call('armModelAttempt',{...followup,attentionIds:[next.attentionId]}),code('HOST_MODEL_SWITCH_PENDING'));
     await h.call('armModelAttempt',followup);
     assert.equal((await h.call('getModelRequest',followup.requestId)).modelProfileId,profile.profileId);
     await acceptSwitchAttempt(h,followup);
     assert.equal(await h.call('modelSwitchReady',b.agentId),false);
+    await assert.rejects(h.call('armModelAttempt',switchAttempt(await h.call('getSession',b.agentId),'a-too-early')),
+      code('HOST_MODEL_SWITCH_PENDING'));
     await settleSwitchAttempt(h,followup);
     assert.equal(await h.call('modelSwitchReady',b.agentId),true);
 
@@ -795,6 +798,41 @@ if (!isMainThread) {
     assert.equal(decision.status,'pending');
     assert.equal((await after.call('getSession',b.agentId)).sessionId,session.sessionId);
     assert.deepEqual((await after.call('listInteractionHistory',b.agentId)).map(unit=>unit.requestId),['a-final']);
+    await after.clean();
+  });
+
+  test('a staged switch preserves lawful A recovery but cannot consume new attention or bypass unresolved evidence', async t=>{
+    const {root}=temp(t), h=await open(t,root), b=await seed(h);
+    await h.call('putModelProfile',targetProfile);
+    const a=switchAttempt(await h.call('getSession',b.agentId),'a-before-crash');
+    await h.call('armModelAttempt',a);
+    await h.call('stageModelSwitch',modelSelection);
+    const ops=[scopedOp('original-effect',b)];
+    const [op]=(await acceptSwitchAttempt(h,a,{finishReason:'tool-calls',parts:partsFor(ops),operations:ops})).operations;
+    await h.call('armOperation',{operationId:op.operationId});
+    await h.stop();
+    const after=await open(t,root);
+    const [fact]=await after.call('listPendingCrashFacts',b.agentId);
+    const review=switchAttempt(await after.call('getSession',b.agentId),'review-crash');
+    await after.call('armModelAttempt',review);
+    await acceptSwitchAttempt(after,review);
+    await settleSwitchAttempt(after,review);
+    const attention=await after.call('acceptAttention',...notice(b,Date.now(),'new-during-recovery'));
+    const current=await after.call('getSession',b.agentId);
+    assert.equal(current.continuation,'idle');
+    assert.equal(await after.call('modelSwitchReady',b.agentId),false);
+    const recovery=switchAttempt(current,'original-recovery');
+    await assert.rejects(after.call('armModelAttempt',{...recovery,attentionIds:[attention.attentionId]}),code('HOST_MODEL_SWITCH_PENDING'));
+    await after.call('armModelAttempt',recovery);
+    await acceptSwitchAttempt(after,recovery,{anchor:{role:'user',content:'Crash Note with the original operation '+op.operationId},
+      recoveryMembers:[fact]});
+    await settleSwitchAttempt(after,recovery);
+    assert.equal((await after.call('getModelRequest',recovery.requestId)).modelProfileId,profile.profileId);
+    assert.equal(await after.call('modelSwitchReady',b.agentId),false);
+    assert.equal((await after.call('listPendingAttention',b.agentId))[0].attempts,0);
+    await after.call('recordRecoveryResolution',{operationId:op.operationId,expectedFactVersion:fact.factVersion,
+      source:'authorized_human_review',evidenceRef:'original-case'});
+    assert.equal(await after.call('modelSwitchReady',b.agentId),true);
     await after.clean();
   });
 
