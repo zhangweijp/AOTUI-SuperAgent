@@ -65,6 +65,19 @@ export function modelKeyFiles(dataDir) {
     resolve(ref) {
       try { return readPrivateFile(filename(ref)); } catch { throw invalid('CREDENTIAL_UNAVAILABLE'); }
     },
+    handoffLimits(profile) {
+      try {
+        const record = JSON.parse(readPrivateFile(join(dataDir, 'model-handoff-limits.json')));
+        const { contextWindow, maxInputTokens, maxOutputTokens, validUntilMs } = record;
+        if (Object.keys(record).length !== 10 || record.wirePolicy !== 'compatible-chat-utf8-total-v1' ||
+            profile.providerId !== 'compatible' || record.providerId !== profile.providerId ||
+            record.profileId !== profile.profileId || record.configurationRevision !== profile.revision ||
+            record.modelId !== profile.modelId || record.baseURL !== profile.baseURL ||
+            ![contextWindow,maxInputTokens,maxOutputTokens,validUntilMs].every(v => Number.isSafeInteger(v) && v > 0) ||
+            validUntilMs <= Date.now() || maxOutputTokens >= contextWindow) return null;
+        return { contextWindow, maxInputTokens, maxOutputTokens, validUntilMs };
+      } catch { return null; }
+    },
     available(ref) {
       try { return this.resolve(ref).length > 0; } catch { return false; }
     },
