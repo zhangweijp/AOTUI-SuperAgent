@@ -64,7 +64,7 @@ export function knowledgeViews(actions: Actions) {
         body: view?.body === undefined ? 'This Knowledge item is unavailable.' : [
           '# ' + view.title.replace(/[\r\n]+/g, ' '),
           view.status.replaceAll('_', ' ') + ' · revision ' + view.revision +
-            (view.publishedVersion ? view.status === 'published' ? ' · published v' + view.publishedVersion + ' · department' :
+            (view.publishedVersion ? view.status === 'published' ? ' · published v' + view.publishedVersion + ' · ' + (view.audience === 'company' ? 'company' : 'department') :
             ' · published v' + view.publishedVersion + ' remains current for readers' : ''),
           ...(view.feedback ? ['## Review feedback', view.feedback] : []),
           view.body,

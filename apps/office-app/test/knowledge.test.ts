@@ -7,7 +7,8 @@ import { officeViews } from '../dist/app/views.js';
 import type { OfficeWorkerBinding, ProvisionTenantInput } from '../src/contracts.js';
 import { createReminder, expireReminders } from '../src/service/calendar.js';
 import { iso, OfficeDb } from '../src/service/database.js';
-import { changeKnowledge, currentKnowledgeNotice, readKnowledge, submitKnowledge, visibleKnowledge } from '../src/service/knowledge.js';
+import { changeKnowledge, currentKnowledgeNotice, listOwnerPublishedKnowledge, publishCompanyKnowledge, readKnowledge,
+  readOwnerPublishedKnowledge, submitKnowledge, visibleKnowledge } from '../src/service/knowledge.js';
 import { addExecutor, provisionTenant } from '../src/service/organization.js';
 import { KNOWLEDGE_V7_MIGRATION } from '../src/service/schema.js';
 import { createTask } from '../src/service/tasks.js';
@@ -270,4 +271,107 @@ it('registers only the requested E1 View, Tool, and entity kinds in all four fea
     expect(schema.includes('"reminder"')).toBe(calendar);
     expect(views.some(view => view.name === 'KnowledgeDetail')).toBe(knowledge);
   }
+});
+
+it('releases exactly an Owner-inspected settled version across the tenant, never private drafts or new department-only versions', async () => {
+  await scratch(path => {
+    const db = new OfficeDb(path, () => start, false, true);
+    try {
+      seed(db, 'company');
+      seed(db, 'foreign');
+      db.write(() => {
+        db.run("INSERT INTO departments (tenant_id, department_id, name, overview) VALUES ('company','elsewhere','Other Department','')");
+        addExecutor(db, 'company', 'space', { operationKey: 'add-outsider', employee: {
+          departmentId: 'elsewhere', role: 'executor', employeeId: 'outsider', agentId: route('company', 'outsider').agentId, name: 'Outsider', profile: '',
+        } });
+      });
+      const actor = (id: string) => db.employee('company', id);
+      const author = actor('executor'), reviewer = actor('department_router'), chief = actor('chief'), outsider = actor('outsider');
+      const foreign = db.employee('foreign', 'chief');
+      const sourceTask = db.write(() => createTask(db, chief, { operationKey: 'source', title: 'Shared source',
+        brief: 'Review synthetic source.', internalOnly: true, assignee: { entity_type: 'employee', id: reviewer.employee_id } }));
+      const source = [{ entity_type: 'task', id: sourceTask.taskId }] as const;
+      const { knowledgeId } = db.write(() => submitKnowledge(db, author,
+        { operationKey: 'procedure', title: 'Invoice inspection', body: 'Department-approved text only.', sourceTasks: source }));
+      const change = (who: typeof author, revision: number, command: Parameters<typeof changeKnowledge>[3]) =>
+        db.write(() => changeKnowledge(db, who, { knowledgeId, revision }, command));
+      const preview = () => readOwnerPublishedKnowledge(db, 'company', 'space', knowledgeId);
+      const list = () => listOwnerPublishedKnowledge(db, 'company', 'space');
+      const release = (input: Parameters<typeof publishCompanyKnowledge>[4]) =>
+        db.write(() => publishCompanyKnowledge(db, 'company', 'space', knowledgeId, input));
+      const deny = expect.objectContaining({ code: 'NOT_FOUND', message: 'The requested object is unavailable.' });
+      expect(list()).toEqual({ items: [], nextCursor: null });
+      expect(() => preview()).toThrow(deny);
+      expect(() => release({ operationKey: 'no-private-draft', expectedRevision: 1, publishedVersion: 1 })).toThrow(deny);
+      expect(db.receipt('company', 'human', 'no-private-draft')).toBeUndefined();
+      expect(() => change(reviewer, 1, { kind: 'review', decision: 'publish', audience: 'company', operationKey: 'not-a-company-reviewer' } as unknown as Parameters<typeof changeKnowledge>[3]))
+        .toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
+      const department = { kind: 'review', decision: 'publish', operationKey: 'dept-v1' } as const;
+      expect(change(reviewer, 1, department)).toMatchObject({ revision: 2, publishedVersion: 1 });
+      const exact = preview();
+      expect(exact).toEqual({ knowledgeId, title: 'Invoice inspection', departmentId: 'team', publishedVersion: 1,
+        audience: 'department', revision: 2, body: 'Department-approved text only.', sourceTasks: source, publishedAt: iso(start) });
+      expect(list()).toEqual({ items: [{ knowledgeId, title: 'Invoice inspection', departmentId: 'team',
+        publishedVersion: 1, audience: 'department' }], nextCursor: null });
+      expect(listOwnerPublishedKnowledge(db, 'company', 'space', { limit: 1, cursor: knowledgeId }).items).toEqual([]);
+      expect(() => readOwnerPublishedKnowledge(db, 'foreign', 'space', knowledgeId)).toThrow(deny);
+      expect(() => readOwnerPublishedKnowledge(db, 'company', 'other-host-space', knowledgeId)).toThrow(deny);
+      for (const who of [chief, outsider, foreign]) expect(() => readKnowledge(db, who, knowledgeId)).toThrow(deny);
+      const request = { operationKey: 'owner-release', expectedRevision: exact.revision, publishedVersion: exact.publishedVersion };
+      const notices = rows(db), immutableV1 = db.all('SELECT * FROM knowledge_versions');
+      const outsiderHome = actor('outsider').home_projection_seq, foreignHome = db.employee('foreign', 'chief').home_projection_seq;
+      expect(() => release({ ...request, expectedRevision: 1 })).toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT' }));
+      expect(() => release({ ...request, publishedVersion: 2 })).toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT' }));
+      expect(version(db)).toEqual({ user_version: 8 });
+      expect(db.receipt('company', 'human', request.operationKey)).toBeUndefined();
+      const approved = release(request);
+      expect(approved).toEqual({ knowledgeId, publishedVersion: 1, revision: 3, audience: 'company' });
+      expect(release(request)).toEqual(approved);
+      expect(() => release({ ...request, publishedVersion: 2 })).toThrow(expect.objectContaining({ code: 'OPERATION_KEY_CONFLICT' }));
+      expect(preview().audience).toBe('company');
+      expect(db.all('SELECT * FROM knowledge_versions')).toEqual(immutableV1);
+      expect(rows(db)).toEqual(notices);
+      expect(actor('outsider').home_projection_seq).toBe(outsiderHome + 1);
+      expect(db.employee('foreign', 'chief').home_projection_seq).toBe(foreignHome);
+      expect(db.hasCompanyKnowledge()).toBe(true);
+      expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+      for (const who of [chief, outsider]) {
+        expect(readKnowledge(db, who, knowledgeId)).toMatchObject({ body: exact.body, sourceTasks: source,
+          revision: exact.revision, audience: 'company', canEdit: false, canReview: false, canSubmit: false });
+        expect(visibleKnowledge(db, who, false).map(item => item.knowledgeId)).toEqual([knowledgeId]);
+        expect(visibleKnowledge(db, who, true)).toEqual([]);
+        expect(visibleKnowledge(db, who, false, false)).toEqual([]);
+      }
+      expect(visibleKnowledge(db, foreign, false)).toEqual([]);
+      expect(() => readKnowledge(db, foreign, knowledgeId)).toThrow(deny);
+      expect(readKnowledge(db, author, knowledgeId).revision).toBe(3);
+
+      const firstEdit = change(author, 3, { kind: 'edit', oldText: 'Department-approved', newText: 'Unapproved private draft',
+        operationKey: 'prepare-v2' });
+      expect(firstEdit).toMatchObject({ revision: 4, status: 'draft' });
+      expect(readKnowledge(db, outsider, knowledgeId)).toMatchObject({ body: exact.body, audience: 'company', revision: exact.revision });
+      expect(list().items).toEqual([]);
+      expect(() => preview()).toThrow(deny);
+      change(author, 4, { kind: 'submit_for_review', operationKey: 'submit-v2' });
+      expect(currentKnowledgeNotice(db, reviewer, knowledgeId, 5)).toBe(true);
+      const replacement = change(reviewer, 5, { ...department, operationKey: 'dept-v2' });
+      expect(replacement).toMatchObject({ revision: 6, publishedVersion: 2 });
+      expect(() => readKnowledge(db, outsider, knowledgeId)).toThrow(deny);
+      expect(visibleKnowledge(db, chief, false)).toEqual([]);
+      expect(actor('outsider').home_projection_seq).toBe(outsiderHome + 2);
+      expect(release(request)).toEqual(approved);
+      expect(preview()).toMatchObject({ audience: 'department', publishedVersion: 2 });
+      // A synthetic corrupted legacy source fails closed; none of its title, body, or Ref reaches other departments.
+      db.write(() => db.run("UPDATE knowledge_versions SET source_tasks=? WHERE tenant_id='company' AND knowledge_id=? AND version=2",
+        JSON.stringify([{ entity_type: 'task', id: 'nonexisting-current-source' }]), knowledgeId));
+      expect(() => preview()).toThrow(deny);
+      expect(() => release({ operationKey: 'bad-sources', expectedRevision: 6, publishedVersion: 2 })).toThrow(deny);
+      expect(db.receipt('company', 'human', 'bad-sources')).toBeUndefined();
+      expect(db.all('SELECT * FROM knowledge_versions WHERE version=1')).toEqual(immutableV1);
+    } finally { db.close(); }
+    expect(() => new OfficeDb(path, () => start)).toThrow(expect.objectContaining({ code: 'OFFICE_SCHEMA_VERSION' }));
+    const reopened = new OfficeDb(path, () => start, false, true);
+    try { expect(reopened.hasCompanyKnowledge()).toBe(true); }
+    finally { reopened.close(); }
+  });
 });

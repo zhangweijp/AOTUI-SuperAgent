@@ -45,7 +45,7 @@ function reminderItem(reminder: ReminderView): ResultItem<ReminderRef> {
 
 function knowledgeItem(item: KnowledgeView): ResultItem<KnowledgeRef> {
   return { ref: { entity_type: 'knowledge', id: item.knowledgeId }, label: item.title,
-    summary: item.status.replaceAll('_', ' ') + (item.publishedVersion ? ' · v' + item.publishedVersion + ' · department' : '') };
+    summary: item.status.replaceAll('_', ' ') + (item.publishedVersion ? ' · v' + item.publishedVersion + ' · ' + (item.audience ?? 'department') : '') };
 }
 
 function employeeItem(row: EmployeeRow): ResultItem {
@@ -289,7 +289,7 @@ function search(db: OfficeDb, actor: EmployeeRow, navigation: SearchNavigation) 
     items.push(...reminders.filter(row => !query || matches(row.note, row.triggerAt)).map(reminderItem));
   }
   if (!input.within && selected.includes('knowledge') && scope !== 'unread') {
-    const all = visibleKnowledge(db, actor, scope === 'actionable');
+    const all = visibleKnowledge(db, actor, scope === 'actionable', scope === 'all');
     items.push(...all.filter(row => (scope !== 'mine' || row.authored || row.canReview) &&
       (!query || matches(row.title, row.body))).map(knowledgeItem));
   }
