@@ -746,6 +746,7 @@ export interface OrganizationSnapshot {
   supportsStaffingMemoryOptOut?: true;
   supportsCompanyKnowledgeRelease?: true;
   supportsExecutorTransfer?: true;
+  supportsRouterHandoff?: true;
   chief: EmployeeProfileSummary | null;
   departments: DepartmentNode[];
   unassignedOrInactiveEmployees: EmployeeProfileSummary[];
@@ -765,6 +766,22 @@ export interface TransferExecutorResult {
   departmentId: string;
   revision: number;
 }
+
+export interface RouterHandoffPreview {
+  departmentId: string;
+  taskId: string;
+  taskRevision: number;
+  submissionId: string;
+  documentVersion: number;
+  body: string;
+  outgoingEmployeeId: string;
+  outgoingRevision: number;
+  incomingEmployeeId: string;
+  incomingRevision: number;
+}
+
+export type RouterHandoffResult = Omit<RouterHandoffPreview, 'body'>;
+export type ConfirmRouterHandoffInput = Omit<RouterHandoffResult, 'taskId'> & { operationKey: string };
 
 export interface PublishedKnowledgeSummary {
   knowledgeId: string;
@@ -1230,6 +1247,17 @@ export interface HumanApiClient {
     input: TransferExecutorInput,
     opts?: RequestOptions,
   ): Promise<TransferExecutorResult>;
+  readRouterHandoff?(
+    tenantId: string,
+    taskId: string,
+    opts?: RequestOptions,
+  ): Promise<RouterHandoffPreview>;
+  confirmRouterHandoff?(
+    tenantId: string,
+    taskId: string,
+    input: ConfirmRouterHandoffInput,
+    opts?: RequestOptions,
+  ): Promise<RouterHandoffResult>;
   getEmployeeInspector(
     tenantId: string,
     employeeId: string,

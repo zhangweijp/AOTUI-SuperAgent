@@ -15,6 +15,7 @@ import type {
   CompanyOverviewResponse,
   CompanyProvisioningResult,
   CompanySummary,
+  ConfirmRouterHandoffInput,
   CreateCompanyInput,
   CreateDepartmentInput,
   CreateDepartmentResult,
@@ -43,6 +44,8 @@ import type {
   RequestOptions,
   RestoreModelCutoverInput,
   RevokeCleanupRoleInput,
+  RouterHandoffPreview,
+  RouterHandoffResult,
   SendChiefMessageInput,
   SendChiefMessageResponse,
   SetInitialEmployeeModelInput,
@@ -102,6 +105,10 @@ function confirmedModelCutover(
 function knowledgeRoute(tenantId: string, knowledgeId?: string): string {
   const root = `/tenants/${encodeURIComponent(tenantId)}/organization/published-knowledge`;
   return knowledgeId === undefined ? root : `${root}/${encodeURIComponent(knowledgeId)}`;
+}
+
+function routerHandoffRoute(tenantId: string, taskId: string): string {
+  return '/tenants/' + encodeURIComponent(tenantId) + '/organization/router-handoffs/' + encodeURIComponent(taskId);
 }
 
 function positiveVersion(value: number): boolean {
@@ -580,6 +587,39 @@ export class LocalHumanApiClient implements HumanApiClient {
       throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '调岗结果未确认，请按原员工和协作任务重试。', retryable: true });
     }
     return receipt;
+  }
+
+  async readRouterHandoff(tenantId: string, taskId: string, opts?: RequestOptions): Promise<RouterHandoffPreview> {
+    const preview = await this.requestJson<RouterHandoffPreview>('GET', routerHandoffRoute(tenantId, taskId), undefined, opts);
+    if (preview?.taskId !== taskId || ![preview.departmentId, preview.submissionId, preview.outgoingEmployeeId,
+        preview.incomingEmployeeId, preview.body].every(receiptId) || preview.outgoingEmployeeId === preview.incomingEmployeeId ||
+        ![preview.taskRevision, preview.documentVersion, preview.outgoingRevision, preview.incomingRevision].every(positiveVersion)) {
+      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '未能核对交接文档及对应版本，请重新读取。' });
+    }
+    const { departmentId, taskRevision, submissionId, documentVersion, body, outgoingEmployeeId, outgoingRevision,
+      incomingEmployeeId, incomingRevision } = preview;
+    return { departmentId, taskId, taskRevision, submissionId, documentVersion, body, outgoingEmployeeId, outgoingRevision,
+      incomingEmployeeId, incomingRevision };
+  }
+
+  async confirmRouterHandoff(
+    tenantId: string, taskId: string,
+    { operationKey, departmentId, taskRevision, submissionId, documentVersion, outgoingEmployeeId, outgoingRevision,
+      incomingEmployeeId, incomingRevision }: ConfirmRouterHandoffInput,
+    opts?: RequestOptions,
+  ): Promise<RouterHandoffResult> {
+    const result = await this.requestJson<RouterHandoffResult>('POST', routerHandoffRoute(tenantId, taskId),
+      { operationKey, departmentId, taskRevision, submissionId, documentVersion, outgoingEmployeeId, outgoingRevision,
+        incomingEmployeeId, incomingRevision }, opts);
+    if (result?.taskId !== taskId || result.departmentId !== departmentId || result.taskRevision !== taskRevision ||
+        result.submissionId !== submissionId || result.documentVersion !== documentVersion ||
+        result.outgoingEmployeeId !== outgoingEmployeeId || result.incomingEmployeeId !== incomingEmployeeId ||
+        !positiveVersion(result.outgoingRevision) || !positiveVersion(result.incomingRevision) ||
+        result.outgoingRevision !== outgoingRevision + 1 || result.incomingRevision !== incomingRevision + 1) {
+      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '主管交接回执未确认，请按原参数核对。', retryable: true });
+    }
+    return { departmentId, taskId, taskRevision, submissionId, documentVersion, outgoingEmployeeId,
+      outgoingRevision: result.outgoingRevision, incomingEmployeeId, incomingRevision: result.incomingRevision };
   }
 
   getEmployeeInspector(

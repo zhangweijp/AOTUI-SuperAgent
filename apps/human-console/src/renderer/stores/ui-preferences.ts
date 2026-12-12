@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CompanyKnowledgeReleaseInput, type CreateCompanyInput, type CreateDepartmentInput, type RestoreModelCutoverInput, type StageModelCutoverInput, type TransferExecutorInput } from '../contracts/api';
+import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CompanyKnowledgeReleaseInput, type ConfirmRouterHandoffInput, type CreateCompanyInput, type CreateDepartmentInput, type RestoreModelCutoverInput, type StageModelCutoverInput, type TransferExecutorInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
@@ -220,6 +220,42 @@ export function saveExecutorTransferDraft({ tenantId, employeeId, operationKey, 
 export function clearExecutorTransferDraft(draft: PendingExecutorTransfer): boolean {
   if (readExecutorTransferDraft(draft.tenantId)?.operationKey !== draft.operationKey) return false;
   return writeStoredString(transferDraftKey(draft.tenantId), null);
+}
+
+export type PendingRouterHandoff = ConfirmRouterHandoffInput & { tenantId: string; taskId: string };
+
+function routerHandoffDraftKey(tenantId: string) {
+  return STORAGE_PREFIX + ':tenant:' + encodeURIComponent(tenantId) + ':pending-router-handoff';
+}
+
+function exactRouterHandoffDraft({ tenantId, taskId, operationKey, departmentId, taskRevision, submissionId,
+  documentVersion, outgoingEmployeeId, outgoingRevision, incomingEmployeeId, incomingRevision }: PendingRouterHandoff): PendingRouterHandoff {
+  return { tenantId, taskId, operationKey, departmentId, taskRevision, submissionId, documentVersion, outgoingEmployeeId,
+    outgoingRevision, incomingEmployeeId, incomingRevision };
+}
+
+export function readRouterHandoffDraft(tenantId: string): PendingRouterHandoff | null {
+  try {
+    const raw = readStoredString(routerHandoffDraftKey(tenantId));
+    if (!raw) return null;
+    const draft = exactRouterHandoffDraft(JSON.parse(raw));
+    return draft.tenantId === tenantId && draft.outgoingEmployeeId !== draft.incomingEmployeeId &&
+      [draft.taskId, draft.operationKey, draft.departmentId, draft.submissionId, draft.outgoingEmployeeId, draft.incomingEmployeeId].every(cutoverId) &&
+      [draft.taskRevision, draft.documentVersion, draft.outgoingRevision, draft.incomingRevision]
+        .every(value => Number.isSafeInteger(value) && value > 0) ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRouterHandoffDraft(draft: PendingRouterHandoff): boolean {
+  const key = routerHandoffDraftKey(draft.tenantId);
+  return readStoredString(key) === null && writeStoredString(key, JSON.stringify(exactRouterHandoffDraft(draft)));
+}
+
+export function clearRouterHandoffDraft(draft: PendingRouterHandoff): boolean {
+  return readRouterHandoffDraft(draft.tenantId)?.operationKey === draft.operationKey &&
+    writeStoredString(routerHandoffDraftKey(draft.tenantId), null);
 }
 
 function readStaffingDraft(kind: PendingStaffingDraft['kind']): PendingStaffingDraft | null {
