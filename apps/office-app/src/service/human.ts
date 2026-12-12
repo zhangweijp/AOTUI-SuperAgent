@@ -233,10 +233,15 @@ export function overviewTasks(db: OfficeDb, tenantId: string) {
         summary: 'The reported external effects still need independent verification.' });
     }
   }
-  for (const task of activeTasks) {
-    if (task.deliveryStage === 'delivery_unknown') needsYou.push({ id: task.taskId + ':delivery_unknown', kind: 'delivery_unknown',
-      severity: 'warning', title: task.title, summary: 'The original delivery receipt requires verification.', relatedTaskId: task.taskId,
-      occurredAt: task.updatedAt, targetView: 'tasks' });
+  // An unresolved delivery stays in Needs You even after it leaves the active-task preview.
+  for (const item of db.all<{ taskId: string; title: string; at: number }>(`SELECT t.task_id AS taskId, t.title, d.updated_at AS at
+    FROM human_deliveries d JOIN tasks t ON t.tenant_id = d.tenant_id AND t.task_id = d.root_task_id AND t.revision = d.terminal_revision
+    WHERE d.tenant_id = ? AND d.human_target = ? AND d.status = 'unknown' AND t.parent_id IS NULL AND t.origin_message_id IS NOT NULL
+      AND t.status IN ('accepted', 'cancelled') AND t.cleanup_status IS NOT 'cleanup_pending'
+    ORDER BY d.updated_at DESC, t.task_id`, tenantId, HUMAN)) {
+    needsYou.push({ id: item.taskId + ':delivery_unknown', kind: 'delivery_unknown',
+      severity: 'warning', title: item.title, summary: 'The original delivery receipt requires verification.', relatedTaskId: item.taskId,
+      occurredAt: iso(item.at), targetView: 'tasks' });
   }
   return { activeTasks, upcoming, recentDeliveries, needsYou, asOf: iso(db.now()) };
 }

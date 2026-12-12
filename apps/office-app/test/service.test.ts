@@ -362,7 +362,7 @@ describe('Office service consumer', () => {
       .toMatchObject({ role: employee.role, profile: edit.input.newText, revision: employee.revision + 1 });
   });
 
-  it.each(['pending', 'unknown'] as const)('tells only the Chief to check a %s delivery without resending', async status => {
+  it.each(['pending', 'unknown'] as const)('keeps a %s delivery with the Chief and only escalates unknown receipts to the Owner', async status => {
     await office.provisionTenant(seed);
     const router = { ...chief, employeeId: 'router', agentId: 'agent-r', installationId: 'office-r', grantId: 'grant-r' };
     let asChief = await registeredWorker(office, chief);
@@ -432,6 +432,19 @@ describe('Office service consumer', () => {
     expect(teammate.home.tasks.items).not.toContainEqual(expect.objectContaining({ ref: unresolved.ref }));
     expect(teammate.search?.items).not.toContainEqual(expect.objectContaining({ ref: unresolved.ref }));
     expect(teammate.details).toMatchObject([{ kind: 'task', canDeliver: false }]);
+
+    // The Owner's review queue must not depend on the 24 most recent active tasks.
+    for (let i = 0; i < 24; i++) {
+      expect((await asChief('execute', { kind: 'create_task', input: {
+        operationKey: 'newer-' + i, title: 'Newer ' + i, brief: 'Check supporting records.',
+        assignee: { entity_type: 'employee', id: 'router' }, internalOnly: true,
+      } })).ok).toBe(true);
+    }
+    const { activeTasks, needsYou } = await office.overviewTasks('test');
+    expect(activeTasks).toHaveLength(24);
+    expect(activeTasks.map(task => task.taskId)).not.toContain(unresolved.ref.id);
+    expect(needsYou.filter(item => item.kind === 'delivery_unknown').map(item => item.relatedTaskId))
+      .toEqual(status === 'unknown' ? [unresolved.ref.id] : []);
   });
 
   it('recovers old send receipts using the stored message, attention and delivery after reopening the database', async () => {
