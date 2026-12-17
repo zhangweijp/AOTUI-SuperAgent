@@ -44,9 +44,9 @@ function loadPrivateChannels(path) {
 }
 
 async function run() {
-  const { values } = parseArgs({ options: { 'data-dir': { type: 'string' }, descriptor: { type: 'string' }, 'free-model-test': { type: 'boolean' }, 'office-collaboration': { type: 'boolean' }, 'office-calendar': { type: 'boolean' }, 'office-knowledge': { type: 'boolean' }, 'office-channels': { type: 'string' } } });
+  const { values } = parseArgs({ options: { 'desktop-proxy': { type: 'boolean' }, 'data-dir': { type: 'string' }, descriptor: { type: 'string' }, 'free-model-test': { type: 'boolean' }, 'office-collaboration': { type: 'boolean' }, 'office-calendar': { type: 'boolean' }, 'office-knowledge': { type: 'boolean' }, 'office-channels': { type: 'string' } } });
   const root = values['data-dir'];
-  let store, office, scheduler, endpoint, removeDescriptor;
+  let store, office, scheduler, endpoint, removeDescriptor, stopProxy;
   let stop;
   const requested = new Promise(resolve => { stop = resolve; });
   process.on('message', message => { if (message?.type === 'aotui.shutdown') stop(); });
@@ -57,6 +57,10 @@ async function run() {
     const space = assertCompatibleHostSpace(root);
     assertCompatibleDatabaseFile(join(root, 'office.sqlite'), { expectedSpaceId: space.spaceId });
     store = await openHostFromParent(root, { requireCurrentSchema: true });
+    if (values['desktop-proxy']) {
+      const { installDesktopProxy } = await import('./model/desktop-proxy.mjs');
+      stopProxy = installDesktopProxy(process);
+    }
     const vault = modelKeyFiles(root);
     const skills = createHostSkills(root, store);
     const collaboration = values['office-collaboration'] === true;
@@ -89,7 +93,13 @@ async function run() {
     removeDescriptor?.();
     // Let each owner settle its real receipts while the original databases are still held.
     try { await endpoint?.close(); }
-    finally { try { await scheduler?.close(); } finally { try { await office?.close(); } finally { store?.close(); } } }
+    finally {
+      try { await scheduler?.close(); }
+      finally {
+        stopProxy?.();
+        try { await office?.close(); } finally { store?.close(); }
+      }
+    }
     if (process.connected) process.disconnect();
   }
 }

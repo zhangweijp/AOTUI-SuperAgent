@@ -2,6 +2,8 @@
 
 Local single-Owner Electron desktop application for **AOTUI Super Agent** (macOS 26 Tahoe native Liquid Glass × Vercel Geist architectural precision, with Dark Mode, Light Mode, and Reduced Transparency accessibility parity).
 
+For first-run UX and acceptance criteria, see [模型配置与首次对话](docs/model-setup-and-first-conversation.md). This supersedes the company-first onboarding flow in earlier journey documents.
+
 ## Quick Start (Source)
 
 Run from the repository root (`Node 24`, `pnpm 10.15.1`):
@@ -30,6 +32,24 @@ node scripts/package-mac.mjs
 ```
 
 The generated `AOTUI Super Agent.app` under `release/mac-arm64-<timestamp>/` bundles the built Electron renderer (including self-hosted `Geist` & `Geist Mono` fonts), the Node 24 runtime, `super-agent-host`, `office-app`, `system-memory`, and third-party font/runtime licenses under `Contents/Resources/licenses/` (including `licenses/geist/OFL.txt` and `licenses/geist/PROVENANCE.md`).
+
+### Opening an existing desktop profile
+
+Fresh installations and compatible profiles continue to use `~/Library/Application Support/AOTUI Super Agent/space`. The December 11 build used Host 9 and Office 4. The current Host 11 and Office 21 require a different database layout.
+
+The packaged application checks for this particular legacy pair before taking its Electron instance lock. When recognized, it uses the private `desktop-v21` subdirectory for both Electron storage and the new backend. Open the original version to view old conversations and tasks. Configure a model in the new version. No credentials, messages or pending work are copied. Keep the old directory in place because its identity is bound to the original path and files.
+
+Explicit backend launches retain strict schema checks. An unknown or damaged profile must surface an error. The separate profile is not a fallback for failed launches.
+
+To exercise both releases on macOS, set `AOTUI_LEGACY_DESKTOP_TEST_APP` to the December 11 application and `AOTUI_DESKTOP_TEST_APP` to the current application, then run `node --test --test-name-pattern="Host 9" scripts/acceptance/desktop-ui.test.mjs`. The test uses its own temporary profile.
+
+### System proxy for model requests
+
+The packaged app resolves remote HTTPS destinations through Electron's default session. The Node Host requests the proxy decision for each origin, then uses it for discovery, inference and streamed tool calls. No shell proxy variables are required when launching from Finder. Local model servers and the local Human API stay direct.
+
+The Host uses the first returned route (direct, HTTP, HTTPS or SOCKS5). A failed lookup or failed connection does not trigger a separate direct replay of a model request. Proxies requiring an interactive sign-in are not supported. The CLI and externally supplied backends keep their own network settings.
+
+If a previous request was interrupted, check its status before sending another message. After reconnecting, use **运行治理 → 运行与授权 → 恢复运行** for a model still blocked by a transport failure. Resuming a pending request can incur provider charges.
 
 ### Opt-in Office preview
 

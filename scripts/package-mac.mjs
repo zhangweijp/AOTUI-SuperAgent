@@ -76,6 +76,9 @@ try {
   rmSync(join(resources,'default_app.asar'),{force:true});
   for (const file of ['LICENSE','LICENSES.chromium.html']) copy(join(dist,file),join(resources,'licenses/electron',file));
   copy(join(root,'LICENSE'),join(resources,'licenses/AOTUI-SuperAgent/LICENSE'));
+  copy(join(frontend,'src/renderer/components/glass/vendor/liquid-glass/LICENSE'),join(resources,'licenses/liquid-glass/LICENSE'));
+  copy(join(frontend,'src/renderer/features/onboarding/DeepSeek.LICENSE'),join(resources,'licenses/deepseek-harness/LICENSE'));
+  copy(join(host,'src/model/pi-ai.LICENSE'),join(resources,'licenses/pi-ai/LICENSE'));
   for (const file of ['OFL.txt','PROVENANCE.md']) {
     const src = join(frontend,'src/renderer/assets/fonts',file);
     if (existsSync(src)) copy(src,join(resources,'licenses/geist',file));

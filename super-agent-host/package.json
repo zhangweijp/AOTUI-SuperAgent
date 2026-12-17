@@ -11,6 +11,7 @@
     "@aotui/agent-driver": "0.4.0-rc.5",
     "@aotui/agent-driver-adapter": "0.6.0-rc.6",
     "better-sqlite3": "13.2.0",
+    "undici": "7.30.2",
     "@aotui/office-app": "workspace:*",
     "@aotui/system-memory": "workspace:*"
   },

@@ -20,6 +20,7 @@ export interface ConsoleRuntimeConfig {
   resolvedTheme: ResolvedTheme;
   reducedTransparency: boolean;
   descriptorError?: string | null;
+  legacyProfilePreserved?: boolean;
 }
 
 export interface HumanConsoleBridge {
