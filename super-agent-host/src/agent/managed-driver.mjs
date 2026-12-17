@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AgentDriver, createCurrentTurnTail } from '@aotui/agent-driver';
 import { buildAotuiSystemInstruction, buildViewMessageMarkup, renderAttentionTail } from '@aotui/runtime/adapters';
+import { catalogDriverConfig } from '../model/provider-catalog.mjs';
 import { handoffSystem } from '../model/handoff.mjs';
 import { declaredFunctionNames, describeToolCallMismatch, isHttpStatus, isModelInputBudgetError,
   isResponseValidationReason } from './provider-diagnostics.mjs';
@@ -589,7 +590,7 @@ export function createManagedDriver({ store, agent, sources, llm, readTrustedGui
       } catch (error) { return { status: 'rejected', issue: publicIssue(error) }; }
     },
   };
-  return new AgentDriver({ llm, sources: [hostSource, ...sources.map(captureSource)],
+  return new AgentDriver({ llm:catalogDriverConfig(llm), sources: [hostSource, ...sources.map(captureSource)],
     onRunError(error) {
       // The released Driver delivers the terminal exception synchronously before settling its one admitted Run.
       if (runs.size === 1 && isModelInputBudgetError(error)) runs.values().next().value.inputBudgetExceeded = true;

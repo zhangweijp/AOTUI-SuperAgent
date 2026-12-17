@@ -514,6 +514,8 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
         'modelId',
         'baseURL',
         'credentialRef',
+        'expectedRevision',
+        'expectedLabel',
         'label',
       ]);
       if (Object.keys(input).some((key) => !allowed.has(key)))
@@ -525,12 +527,17 @@ export function registryMethods({ read, write, finish, hostEpoch }) {
         baseURL: endpoint(baseURL),
         credentialRef: id(credentialRef, 'credentialRef'),
         label: id(label, 'label'),
+        ...(input.expectedRevision !== undefined && {expectedRevision:input.expectedRevision, expectedLabel:input.expectedLabel}),
       };
       if (profileId !== null) id(profileId, 'profileId');
       return write((db) =>
         managementResult(db, 'system:profiles', operationKey, metadata, () => {
           const key = profileId ?? randomUUID();
           const prior=db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(key);
+          // Check after replay lookup so a lost response can be recovered with the original key.
+          if (input.expectedRevision !== undefined &&
+              (!prior || prior.revision !== input.expectedRevision || prior.label !== input.expectedLabel))
+            conflict('Model profile changed.', 'REVISION_CONFLICT');
           const effectiveRef=prior && prior.credentialRef===sameCredentialAs ? prior.credentialRef : credentialRef;
           const changed=requireModelProfileEdit(db,prior,{...metadata,credentialRef:effectiveRef});
           const effectiveURL=prior && sameModelEndpoint(prior.baseURL,metadata.baseURL) ? prior.baseURL : metadata.baseURL;

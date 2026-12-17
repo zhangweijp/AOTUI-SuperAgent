@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
-const statusCodes = { VALIDATION_ERROR:400, FORBIDDEN:403, NOT_FOUND:404, CONFLICT:409, REVISION_CONFLICT:409,
+const statusCodes = {
+  MODEL_LIST_AUTH:422, MODEL_LIST_LIMIT:429, MODEL_LIST_UNAVAILABLE:502, MODEL_LIST_UNSUPPORTED:422, VALIDATION_ERROR:400, FORBIDDEN:403, NOT_FOUND:404, CONFLICT:409, REVISION_CONFLICT:409,
   IDEMPOTENCY_CONFLICT:409, OPERATION_KEY_CONFLICT:409, PROVISIONING_CONFLICT:409, CLEANUP_SEPARATION_VIOLATION:409,
   CLEANUP_EVIDENCE_REQUIRED:409, HOST_UNAVAILABLE:503, STORAGE_UNAVAILABLE:503, CREDENTIAL_UNAVAILABLE:503 };
 const domainErrors = { HOST_INVALID_INPUT:'VALIDATION_ERROR', INVALID_INPUT:'VALIDATION_ERROR', INVALID_ORGANIZATION:'VALIDATION_ERROR',
@@ -36,6 +37,8 @@ async function readBody(req) {
 
 const routes = [
   ['GET','system/bootstrap-status','bootstrap'], ['POST','system/model-profiles','modelProfile'],
+  ['GET','system/model-catalog/:routeId','catalogModels'],
+  ['POST','system/model-profiles/discover','discoverModels'],
   ['POST','companies','createCompany'], ['GET','companies/provisioning/:operationKey','provisioning'],
   ['GET','tenants/:tenantId/overview','overview'], ['GET','tenants/:tenantId/chief/messages','chiefList'],
   ['POST','tenants/:tenantId/chief/messages','chiefSend'], ['GET','tenants/:tenantId/conversations','conversations'],
