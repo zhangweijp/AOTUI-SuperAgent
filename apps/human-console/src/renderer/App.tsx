@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   CheckSquare,
-  LayoutGrid,
-  MessageCircle,
+  Cpu,
+  Sparkles,
   MessagesSquare,
   ShieldCheck,
   Users,
@@ -12,17 +12,17 @@ import {
 import { describeBlockingReason, describeHostStatus } from './contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from './context/AppRuntimeContext';
 import { useUiStore, type MainTab } from './stores/ui-preferences';
-import { GlassButton, GlassSidebar, type SidebarNavItem } from './components/glass';
+import { GlassSidebar, type SidebarNavItem } from './components/glass';
 import { ChiefConversationPanel } from './components/chief/ChiefConversationPanel';
 import { ChiefFloatingSystem } from './components/chief/ChiefFloatingSystem';
 import { FailClosedBanner, getToneDotColor } from './components/status/StatusBadges';
-import { OverviewPage } from './features/overview/OverviewPage';
 import { ConversationsPage } from './features/conversations/ConversationsPage';
 import { TasksPage } from './features/tasks/TasksPage';
 import { TaskDetailDrawer } from './features/tasks/TaskDetailDrawer';
 import { OrganizationPage } from './features/organization/OrganizationPage';
 import { GovernancePage } from './features/governance/GovernancePage';
-import { CreateCompanyModal, ModelProfileModal } from './features/onboarding/OnboardingModals';
+import { ModelSettingsPage, WelcomePage } from './features/onboarding/ModelSettingsPage';
+import { CreateCompanyModal } from './features/onboarding/OnboardingModals';
 
 export const App: React.FC = () => {
   const {
@@ -44,12 +44,11 @@ export const App: React.FC = () => {
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
   const createCompanyModalOpen = useUiStore((s) => s.createCompanyModalOpen);
-  const hasPendingProvisioning = useUiStore((s) => Boolean(s.pendingProvisioningDraft));
-  const pendingStaffingTenant = useUiStore((s) => s.pendingStaffingDraft?.tenantId);
+  const repairProfileId = useUiStore(s => s.repairProfileId);
+  const pending = useUiStore((s) => s.pendingProvisioningDraft);
   const setCreateCompanyModalOpen = useUiStore((s) => s.setCreateCompanyModalOpen);
-  const modelConfigModalOpen = useUiStore((s) => s.modelConfigModalOpen);
-  const setModelConfigModalOpen = useUiStore((s) => s.setModelConfigModalOpen);
-
+  const [returnToCompany, setReturnToCompany] = useState<MainTab | null>(null);
+  const [jump, setJump] = useState<{ tenantId: string; messageId: string }>();
   const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
 
   // Fixture-only preview hash hook for deterministic visual inspection
@@ -61,7 +60,7 @@ export const App: React.FC = () => {
     const tab = params.get('tab') as MainTab | null;
     if (
       tab &&
-      ['chief', 'overview', 'conversations', 'tasks', 'organization', 'governance'].includes(tab)
+      ['chief', 'conversations', 'tasks', 'organization', 'models', 'governance'].includes(tab)
     ) {
       setActiveTab(tab);
     }
@@ -81,7 +80,7 @@ export const App: React.FC = () => {
     if (modal === 'company') {
       setCreateCompanyModalOpen(true);
     } else if (modal === 'model') {
-      setModelConfigModalOpen(true);
+      setActiveTab('models');
     }
   }, [
     config.fixtureMode,
@@ -90,7 +89,6 @@ export const App: React.FC = () => {
     setChiefFloatingMode,
     setCreateCompanyModalOpen,
     setGovernanceSubTab,
-    setModelConfigModalOpen,
   ]);
 
   const bootstrapQuery = useQuery({
@@ -100,31 +98,36 @@ export const App: React.FC = () => {
     refetchInterval: 15000,
   });
 
-  const companies = bootstrapQuery.data?.companies ?? [];
+  const companies = (bootstrapQuery.data?.companies ?? []).filter(company => company.status === 'active');
+  const setupOnly = !companies.length || Boolean(pending?.initialSetup);
+  const firstRun = bootstrapQuery.isSuccess && setupOnly;
+  const unfinished = bootstrapQuery.data?.companies.some(c => c.status === 'provisioning_incomplete') ?? false;
   const modelProfiles = bootstrapQuery.data?.modelProfiles ?? [];
   const hasValidModelProfile = bootstrapQuery.data?.hasValidModelProfile ?? true;
   const hostOnline = Boolean(client && (bootstrapQuery.data?.hostOnline ?? true));
 
   // 自动落位到首个可用公司（不跨租户覆盖用户显式选择）
   useEffect(() => {
-    if (!bootstrapQuery.data || companies.length === 0) return;
+    if (!bootstrapQuery.data || setupOnly) return;
     const stillExists = companies.some((c) => c.tenantId === activeTenantId);
     if (!activeTenantId || !stillExists) {
       performSwitchTenant(companies[0].tenantId);
     }
-  }, [bootstrapQuery.data, companies, activeTenantId, performSwitchTenant]);
+  }, [bootstrapQuery.data, companies, activeTenantId, performSwitchTenant, setupOnly]);
 
-  // 原生 macOS 快捷键：⌘1–⌘6 严格按侧栏视觉顺序切换工作区，Esc 收起弹层与抽屉
+  // Super Agent takes the first slot. Keep the existing shortcuts for all other views.
   useEffect(() => {
     const tabOrder: MainTab[] = [
-      'overview',
       'chief',
+      'chief', // Previous conversation shortcut (⌘2).
       'tasks',
       'conversations',
       'organization',
+      'models',
       'governance',
     ];
     const onKeyDown = (e: KeyboardEvent) => {
+      if (createCompanyModalOpen && !setupOnly && !returnToCompany) return;
       if (e.key === 'Escape') {
         if (companyMenuOpen) {
           setCompanyMenuOpen(false);
@@ -137,27 +140,28 @@ export const App: React.FC = () => {
         const idx = Number(e.key) - 1;
         if (idx >= 0 && idx < tabOrder.length) {
           e.preventDefault();
-          setActiveTab(tabOrder[idx]);
+          const tab = tabOrder[idx];
+          if (setupOnly && tab !== 'chief' && tab !== 'models') return;
+          setActiveTab(tab);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [companyMenuOpen, selectedTaskId, openTaskDrawer, setActiveTab]);
+  }, [companyMenuOpen, selectedTaskId, openTaskDrawer, setActiveTab, setupOnly, createCompanyModalOpen, returnToCompany]);
 
   // 共享读取当前公司概览（供 Chief 顶栏、悬浮条与侧栏徽标共用）
   const overviewForShell = useQuery({
     queryKey: activeTenantId
       ? tenantQueryKey(activeTenantId, 'overview')
       : ['tenant', 'none', 'overview'],
-    enabled: Boolean(client && activeTenantId),
+    enabled: Boolean(client && activeTenantId && !setupOnly),
     queryFn: ({ signal }) =>
       client!.getCompanyOverview(activeTenantId!, { signal: signal ?? getTenantSignal() }),
   });
 
   const chiefActivity =
     overviewForShell.data?.sections.activePulse.data?.find((a) => a.role === 'chief') ?? null;
-  const needsYouCount = overviewForShell.data?.sections.needsYou.data?.length ?? 0;
   const activeTaskCount = overviewForShell.data?.sections.activeTasks.data?.length ?? 0;
 
   const activeCompany = companies.find((c) => c.tenantId === activeTenantId) ?? null;
@@ -175,17 +179,10 @@ export const App: React.FC = () => {
 
   const primaryItems: SidebarNavItem[] = [
     {
-      id: 'overview',
-      label: '概览',
-      shortcut: `${shortcutPrefix}1`,
-      icon: LayoutGrid,
-      badge: needsYouCount > 0 ? needsYouCount : undefined,
-    },
-    {
       id: 'chief',
-      label: 'Chief',
-      shortcut: `${shortcutPrefix}2`,
-      icon: MessageCircle,
+      label: '对话',
+      shortcut: `${shortcutPrefix}1`,
+      icon: Sparkles,
       statusDot: chiefDotColor,
     },
     {
@@ -197,48 +194,49 @@ export const App: React.FC = () => {
     },
     { id: 'conversations', label: '消息审计', shortcut: `${shortcutPrefix}4`, icon: MessagesSquare },
     { id: 'organization', label: '团队', shortcut: `${shortcutPrefix}5`, icon: Users },
+    { id: 'models', label: '模型配置', shortcut: `${shortcutPrefix}6`, icon: Cpu },
   ];
 
   const systemItems: SidebarNavItem[] = [
-    { id: 'governance', label: '运行治理', shortcut: `${shortcutPrefix}6`, icon: ShieldCheck },
+    { id: 'governance', label: '运行治理', shortcut: `${shortcutPrefix}7`, icon: ShieldCheck },
   ];
 
-  const needsFirstRunModel =
-    Boolean(client) &&
-    bootstrapQuery.isSuccess &&
-    bootstrapQuery.data.hostOnline &&
-    !hasValidModelProfile &&
-    !(activeCompany && pendingStaffingTenant === activeCompany.tenantId) &&
-    !(hasPendingProvisioning && createCompanyModalOpen);
-
-  const needsFirstRunCompany =
-    Boolean(client) &&
-    bootstrapQuery.isSuccess &&
-    bootstrapQuery.data.hostOnline &&
-    hasValidModelProfile &&
-    companies.length === 0;
-
-  const anyOnboardingModalOpen =
-    modelConfigModalOpen ||
-    needsFirstRunModel ||
-    createCompanyModalOpen ||
-    needsFirstRunCompany;
+  const openConversation = (tenantId: string) => {
+    performSwitchTenant(tenantId);
+    setCreateCompanyModalOpen(false);
+    setActiveTab('chief');
+  };
+  const resumeCompany = () => {
+    if (returnToCompany) setActiveTab(returnToCompany);
+    setReturnToCompany(null);
+  };
+  const guideModels = bootstrapQuery.isSuccess && hostOnline && activeTab !== 'models' &&
+    (firstRun || !hasValidModelProfile);
 
   return (
-    <div className="tahoe-window-shell relative flex h-full w-full gap-[10px] p-[10px] overflow-hidden">
+    <div className="tahoe-window-shell relative flex h-full w-full overflow-hidden" data-mac={isMac}>
       {/* Layer 1 · Floating Apple macOS 26 Liquid Glass Sidebar */}
       <GlassSidebar
         companies={companies}
         activeCompany={activeCompany}
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={tab => {
+          if (tab !== 'models') setReturnToCompany(null);
+          setActiveTab(tab);
+        }}
+        onMessage={messageId => {
+          if (!activeTenantId) return;
+          setJump({ tenantId: activeTenantId, messageId });
+          setActiveTab('chief');
+        }}
+        guideModels={guideModels}
+        setupOnly={setupOnly}
         primaryItems={primaryItems}
         systemItems={systemItems}
         companyMenuOpen={companyMenuOpen}
         onToggleCompanyMenu={setCompanyMenuOpen}
         onSwitchCompany={(tid) => performSwitchTenant(tid)}
         onCreateCompany={() => setCreateCompanyModalOpen(true)}
-        onOpenModelConfig={() => setModelConfigModalOpen(true)}
         themePreference={themePreference}
         onChangeTheme={setThemePreference}
         isMac={isMac}
@@ -249,12 +247,12 @@ export const App: React.FC = () => {
       />
 
       {/* Layer 2 · Clear High-Contrast Content Canvas */}
-      <main className="content-canvas relative flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
+      <main className={`content-canvas relative flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col ${activeTab === 'chief' && !setupOnly && activeCompany && hostOnline && bootstrapQuery.isSuccess ? 'conversation-workbench' : ''}`}>
         {!client ? (
           <div className="flex h-full flex-col items-center justify-center p-10 text-center">
             <div
               className="flex h-12 w-12 items-center justify-center rounded-[14px] mb-4"
-              style={{ backgroundColor: 'var(--state-danger-bg)', color: 'var(--state-danger)' }}
+              style={{ backgroundColor: 'var(--state-danger-bg)', color: 'var(--state-danger-dot)' }}
             >
               <WifiOff className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
             </div>
@@ -283,43 +281,40 @@ export const App: React.FC = () => {
               onRetry={() => void bootstrapQuery.refetch()}
             />
           </div>
-        ) : anyOnboardingModalOpen && (!activeCompany || needsFirstRunModel || needsFirstRunCompany) ? (
-          <div className="flex h-full flex-col items-center justify-center p-10" aria-hidden="true" />
-        ) : !activeTenantId ? (
-          <div className="flex h-full flex-col items-center justify-center p-10 text-center">
-            <h1 className="font-display text-[22px] font-semibold tracking-[-0.025em]">
-              欢迎使用 AOTUI Super Agent
-            </h1>
-            <p
-              className="mt-2 max-w-md text-[14px] leading-relaxed"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {!hasValidModelProfile
-                ? '先配置一个支持工具调用的模型凭证，随后一步建立你的第一家数字公司。'
-                : '模型已就绪，现在建立你的第一家数字公司与三位协作员工。'}
-            </p>
-            <div className="mt-6">
-              {!hasValidModelProfile ? (
-                <GlassButton variant="prominent" onClick={() => setModelConfigModalOpen(true)}>
-                  配置首个模型
-                </GlassButton>
-              ) : (
-                <GlassButton variant="prominent" onClick={() => setCreateCompanyModalOpen(true)}>
-                  创建数字公司
-                </GlassButton>
-              )}
-            </div>
-          </div>
+        ) : bootstrapQuery.isPending ? (
+          <div className="m-auto text-[var(--text-secondary)]" role="status">正在连接 SuperAgent…</div>
+        ) : activeTab === 'models' ? (
+          <ModelSettingsPage
+            key={repairProfileId ?? 'settings'}
+            repairProfile={repairProfileId ? modelProfiles.find(p => p.profileId === repairProfileId) : undefined}
+            initial={firstRun}
+            profiles={modelProfiles}
+            unfinished={unfinished}
+            supported={bootstrapQuery.data.managedNativeProviderIds}
+            directory={bootstrapQuery.data.modelProviders}
+            supportsRoles={bootstrapQuery.data.supportsRoleModelProfileIds === true}
+            onReady={openConversation}
+            onReturn={returnToCompany ? resumeCompany : undefined}
+          />
+        ) : firstRun ? (
+          <WelcomePage onConfigure={() => setActiveTab('models')} saved={hasValidModelProfile} legacyProfilePreserved={config.legacyProfilePreserved} />
+        ) : !activeTenantId || !activeCompany ? (
+          <div className="m-auto" role="status">正在打开工作空间…</div>
         ) : (
           <>
             {activeTab === 'chief' && (
               <ChiefConversationPanel
                 tenantId={activeTenantId}
+                key={activeTenantId}
                 variant="full"
+                agentName={activeCompany.name}
+                jump={jump?.tenantId === activeTenantId ? jump : undefined}
+                onJumpComplete={() => setJump(undefined)}
+                pulse={overviewForShell.data?.sections.activePulse.data ?? []}
+                modelLabel={modelProfiles.find(profile => profile.profileId === chiefActivity?.modelProfileId)?.label}
                 chiefActivity={chiefActivity}
               />
             )}
-            {activeTab === 'overview' && <OverviewPage tenantId={activeTenantId} />}
             {activeTab === 'conversations' && <ConversationsPage tenantId={activeTenantId} />}
             {activeTab === 'tasks' && <TasksPage tenantId={activeTenantId} />}
             {activeTab === 'organization' && <OrganizationPage tenantId={activeTenantId}
@@ -330,12 +325,12 @@ export const App: React.FC = () => {
       </main>
 
       {/* Layer 3 · Floating Chief Pill / Sheet (mutually exclusive with Chief main tab) */}
-      {activeTenantId && client && (
+      {!setupOnly && activeTab !== 'models' && activeTenantId && client && (
         <ChiefFloatingSystem tenantId={activeTenantId} chiefActivity={chiefActivity} />
       )}
 
       {/* Layer 3 · Floating Liquid Glass Task Evidence Inspector Sheet */}
-      {activeTenantId && (
+      {!setupOnly && activeTab !== 'models' && activeTenantId && (
         <TaskDetailDrawer
           tenantId={activeTenantId}
           taskId={selectedTaskId}
@@ -343,24 +338,18 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Layer 3 · Onboarding & Provisioning Sheets */}
-      <ModelProfileModal
-        open={modelConfigModalOpen || needsFirstRunModel}
-        mandatory={needsFirstRunModel}
-        existingProfiles={modelProfiles}
-        onClose={() => setModelConfigModalOpen(false)}
-      />
-      <CreateCompanyModal
-        open={!needsFirstRunModel && (createCompanyModalOpen || needsFirstRunCompany)}
-        mandatory={needsFirstRunCompany}
-        modelProfiles={modelProfiles}
-        supportsRoleModelProfileIds={bootstrapQuery.isSuccess && bootstrapQuery.data.supportsRoleModelProfileIds === true}
-        onClose={() => setCreateCompanyModalOpen(false)}
-        onCompanyReady={(newTenantId) => {
-          performSwitchTenant(newTenantId);
-          setActiveTab('chief');
+      {/* Retain selections during model management, reset them on dismissal. */}
+      {!setupOnly && createCompanyModalOpen && <CreateCompanyModal
+        onManageModels={() => {
+          setReturnToCompany(activeTab);
+          setActiveTab('models');
         }}
-      />
+        open={!returnToCompany}
+        modelProfiles={modelProfiles}
+        supportsRoleModelProfileIds={bootstrapQuery.data?.supportsRoleModelProfileIds === true}
+        onClose={() => setCreateCompanyModalOpen(false)}
+        onCompanyReady={openConversation}
+      />}
     </div>
   );
 };

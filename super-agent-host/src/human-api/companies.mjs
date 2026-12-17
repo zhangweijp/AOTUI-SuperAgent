@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { discoverModels } from '../model/discovery.mjs';
+import { managedNativeProviders } from '../model/native-providers.mjs';
+import { catalogModelId, catalogRoute, profileRoute, providerDirectory, supportsRoute, validCatalogEndpoint } from '../model/provider-catalog.mjs';
 import { modelCredentialRef, modelEndpoint, publicProfile } from '../model/profiles.mjs';
 import { apiError } from './http.mjs';
 
@@ -200,12 +203,22 @@ function validCompanyAllocation(allocation) {
   return true;
 }
 
+// Provisioning is the stable workspace preference. Later individual switches
+// must not silently change which model is offered to new members.
+function staffingModels({ modelProfileId, roleModelProfileIds }) {
+  return {
+    router: roleModelProfileIds?.orgDesignHead ?? modelProfileId,
+    executor: roleModelProfileIds?.generalExecutor ?? modelProfileId,
+  };
+}
+
 export function companySummary(record, metadata) {
   const ready = record.status === 'ready';
   const current = !ready ? record.input : metadata ?? { name: '公司资料暂不可读', overview: '' };
   return {
     tenantId: record.allocation.tenantId,
     name: current.name,
+    ...(ready && record.input?.modelProfileId && { staffingModels: staffingModels(record.input) }),
     overview: current.overview,
     ...(current.timezone && { timezone: current.timezone }),
     status: ready ? 'active' : 'provisioning_incomplete',
@@ -230,7 +243,9 @@ export function hasOfficeGrant(store, agentId) {
   return Boolean(installation?.enabled && installation.grantStatus === 'active');
 }
 
-export function createCompanies({ store, office, vault, events }) {
+export function createCompanies({ store, office, vault, events, driver }) {
+  const managedNativeProviderIds = Object.freeze(managedNativeProviders(driver));
+  const modelProviders = providerDirectory(managedNativeProviderIds);
   const inProgress = new Map();
   const additions = new Map();
 
@@ -549,28 +564,69 @@ export function createCompanies({ store, office, vault, events }) {
         hostOnline: true,
         hasValidModelProfile: profiles.some(profile => profile.status === 'valid'),
         supportsRoleModelProfileIds: true,
+        managedNativeProviderIds,
+        modelProviders,
         supportsV20Organization: true,
         modelProfiles: profiles,
         companies,
         asOf: now(),
       };
     },
+    catalogModels({routeId}) {
+      const route = catalogRoute(routeId);
+      if (!supportsRoute(route, managedNativeProviderIds)) throw apiError('NOT_FOUND','Unknown model catalog.');
+      return { models:route.models };
+    },
+    discoverModels(_p, _q, body) {
+      return discoverModels(body, fetch, managedNativeProviderIds);
+    },
     modelProfile(_p, _q, body) {
       const providerId = textField(body.providerId, 'provider ID', 100);
-      const modelId = textField(body.modelId, 'model ID');
+      let modelId = textField(body.modelId, 'model ID');
       const baseURL = modelEndpoint(textField(body.baseURL, 'provider URL', 2048));
       if (/[\u0000-\u001f\u007f]/.test(providerId + modelId)) throw apiError('VALIDATION_ERROR', 'Invalid model or provider ID.');
       const optional = {};
       if (body.profileId !== undefined) optional.profileId = textField(body.profileId, 'profile ID');
       if (body.label !== undefined) optional.label = textField(body.label, 'profile label');
-      if (optional.profileId && /[\u0000-\u001f\u007f]/.test(optional.profileId)) throw apiError('VALIDATION_ERROR', 'Invalid profile ID.');
+      if (/[\u0000-\u001f\u007f]/.test((optional.profileId ?? '') + (optional.label ?? '')))
+        throw apiError('VALIDATION_ERROR', 'Invalid profile ID or label.');
       const prior = optional.profileId && store.getModelProfile(optional.profileId);
+      const priorKey = prior && vault.available(prior.credentialRef) ? vault.resolve(prior.credentialRef) : null;
+      // Preserve the ID of an existing configuration during downgrade or key rotation.
+      const unchanged = prior?.providerId === providerId && prior.modelId === modelId &&
+        modelEndpoint(prior.baseURL) === baseURL;
+      const route = profileRoute(providerId);
+      if (!unchanged) {
+        if (!supportsRoute(route,managedNativeProviderIds) || !validCatalogEndpoint(route,baseURL))
+          throw apiError('VALIDATION_ERROR', 'Unsupported provider or endpoint.');
+        modelId = catalogModelId(route,modelId);
+        if (!modelId) throw apiError('VALIDATION_ERROR', 'Invalid model ID.');
+      }
+      if (body.keepCredential !== true && (typeof body.apiKey !== 'string' || !/^[!-~]{1,32768}$/.test(body.apiKey)))
+        throw apiError('VALIDATION_ERROR', 'Invalid model credential.');
+      // Public profile fields and operation keys must never contain a pasted credential.
+      const metadata = [providerId, baseURL, modelId, optional.label, optional.profileId, body.operationKey];
+      if ([priorKey, body.apiKey].some(key => typeof key === 'string' && metadata.some(field => field?.includes(key))))
+        throw apiError('VALIDATION_ERROR', 'Invalid model metadata.');
+      if (body.expectedRevision !== undefined || body.expectedLabel !== undefined) {
+        if (!prior || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1 ||
+            typeof body.expectedLabel !== 'string') throw apiError('VALIDATION_ERROR', 'Invalid profile edit.');
+        optional.expectedRevision = body.expectedRevision;
+        optional.expectedLabel = body.expectedLabel;
+      }
+      const renameOnly = body.keepCredential === true;
+      if (renameOnly && (!optional.expectedRevision || body.apiKey !== undefined || prior.providerId !== providerId ||
+          prior.modelId !== modelId || modelEndpoint(prior.baseURL) !== baseURL || !priorKey)) {
+        throw apiError('VALIDATION_ERROR', 'Only an existing profile label can change without a key.');
+      }
       const sameCredentialAs =
-        prior && vault.available(prior.credentialRef) && vault.resolve(prior.credentialRef) === body.apiKey
+        !renameOnly && priorKey && priorKey === body.apiKey
           ? prior.credentialRef
           : null;
       const operationRef = modelCredentialRef(body.operationKey);
-      if (prior && !vault.available(operationRef)) {
+      if (prior && !renameOnly && !vault.available(operationRef)) {
+        if (optional.expectedRevision && (prior.revision !== optional.expectedRevision || prior.label !== optional.expectedLabel))
+          throw apiError('REVISION_CONFLICT', 'Model profile changed.');
         store.checkModelProfileEdit({
           profileId: prior.profileId,
           providerId,
@@ -579,7 +635,7 @@ export function createCompanies({ store, office, vault, events }) {
           credentialRef: sameCredentialAs ?? operationRef,
         });
       }
-      const credentialRef = vault.put(body.operationKey, body.apiKey);
+      const credentialRef = renameOnly ? prior.credentialRef : vault.put(body.operationKey, body.apiKey);
       const record = store.putModelProfile(
         { operationKey: body.operationKey, providerId, modelId, baseURL, credentialRef, ...optional },
         sameCredentialAs,
@@ -601,13 +657,13 @@ export function createCompanies({ store, office, vault, events }) {
     },
     async createDepartment({ tenantId }, _q, body) {
       const { operationKey, name, overview, charterBody, parentUnitId, headName, positionName, positionBrief, modelProfileId, roleKindId, apps, skills, profile, personality } = body;
-      company(tenantId);
+      const workspace = company(tenantId);
       const cleanName = textField(name, 'unit name', 240);
       const cleanCharter = textField(charterBody, 'unit charter', 16384);
       const cleanHead = textField(headName, 'head name', 200);
       const cleanPosName = textField(positionName, 'position name', 200);
       const cleanPosBrief = textField(positionBrief, 'position brief', 8192);
-      const cleanModel = textField(modelProfileId, 'model profile ID');
+      const cleanModel = textField(modelProfileId === undefined ? staffingModels(workspace.input).router : modelProfileId, 'model profile ID');
       const cleanOverview = overview !== undefined ? optionalPlainText(overview, 'unit overview', 8192) : undefined;
       const cleanParent = parentUnitId !== undefined ? textField(parentUnitId, 'parent unit ID') : undefined;
       const cleanRoleKind = roleKindId !== undefined ? textField(roleKindId, 'RoleKind ID') : undefined;
@@ -657,9 +713,9 @@ export function createCompanies({ store, office, vault, events }) {
     },
     async addExecutor({ tenantId }, _q, body) {
       const { operationKey, unitId, positionId, name, positionName, positionBrief, modelProfileId, roleKindId, apps, skills, profile, personality } = body;
-      company(tenantId);
+      const workspace = company(tenantId);
       const cleanName = textField(name, 'employee name', 200);
-      const cleanModel = textField(modelProfileId, 'model profile ID');
+      const cleanModel = textField(modelProfileId === undefined ? staffingModels(workspace.input).executor : modelProfileId, 'model profile ID');
       const cleanProfile = optionalPlainText(profile ?? '', 'employee profile', 8192);
       const cleanPersonality = optionalPersonality(personality);
 

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { resolveDaemonConnection, type ResolvedDaemonConnection } from './api-bootstrap';
@@ -89,6 +89,31 @@ export function buildPackagedLauncherPaths(resourcesPath: string, userDataPath: 
   return { nodeBin, launcherEntry, dataDir, descriptorPath };
 }
 
+/** Use one stable, separate Electron profile for the pre-unified desktop.
+ * Both localStorage and the backend must switch together. Never retry an
+ * arbitrary startup failure against a fresh database. */
+export function selectPackagedUserData(resourcesPath: string, userDataPath: string): string {
+  const separate = join(userDataPath, 'desktop-v21');
+  const existing = lstatSync(separate, { throwIfNoEntry: false });
+  if (existing) {
+    if (!existing.isDirectory() || existing.uid !== process.getuid?.() || (existing.mode & 0o077) ||
+        realpathSync.native(separate) !== separate) {
+      throw new Error('无法安全打开新版数据目录。请检查目录权限，原有数据已保留。');
+    }
+    // Once provisioned, keep this selection even if the old app is removed.
+    // An unrelated empty directory cannot by itself redirect a current user.
+    if (lstatSync(join(separate, 'space'), { throwIfNoEntry: false })) return separate;
+  }
+  const { nodeBin, launcherEntry, dataDir } = buildPackagedLauncherPaths(resourcesPath, userDataPath);
+  if (!lstatSync(dataDir, { throwIfNoEntry: false })?.isDirectory()) return userDataPath;
+  const probe = spawnSync(nodeBin, [join(dirname(launcherEntry), 'desktop-profile.mjs'), dataDir], {
+    encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (probe.status !== 0 || probe.stdout !== 'legacy-desktop\n') return userDataPath;
+  if (!existing) mkdirSync(separate, { mode: 0o700 });
+  return separate;
+}
+
 /**
  * 打包态受控启动 Astra 提供的独立 Node 24 后台启动器：
  * - 严格等待本次子进程发出 ready 标记后，才读取 descriptorPath；
@@ -100,6 +125,7 @@ export async function startPackagedBackendLauncher(options: {
   userDataPath: string;
   readyTimeoutMs?: number;
   officePreview?: OfficePreviewFlags;
+  resolveProxy?: (origin: string) => Promise<string>;
 }): Promise<PackagedBackendHandle> {
   const { nodeBin, launcherEntry, dataDir, descriptorPath } = buildPackagedLauncherPaths(
     options.resourcesPath,
@@ -132,14 +158,32 @@ export async function startPackagedBackendLauncher(options: {
   } else {
     args.push('--office-collaboration');
   }
+  const resolveProxy = options.resolveProxy;
+  if (resolveProxy) args.push('--desktop-proxy');
   const child: ChildProcess = spawn(
     nodeBin,
     args,
     {
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: resolveProxy ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     },
   );
+  if (resolveProxy) {
+    // Only the bundled Host can use this channel. Keep the entire model request,
+    // including its URL path, credentials and body, out of the main process.
+    child.on('message', async (message: unknown) => {
+      if (!message || typeof message !== 'object') return;
+      const { type, id, origin } = message as Record<string,unknown>;
+      if (type !== 'aotui.proxy.resolve' || !Number.isSafeInteger(id) ||
+          typeof origin !== 'string' || origin.length > 2048) return;
+      let rules: string | null = null;
+      try {
+        const url = new URL(origin);
+        if (url.protocol === 'https:' && origin === url.origin) rules = await resolveProxy(origin);
+      } catch { /* Return a failed lookup, never a silent direct connection. */ }
+      if (child.connected) child.send({ type: 'aotui.proxy.result', id, rules }, () => {});
+    });
+  }
 
   // The launcher records its child's actual exit. A sent signal cannot stand in for that record.
   const closed = new Promise<void>((resolveClose) => child.once('close', () => resolveClose()));
@@ -196,6 +240,10 @@ export async function startPackagedBackendLauncher(options: {
     });
 
     child.once('exit', (code, signal) => {
+      if (/\b(HOST_SCHEMA_MISMATCH|OFFICE_SCHEMA_VERSION)\b/.test(stderrTail)) {
+        finish({ ok: false, reason: '当前版本无法安全打开这份本地数据。原文件已保留，请用创建它的版本打开。' });
+        return;
+      }
       finish({
         ok: false,
         reason: `随包 Node 24 后台在就绪前退出（code=${String(code)}, signal=${String(signal)}）${stderrTail ? `：${stderrTail.slice(-240)}` : ''}`,

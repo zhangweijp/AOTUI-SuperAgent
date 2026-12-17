@@ -20,43 +20,13 @@ import {
 } from '../../contracts/status-mapping';
 import { GlassButton } from '../glass';
 
-const TONE_STYLE: Record<StatusTone, { bg: string; border: string; fg: string; dot: string }> = {
-  neutral: {
-    bg: 'var(--state-neutral-bg)',
-    border: 'var(--state-neutral-border)',
-    fg: 'var(--state-neutral)',
-    dot: 'var(--state-neutral-dot)',
-  },
-  info: {
-    bg: 'var(--state-info-bg)',
-    border: 'var(--state-info-border)',
-    fg: 'var(--state-info)',
-    dot: 'var(--state-info-dot)',
-  },
-  brand: {
-    bg: 'var(--accent-soft)',
-    border: 'var(--accent-border)',
-    fg: 'var(--accent)',
-    dot: 'var(--accent)',
-  },
-  success: {
-    bg: 'var(--state-success-bg)',
-    border: 'var(--state-success-border)',
-    fg: 'var(--state-success)',
-    dot: 'var(--state-success-dot)',
-  },
-  warning: {
-    bg: 'var(--state-warning-bg)',
-    border: 'var(--state-warning-border)',
-    fg: 'var(--state-warning)',
-    dot: 'var(--state-warning-dot)',
-  },
-  danger: {
-    bg: 'var(--state-danger-bg)',
-    border: 'var(--state-danger-border)',
-    fg: 'var(--state-danger)',
-    dot: 'var(--state-danger-dot)',
-  },
+const TONE_STYLE: Record<StatusTone, { bg: string; dot: string }> = {
+  neutral: { bg: 'var(--state-neutral-bg)', dot: 'var(--state-neutral-dot)' },
+  info: { bg: 'var(--state-info-bg)', dot: 'var(--state-info-dot)' },
+  brand: { bg: 'var(--state-info-bg)', dot: 'var(--state-info-dot)' },
+  success: { bg: 'var(--state-success-bg)', dot: 'var(--state-success-dot)' },
+  warning: { bg: 'var(--state-warning-bg)', dot: 'var(--state-warning-dot)' },
+  danger: { bg: 'var(--state-danger-bg)', dot: 'var(--state-danger-dot)' },
 };
 
 export function getToneDotColor(tone: StatusTone): string {
@@ -80,26 +50,25 @@ export const StatusPill: React.FC<{
   if (emphasis === 'subtle') {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap ${className}`.trim()}
-        style={{ color: tone === 'neutral' ? 'var(--text-secondary)' : s.fg }}
+        className={`inline-flex items-center gap-1.5 max-w-full text-[12px] font-medium ${className}`.trim()}
+        style={{ color: tone === 'neutral' ? 'var(--text-secondary)' : 'var(--text-primary)' }}
       >
         <span
           aria-hidden="true"
           className={`h-[6px] w-[6px] rounded-full shrink-0 ${pulse ? 'animate-pulse' : ''}`}
           style={{ backgroundColor: s.dot }}
         />
-        {label}
+        <span className="min-w-0 break-words">{label}</span>
       </span>
     );
   }
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-[1.5px] text-[11.5px] font-medium leading-[17px] whitespace-nowrap ${className}`.trim()}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-[1.5px] text-[11.5px] max-w-full font-medium leading-[17px] ${className}`.trim()}
       style={{
         backgroundColor: s.bg,
-        borderColor: s.border,
-        color: s.fg,
+        color: 'var(--text-primary)',
       }}
     >
       <span
@@ -107,7 +76,7 @@ export const StatusPill: React.FC<{
         className={`h-[5px] w-[5px] rounded-full shrink-0 ${pulse ? 'animate-pulse' : ''}`}
         style={{ backgroundColor: s.dot }}
       />
-      {label}
+      <span className="min-w-0 break-words">{label}</span>
     </span>
   );
 };
@@ -163,8 +132,8 @@ export const TaskStatusBadge: React.FC<{
     return <StatusPill tone="warning" label={formatTaskStatusLabel(status, held)} />;
   }
   const toneMap: Record<TaskStatus, StatusTone> = {
-    assigned: 'info',
-    pending_review: 'brand',
+    assigned: 'neutral',
+    pending_review: 'warning',
     revision_requested: 'warning',
     accepted: 'success',
     cancelled: cleanupStatus === 'cleanup_pending' ? 'danger' : 'neutral',
@@ -200,26 +169,23 @@ export const AvatarMonogram: React.FC<{
   const colors =
     tone === 'accent'
       ? {
-          backgroundColor: 'var(--cta-bg)',
-          borderColor: 'var(--canvas-hairline-strong)',
-          color: 'var(--cta-fg)',
+          backgroundColor: 'var(--state-ai-bg)',
+          color: 'var(--text-primary)',
         }
       : tone === 'success'
         ? {
             backgroundColor: 'var(--state-success-bg)',
-            borderColor: 'var(--state-success-border)',
             color: 'var(--state-success)',
           }
         : {
             backgroundColor: 'var(--canvas-surface-subtle)',
-            borderColor: 'var(--canvas-hairline)',
             color: 'var(--text-primary)',
           };
 
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center border font-semibold select-none ${sizeClass}`}
+      className={`inline-flex shrink-0 items-center justify-center font-semibold select-none ${sizeClass}`}
       style={colors}
     >
       {initial}
@@ -235,15 +201,14 @@ export const FailClosedBanner: React.FC<{
 }> = ({ title, asOf, error, onRetry }) => (
   <div
     role="alert"
-    className="flex items-start justify-between gap-3 rounded-[10px] border px-4 py-3 text-[13px]"
+    className="flex items-start justify-between gap-3 rounded-[var(--radius-card)] px-4 py-3 text-[13px]"
     style={{
       backgroundColor: 'var(--state-danger-bg)',
-      borderColor: 'var(--state-danger-border)',
       color: 'var(--state-danger)',
     }}
   >
     <div className="flex items-start gap-2.5 min-w-0">
-      <WifiOff className="h-4 w-4 mt-0.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+      <WifiOff className="h-4 w-4 mt-0.5 shrink-0 text-[var(--state-danger-dot)]" strokeWidth={1.8} aria-hidden="true" />
       <div className="min-w-0">
         <div className="font-semibold">{title}</div>
         <div className="mt-0.5 text-[12.5px] opacity-90 break-words">

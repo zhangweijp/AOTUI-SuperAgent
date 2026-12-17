@@ -198,10 +198,10 @@ function inspectSqliteReadOnly(dbPath, inspectFn) {
   }
 }
 
-export function assertCompatibleHostSpace(root) {
+function verifyHostSpaceVersion(root, expectedVersion) {
   checkSQLiteRuntime();
   const space = inspectSpace(root);
-  if (space.schema?.main !== mainHashes[currentVersion]) {
+  if (space.schema?.main !== mainHashes[expectedVersion]) {
     fail('HOST_SCHEMA_MISMATCH', 'Legacy or incompatible Host data space cannot be opened by this build.');
   }
   inspectSqliteReadOnly(join(space.root, names.lock), ({ userVersion, schemaRows, getRow }) => {
@@ -211,12 +211,46 @@ export function assertCompatibleHostSpace(root) {
     checkPair(getRow('SELECT * FROM pairing WHERE singleton=1'), space);
   });
   inspectSqliteReadOnly(join(space.root, names.main), ({ userVersion, schemaRows, getRow }) => {
-    if (userVersion !== currentVersion || hashValue(schemaRows) !== mainHashes[currentVersion]) {
+    if (userVersion !== expectedVersion || hashValue(schemaRows) !== mainHashes[expectedVersion]) {
       fail('HOST_SCHEMA_MISMATCH', 'Legacy or incompatible Host database schema cannot be opened by this build.');
     }
     checkPair(getRow('SELECT * FROM hostMeta WHERE singleton=1'), space);
+    if (expectedVersion !== currentVersion) checkLegacyIntegrity(getRow);
   });
   return space;
+}
+
+export function assertCompatibleHostSpace(root) {
+  return verifyHostSpaceVersion(root, currentVersion);
+}
+
+function checkLegacyIntegrity(getRow) {
+  if (getRow('PRAGMA quick_check(1)')?.quick_check !== 'ok' || getRow('PRAGMA foreign_key_check'))
+    fail('HOST_SCHEMA_MISMATCH', 'Legacy database integrity check failed.');
+}
+
+// Only the packaged profile selector uses this read-only probe. Neither the
+// daemon nor an explicit --data-dir launch may open or upgrade this pair.
+export function isLegacyDesktopSpace(root) {
+  try {
+    const space = verifyHostSpaceVersion(root, 9);
+    const office = join(root, 'office.sqlite');
+    const stat = lstatSync(office);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid()) return false;
+    return inspectSqliteReadOnly(office, ({ userVersion, schemaRows, getRow }) => {
+      // Office 4 as shipped with Host 9. A version number alone also matches
+      // partially initialized, unrelated or modified databases.
+      if (userVersion !== 4 || hashValue(schemaRows) !== 'b1c6450dcd175752195dd03f5b322743dd159fb56ff7a516e226037efc2af61d')
+        return false;
+      checkLegacyIntegrity(getRow);
+      const ids = getRow('SELECT min(space_id) AS first, max(space_id) AS last FROM employees');
+      return ids.first === null || (ids.first === space.spaceId && ids.last === space.spaceId);
+    });
+  } catch {
+    // An unknown identity, version, or unreadable database must still go
+    // through the normal strict launch and report its original error.
+    return false;
+  }
 }
 
 export function provisionHostSpace(root) {

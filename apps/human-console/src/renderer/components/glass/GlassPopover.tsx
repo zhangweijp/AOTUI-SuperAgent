@@ -7,6 +7,7 @@ export interface GlassPopoverProps {
   trigger: React.ReactNode;
   children: React.ReactNode;
   align?: 'left' | 'right';
+  placement?: 'top' | 'bottom';
   widthClassName?: string;
 }
 
@@ -20,6 +21,7 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
   trigger,
   children,
   align = 'left',
+  placement = 'bottom',
   widthClassName = 'w-64',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -50,7 +52,7 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
       {trigger}
       {open && (
         <div
-          className={`absolute top-[calc(100%+6px)] z-50 ${
+          className={`absolute z-50 ${placement === 'top' ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]'} ${
             align === 'right' ? 'right-0' : 'left-0'
           } ${widthClassName}`}
         >

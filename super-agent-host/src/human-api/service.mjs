@@ -222,7 +222,10 @@ export function createHumanService({ store, office, events, vault, scheduler, st
   async function activity(tenantId, employee, work) {
     const assignment = work ?? await officeCall('getEmployeeWork', tenantId, employee.employeeId);
     if (!Array.isArray(assignment.associatedTasks)) throw apiError('HOST_UNAVAILABLE', '当前任务责任不可用。');
-    return { ...scheduler.activity(employee), role: employeeRoleLabel(employee), associatedTasks: assignment.associatedTasks };
+    const state = scheduler.activity(employee);
+    const modelProfileId = state.blockingReason === 'provider_auth_or_config_error'
+      ? store.getAgent(employee.agentId)?.modelProfileId : undefined;
+    return { ...state, ...(modelProfileId && { modelProfileId }), role: employeeRoleLabel(employee), associatedTasks: assignment.associatedTasks };
   }
   function profile(employee, currentActivity) {
     const agent = store.getAgent(employee.agentId);

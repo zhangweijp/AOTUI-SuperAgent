@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, Pin, PinOff, Quote } from 'lucide-react';
+import { Pin, PinOff } from 'lucide-react';
 import type { AuditConversationSummary } from '../../contracts/api';
 import { formatUtcTime } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
 import { useUiStore } from '../../stores/ui-preferences';
-import { GlassButton, GlassSearch, GlassToolbar } from '../../components/glass';
+import { GlassSearch } from '../../components/glass';
 import { AvatarMonogram, FailClosedBanner, SafeMarkdown } from '../../components/status/StatusBadges';
 
 function conversationTitle(conv: AuditConversationSummary): string {
@@ -19,7 +19,6 @@ export const ConversationsPage: React.FC<{ tenantId: string }> = ({ tenantId }) 
   const pinnedIds = useUiStore((s) => s.pinnedConversationsByTenant[tenantId] ?? []);
   const togglePin = useUiStore((s) => s.togglePinConversation);
   const loadPinsForTenant = useUiStore((s) => s.loadPinsForTenant);
-  const stageQuoteForChief = useUiStore((s) => s.stageQuoteForChief);
 
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -67,12 +66,10 @@ export const ConversationsPage: React.FC<{ tenantId: string }> = ({ tenantId }) 
     <div className="flex h-full min-h-0">
       {/* Left Master List */}
       <aside
-        className="flex w-[300px] shrink-0 flex-col border-r"
-        style={{ borderColor: 'var(--canvas-hairline)' }}
+        className="workbench-index audit-index flex shrink-0 flex-col"
       >
         <div
-          className="titlebar-drag border-b px-4 pt-3.5 pb-3 space-y-2.5"
-          style={{ borderColor: 'var(--canvas-hairline)' }}
+          className="titlebar-drag space-y-2.5 px-3 pb-2 pt-3"
         >
           <h1 className="font-display text-[17px] font-semibold tracking-[-0.02em]">消息审计</h1>
           <div className="titlebar-no-drag">
@@ -86,7 +83,7 @@ export const ConversationsPage: React.FC<{ tenantId: string }> = ({ tenantId }) 
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+        <div className="flex-1 space-y-1 overflow-y-auto p-2">
           {listQuery.isError && (
             <div className="p-2">
               <FailClosedBanner
@@ -115,7 +112,7 @@ export const ConversationsPage: React.FC<{ tenantId: string }> = ({ tenantId }) 
                 key={conv.conversationId}
                 className="group relative flex items-center gap-2.5 rounded-[10px] px-2.5 py-2.5 transition-colors"
                 style={{
-                  backgroundColor: isSelected ? 'var(--canvas-row-selected)' : 'transparent',
+                  backgroundColor: isSelected ? 'var(--canvas-row-selected)' : 'var(--canvas-surface)',
                 }}
               >
                 <AvatarMonogram
@@ -125,6 +122,7 @@ export const ConversationsPage: React.FC<{ tenantId: string }> = ({ tenantId }) 
                 />
                 <button
                   type="button"
+                  aria-current={isSelected ? 'true' : undefined}
                   onClick={() => selectConversation(conv.conversationId)}
                   className="min-w-0 flex-1 text-left cursor-pointer"
                 >
@@ -166,7 +164,10 @@ export const ConversationsPage: React.FC<{ tenantId: string }> = ({ tenantId }) 
       </aside>
 
       {/* Right Detail Reader */}
-      <section className="flex flex-1 flex-col min-w-0 min-h-0">
+      <section
+        className="flex flex-1 flex-col min-w-0 min-h-0"
+        aria-label={messagesQuery.data ? conversationTitle(messagesQuery.data.conversation) : '会话消息'}
+      >
         {!activeConvId ? (
           <div
             className="flex flex-1 items-center justify-center text-[13px]"
@@ -174,97 +175,56 @@ export const ConversationsPage: React.FC<{ tenantId: string }> = ({ tenantId }) 
           >
             从左侧选择一条对话进行只读审计
           </div>
+        ) : messagesQuery.isLoading ? (
+          <div role="status" className="p-4 text-[13px] text-[var(--text-tertiary)]">加载会话…</div>
         ) : (
-          <>
-            <GlassToolbar
-              bordered
-              title={
-                messagesQuery.data
-                  ? conversationTitle(messagesQuery.data.conversation)
-                  : '加载会话…'
-              }
-              subtitle={
-                <span className="inline-flex items-center gap-1.5">
-                  <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  只读审计 · 不影响员工已读水位
-                </span>
-              }
-            />
-
-            <div className="scroll-edge-mask flex-1 overflow-y-auto px-7 pb-28">
-              <div className="scroll-edge-fade-top" aria-hidden="true" />
-              <div className="mx-auto max-w-[780px] pt-5">
-                {messagesQuery.isError && (
-                  <div className="mb-4">
-                    <FailClosedBanner
-                      title="无法读取会话消息"
-                      error={{
-                        code: 'HOST_UNAVAILABLE',
-                        message:
-                          messagesQuery.error instanceof Error ? messagesQuery.error.message : '读取失败',
-                      }}
-                      onRetry={() => void messagesQuery.refetch()}
-                    />
-                  </div>
-                )}
-
-                {(messagesQuery.data?.items ?? []).length > 0 && (
-                  <div className="vercel-frame divide-y" style={{ borderColor: 'var(--canvas-hairline)' }}>
-                    {(messagesQuery.data?.items ?? []).map((msg) => (
-                      <article
-                        key={msg.messageId}
-                        className="group px-5 py-4 transition-colors hover:bg-[var(--canvas-row-hover)]"
-                        style={{ borderColor: 'var(--canvas-hairline)' }}
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5 text-[12px]">
-                            <AvatarMonogram name={msg.sender.displayName} size="sm" />
-                            <span className="font-semibold text-[13px]">{msg.sender.displayName}</span>
-                            <span
-                              className="font-mono text-[11px] tabular-nums"
-                              style={{ color: 'var(--text-tertiary)' }}
-                            >
-                              #{String(msg.seq).padStart(2, '0')} · {formatUtcTime(msg.createdAt)}
-                            </span>
-                          </div>
-                          <GlassButton
-                            variant="glass"
-                            size="sm"
-                            onClick={() => {
-                              const convTitle = messagesQuery.data
-                                ? conversationTitle(messagesQuery.data.conversation)
-                                : activeConvId;
-                              stageQuoteForChief(tenantId, {
-                                sourceKind: 'audit_message',
-                                sourceConversationId: activeConvId,
-                                sourceMessageId: msg.messageId,
-                                sourceLabel: `${convTitle} · ${msg.sender.displayName} #${msg.seq}`,
-                                excerpt: msg.content.slice(0, 260),
-                                capturedAt: new Date().toISOString(),
-                              });
-                            }}
-                            className="opacity-65 group-hover:opacity-100"
-                          >
-                            <Quote className="h-3 w-3" aria-hidden="true" />
-                            引用给 Chief
-                          </GlassButton>
-                        </div>
-                        <div className="mt-2.5 pl-[38px]">
-                          {msg.redacted ? (
-                            <p className="text-[12.5px] italic" style={{ color: 'var(--text-tertiary)' }}>
-                              已按策略脱敏（{msg.redactionReason ?? '受限内容'}）
-                            </p>
-                          ) : (
-                            <SafeMarkdown content={msg.content} />
-                          )}
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </div>
+          <div className="flex-1 overflow-y-auto px-[var(--shell-inset)] pb-28">
+            <div className="mx-auto max-w-[780px] pt-[var(--shell-inset)]">
+              {messagesQuery.isError && (
+                <div className="mb-4">
+                  <FailClosedBanner
+                    title="无法读取会话消息"
+                    error={{
+                      code: 'HOST_UNAVAILABLE',
+                      message:
+                        messagesQuery.error instanceof Error ? messagesQuery.error.message : '读取失败',
+                    }}
+                    onRetry={() => void messagesQuery.refetch()}
+                  />
+                </div>
+              )}
+              {(messagesQuery.data?.items ?? []).length > 0 && (
+                <div className="space-y-3">
+                  {(messagesQuery.data?.items ?? []).map((msg) => (
+                    <article
+                      key={msg.messageId}
+                      className="audit-message p-3"
+                    >
+                      <div className="flex flex-wrap items-center gap-2.5 text-[12px]">
+                        <AvatarMonogram name={msg.sender.displayName} size="sm" />
+                        <span className="font-semibold text-[13px]">{msg.sender.displayName}</span>
+                        <span
+                          className="font-mono text-[11px] tabular-nums"
+                          style={{ color: 'var(--text-tertiary)' }}
+                        >
+                          #{String(msg.seq).padStart(2, '0')} · {formatUtcTime(msg.createdAt)}
+                        </span>
+                      </div>
+                      <div className="audit-excerpt mt-2.5 p-3">
+                        {msg.redacted ? (
+                          <p className="text-[12.5px] italic" style={{ color: 'var(--text-tertiary)' }}>
+                            已按策略脱敏（{msg.redactionReason ?? '受限内容'}）
+                          </p>
+                        ) : (
+                          <SafeMarkdown content={msg.content} />
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
             </div>
-          </>
+          </div>
         )}
       </section>
     </div>

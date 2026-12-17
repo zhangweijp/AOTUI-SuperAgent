@@ -1,13 +1,14 @@
 import { create } from 'zustand';
 import type { ThemePreference } from '../../shared/bridge';
-import { isStaffingPositionBrief, type AddExecutorInput, type ChiefQuotedContextInput, type CompanyKnowledgeReleaseInput, type ConfirmRouterHandoffInput, type CreateCompanyInput, type CreateDepartmentInput, type RestoreModelCutoverInput, type StageModelCutoverInput, type TransferExecutorInput } from '../contracts/api';
+import type { SendChiefMessageInput } from '../contracts/api';
+import { isStaffingPositionBrief, type AddExecutorInput, type CompanyKnowledgeReleaseInput, type ConfirmRouterHandoffInput, type CreateCompanyInput, type CreateDepartmentInput, type RestoreModelCutoverInput, type StageModelCutoverInput, type TransferExecutorInput } from '../contracts/api';
 
 export type MainTab =
   | 'chief'
-  | 'overview'
   | 'conversations'
   | 'tasks'
   | 'organization'
+  | 'models'
   | 'governance';
 
 export type ChiefFloatingMode = 'orb' | 'panel';
@@ -17,15 +18,10 @@ export interface FloatingPosition {
   y: number;
 }
 
-export type PendingProvisioningDraft = CreateCompanyInput;
+export type PendingProvisioningDraft = CreateCompanyInput & { initialSetup?: true };
 export type PendingStaffingDraft = { tenantId: string } & (
   { kind: 'executor' } & AddExecutorInput | { kind: 'department' } & CreateDepartmentInput
 );
-
-export interface ScopedQuoteDraft {
-  tenantId: string;
-  quote: ChiefQuotedContextInput;
-}
 
 const STORAGE_PREFIX = 'human-console:v1';
 const staffingKeys = {
@@ -91,6 +87,32 @@ function writeStoredString(key: string, value: string | null): boolean {
   } catch {
     return false;
   }
+}
+
+// Only saved profile IDs belong here. Never persist the editor's credential draft.
+const setupModelsKey = STORAGE_PREFIX + ':first-models';
+type SetupModels = { selected: string; planning: string; execution: string; split: boolean };
+
+export function readSetupModels(validIds: string[]): SetupModels {
+  const fallback = { selected: validIds[0] ?? '', planning: '', execution: '', split: false };
+  try {
+    const saved = JSON.parse(readStoredString(setupModelsKey) ?? 'null');
+    if (!validIds.includes(saved?.selected)) return fallback;
+    return {
+      selected: saved.selected,
+      planning: validIds.includes(saved.planning) ? saved.planning : '',
+      execution: validIds.includes(saved.execution) ? saved.execution : '',
+      split: saved.split === true,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function rememberSetupModels(choices: SetupModels | null) {
+  writeStoredString(setupModelsKey, choices ? JSON.stringify({
+    selected: choices.selected, planning: choices.planning, execution: choices.execution, split: choices.split,
+  }) : null);
 }
 
 type ModelCutoverScope = { tenantId: string; employeeId: string; agentId: string };
@@ -306,16 +328,16 @@ export interface UiState {
   chiefOrbPos: FloatingPosition;
   chiefPanelPos: FloatingPosition;
   chiefDraftTextByTenant: Record<string, string>;
-  chiefQuoteDraft: ScopedQuoteDraft | null;
+  chiefSends: Record<string, { input: SendChiefMessageInput; error?: string } | undefined>;
+  repairProfileId: string | null;
   // 租户绑定的临时详情抽屉/选中态（switchTenant 必须原子清空）
   selectedTaskId: string | null;
   selectedConversationId: string | null;
   selectedEmployeeId: string | null;
   // 按 tenantId 隔离的本地 Pin 缓存
   pinnedConversationsByTenant: Record<string, string[]>;
-  // 首启/建司弹窗与未结建司草稿（绝不存 apiKey）
+  // 手动新建弹窗与未完成的初始化草稿（绝不存 apiKey）
   createCompanyModalOpen: boolean;
-  modelConfigModalOpen: boolean;
   pendingProvisioningDraft: PendingProvisioningDraft | null;
   pendingStaffingDraft: PendingStaffingDraft | null;
 
@@ -329,15 +351,15 @@ export interface UiState {
   setChiefOrbPos: (pos: FloatingPosition) => void;
   setChiefPanelPos: (pos: FloatingPosition) => void;
   setChiefDraftText: (tenantId: string, text: string) => void;
-  stageQuoteForChief: (tenantId: string, quote: ChiefQuotedContextInput) => void;
-  clearQuoteDraft: () => void;
+  beginChiefSend: (tenantId: string, input: SendChiefMessageInput) => SendChiefMessageInput | null;
+  settleChiefSend: (tenantId: string, operationKey: string, error?: string) => void;
+  repairModel: (tenantId: string, profileId: string) => void;
   openTaskDrawer: (taskId: string | null) => void;
   selectConversation: (conversationId: string | null) => void;
   selectEmployee: (employeeId: string | null) => void;
   togglePinConversation: (tenantId: string, conversationId: string) => void;
   loadPinsForTenant: (tenantId: string) => void;
   setCreateCompanyModalOpen: (open: boolean) => void;
-  setModelConfigModalOpen: (open: boolean) => void;
   setPendingProvisioningDraft: (draft: PendingProvisioningDraft | null) => void;
   setPendingStaffingDraft: (draft: PendingStaffingDraft | null) => boolean;
 }
@@ -355,20 +377,20 @@ export const useUiStore = create<UiState>((set, get) => ({
     (readStoredString(`${STORAGE_PREFIX}:theme`) as ThemePreference | null) ?? 'system',
   activeTenantId: readStoredString(`${STORAGE_PREFIX}:active-tenant`),
   tenantSwitchGeneration: 1,
-  activeTab: 'overview',
+  activeTab: 'chief',
   governanceSubTab: 'host',
   chiefFloatingMode: 'orb',
   chiefPanelPinned: false,
   chiefOrbPos: { x: 22, y: 18 },
   chiefPanelPos: { x: 22, y: 18 },
   chiefDraftTextByTenant: {},
-  chiefQuoteDraft: null,
+  chiefSends: {},
+  repairProfileId: null,
   selectedTaskId: null,
   selectedConversationId: null,
   selectedEmployeeId: null,
   pinnedConversationsByTenant: {},
-  createCompanyModalOpen: Boolean(storedProvisioningDraft),
-  modelConfigModalOpen: false,
+  createCompanyModalOpen: Boolean(storedProvisioningDraft && !storedProvisioningDraft.initialSetup),
   pendingProvisioningDraft: storedProvisioningDraft,
   pendingStaffingDraft: readStaffingDraft('executor') ?? readStaffingDraft('department'),
 
@@ -380,6 +402,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   setActiveTab: (tab) => {
     set((state) => ({
       activeTab: tab,
+      repairProfileId: null,
       // 切至 Chief 主入口时若未 Pin 则默认收回浮窗到 orb，离开时保持清爽
       chiefFloatingMode: tab === 'chief' && !state.chiefPanelPinned ? 'orb' : state.chiefFloatingMode,
     }));
@@ -389,7 +412,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   /**
    * switchTenant 原子清理（对齐契约 §2.4.8 步骤 2 & 4）：
-   * 同步递增 tenantSwitchGeneration、清空旧租户 Task 抽屉 / 选中审计会话 / 员工主页 / 未发送引用草稿。
+   * 同步递增 tenantSwitchGeneration、清空旧租户 Task 抽屉 / 选中审计会话 / 员工主页。
    */
   switchTenant: (nextTenantId) => {
     const prev = get();
@@ -402,11 +425,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 
     set((state) => ({
       activeTenantId: nextTenantId,
+      repairProfileId: null,
       tenantSwitchGeneration: nextGen,
       selectedTaskId: null,
       selectedConversationId: null,
       selectedEmployeeId: null,
-      chiefQuoteDraft: null,
+      // A quoted retry must not retain an excerpt after its workspace closes.
+      chiefSends: state.activeTenantId && state.chiefSends[state.activeTenantId]?.input.quotedContext
+        ? { ...state.chiefSends, [state.activeTenantId]: undefined }
+        : state.chiefSends,
       pinnedConversationsByTenant: nextTenantId
         ? {
             ...state.pinnedConversationsByTenant,
@@ -430,16 +457,36 @@ export const useUiStore = create<UiState>((set, get) => ({
       },
     })),
 
-  /**
-   * 两段式引用分享阶段一（零副作用）：仅写入当前 tenantId 的内存草稿，不发请求、不授原会话读权。
-   */
-  stageQuoteForChief: (tenantId, quote) =>
-    set((state) => ({
-      chiefQuoteDraft: { tenantId, quote },
-      chiefFloatingMode: state.activeTab === 'chief' ? state.chiefFloatingMode : 'panel',
-    })),
+  // The floating and full conversation share an in-memory send intent. Keep
+  // the operation key after a lost receipt, but never replay a legacy quote.
+  beginChiefSend: (tenantId, input) => {
+    const state = get();
+    if (state.activeTenantId !== tenantId || input.quotedContext) return null;
+    const prior = state.chiefSends[tenantId];
+    if (prior && !prior.error) return null;
+    const intent = prior && prior.input.content === input.content &&
+      prior.input.quotedContext === input.quotedContext ? prior.input : input;
+    set({ chiefSends: { ...state.chiefSends, [tenantId]: { input: intent } } });
+    return intent;
+  },
 
-  clearQuoteDraft: () => set({ chiefQuoteDraft: null }),
+  settleChiefSend: (tenantId, operationKey, error) => {
+    const state = get();
+    const send = state.chiefSends[tenantId];
+    if (!send || send.input.operationKey !== operationKey) return;
+    const sameDraft = state.chiefDraftTextByTenant[tenantId]?.trim() === send.input.content &&
+      !send.input.quotedContext;
+    set({
+      chiefSends: { ...state.chiefSends, [tenantId]: error ? { input: send.input, error } : undefined },
+      ...(!error && sameDraft && {
+        chiefDraftTextByTenant: { ...state.chiefDraftTextByTenant, [tenantId]: '' },
+      }),
+    });
+  },
+
+  repairModel: (tenantId, profileId) => {
+    if (get().activeTenantId === tenantId) set({ activeTab: 'models', repairProfileId: profileId });
+  },
 
   openTaskDrawer: (taskId) => set({ selectedTaskId: taskId }),
   selectConversation: (conversationId) => set({ selectedConversationId: conversationId }),
@@ -472,7 +519,6 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   setCreateCompanyModalOpen: (open) => set({ createCompanyModalOpen: open }),
-  setModelConfigModalOpen: (open) => set({ modelConfigModalOpen: open }),
 
   setPendingStaffingDraft: (draft) => {
     const prior = get().pendingStaffingDraft;
@@ -500,6 +546,6 @@ export const useUiStore = create<UiState>((set, get) => ({
       `${STORAGE_PREFIX}:pending-provisioning`,
       draft ? JSON.stringify(draft) : null,
     );
-    set({ pendingProvisioningDraft: draft, ...(draft && { createCompanyModalOpen: true }) });
+    set({ pendingProvisioningDraft: draft, ...(draft && { createCompanyModalOpen: !draft.initialSetup }) });
   },
 }));

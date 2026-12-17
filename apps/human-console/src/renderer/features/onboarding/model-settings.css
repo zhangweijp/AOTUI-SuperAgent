@@ -1,0 +1,51 @@
+.welcome-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  overflow: auto;
+  padding: 24px 18px 8vh;
+  text-align: center;
+}
+
+.welcome-agents {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin-bottom: 22px;
+  color: #263b36;
+}
+
+.welcome-stage h1 { font-size: 22px; font-weight: 600; line-height: 28px; }
+.welcome-stage p { margin-top: 8px; color: var(--text-secondary); }
+
+.model-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(16px, 4.5vh, 52px) 14px 24px;
+}
+
+.model-page {
+  width: min(100%, 568px);
+  flex: none;
+  margin-block: auto;
+  padding: clamp(14px, 2.5vw, 24px);
+  background: var(--canvas-surface-grouped);
+  border-radius: var(--radius-card);
+  corner-shape: superellipse(1.26);
+}
+
+.model-page .apple-input {
+  height: 36px;
+  background: var(--canvas-surface);
+}
+
+.model-page .apple-input[aria-invalid="true"] { border-color: var(--state-danger-dot); }
+.model-page form fieldset { display: grid; gap: 14px; }
+.model-page button[type="submit"] { min-height: 36px; }
+.model-role-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.model-list-item { background: var(--canvas-surface); }
+.model-list-item:hover { background: var(--canvas-row-selected); }

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain, nativeTheme, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell } from 'electron';
 import {
   IPC_CHANNELS,
   type ConsoleRuntimeConfig,
@@ -15,6 +15,7 @@ import {
 import {
   prepareOfficePreviewUserData,
   readOfficePreviewFlags,
+  selectPackagedUserData,
   startPackagedBackendLauncher,
   type PackagedBackendHandle,
 } from './packaged-launcher';
@@ -46,7 +47,8 @@ function createMainWindow(): BrowserWindow {
     transparent: isMac,
     backgroundColor: isMac ? '#00000000' : '#f5f5f7',
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
-    trafficLightPosition: isMac ? { x: 24, y: 23 } : undefined,
+    // Center the native group at (58, 44) in both sidebar layouts.
+    trafficLightPosition: isMac ? { x: 28, y: 37 } : undefined,
     hasShadow: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
@@ -119,6 +121,7 @@ function registerIpcHandlers(): void {
       resolvedTheme: appearance.resolvedTheme,
       reducedTransparency: appearance.reducedTransparency,
       descriptorError: daemonConnection.descriptorError,
+      ...(legacyProfilePreserved && { legacyProfilePreserved: true }),
     };
   });
 
@@ -158,22 +161,28 @@ function registerIpcHandlers(): void {
 }
 
 let officePreview: ReturnType<typeof readOfficePreviewFlags>;
+let legacyProfilePreserved = false;
 let startupError: string | undefined;
 try {
   officePreview = readOfficePreviewFlags(process.argv.slice(1), process.env, app.isPackaged);
-  if (officePreview) {
-    const userData = prepareOfficePreviewUserData(app.getPath('userData'), officePreview);
+  const original = app.getPath('userData');
+  const userData = officePreview ? prepareOfficePreviewUserData(original, officePreview)
+    : app.isPackaged && !hasExplicitDevOverride(process.env)
+      ? selectPackagedUserData(process.resourcesPath, original) : original;
+  if (userData !== original) {
+    legacyProfilePreserved = !officePreview;
     app.setPath('userData', userData);
     app.setPath('sessionData', userData);
   }
 } catch (error) {
   startupError = error instanceof Error && !('code' in error)
     ? error.message
-    : '无法安全准备 Office 预览目录或清单。';
+    : '无法安全准备应用数据目录，请检查文件权限。';
 }
 
 if (startupError) {
   process.stderr.write(`${startupError}\n`);
+  if (!officePreview && app.isPackaged) dialog.showErrorBox('SuperAgent 无法启动', startupError);
   app.exit(1);
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -204,6 +213,7 @@ if (startupError) {
         resourcesPath: process.resourcesPath,
         userDataPath: app.getPath('userData'),
         officePreview,
+        resolveProxy: origin => session.defaultSession.resolveProxy(origin),
       });
       daemonConnection = packagedBackend.connection;
     } else {

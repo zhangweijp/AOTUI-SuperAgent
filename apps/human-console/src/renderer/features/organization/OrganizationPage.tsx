@@ -22,6 +22,7 @@ import {
   TaskStatusBadge,
 } from '../../components/status/StatusBadges';
 
+import { TEAM_MANAGEMENT_ENABLED } from './team-access';
 import { CompanyKnowledgeDialog } from './CompanyKnowledgeDialog';
 import { ModelCutoverControl } from './ModelCutoverControl';
 import { ModelSwitchControl } from './ModelSwitchControl';
@@ -97,10 +98,11 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const currentCompany = orgQuery.isSuccess ? orgQuery.data.tenant : null;
   const revision = currentCompany?.revision;
   const ready = Boolean(client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active');
+  const canManageTeam = TEAM_MANAGEMENT_ENABLED && ready;
   const snapshot = orgQuery.data;
   const v20 = snapshot?.supportsV20Organization === true;
   const structure = organizationStructure(snapshot);
-  const canChangeOrganization = ready && snapshot?.supportsOrganizationChanges === true;
+  const canChangeOrganization = canManageTeam && snapshot?.supportsOrganizationChanges === true;
   const activeUnit = selectedUnit?.tenantId === tenantId && structure
     ? structure.units.find(unit => unit.unitId === selectedUnit.unitId) : undefined;
   const selectMember = (employeeId: string) => {
@@ -108,19 +110,19 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
     selectEmployee(employeeId);
   };
   const departments = orgQuery.data?.departments ?? [];
-  const canCreateDepartment = ready && orgQuery.data?.canCreateDepartment === true;
-  const supportsPositionBrief = ready && orgQuery.data?.supportsStaffingPositionBrief === true;
-  const supportsMemoryOptOut = ready && orgQuery.data?.supportsStaffingMemoryOptOut === true;
-  const canRename = ready && orgQuery.data?.canRenameOrganization === true;
-  const supportsCompanyKnowledge = ready && orgQuery.data?.supportsCompanyKnowledgeRelease === true;
-  const supportsTransfer = !v20 && ready && orgQuery.data?.supportsExecutorTransfer === true;
-  const supportsRouterHandoff = !v20 && ready && orgQuery.data?.supportsRouterHandoff === true &&
+  const canCreateDepartment = canManageTeam && orgQuery.data?.canCreateDepartment === true;
+  const supportsPositionBrief = canManageTeam && orgQuery.data?.supportsStaffingPositionBrief === true;
+  const supportsMemoryOptOut = canManageTeam && orgQuery.data?.supportsStaffingMemoryOptOut === true;
+  const canRename = canManageTeam && orgQuery.data?.canRenameOrganization === true;
+  const supportsCompanyKnowledge = canManageTeam && orgQuery.data?.supportsCompanyKnowledgeRelease === true;
+  const supportsTransfer = !v20 && canManageTeam && orgQuery.data?.supportsExecutorTransfer === true;
+  const supportsRouterHandoff = !v20 && canManageTeam && orgQuery.data?.supportsRouterHandoff === true &&
     Boolean(client?.readRouterHandoff && client.confirmRouterHandoff);
   const routerHandoffHere = routerHandoffTarget?.tenantId === tenantId ? routerHandoffTarget : null;
   const routerHandoffDraft = supportsRouterHandoff && !routerHandoffHere ? readRouterHandoffDraft(tenantId) : null;
   const transferHere = transferTarget?.tenantId === tenantId ? transferTarget : null;
   const transferDraft = supportsTransfer && !transferHere ? readExecutorTransferDraft(tenantId) : null;
-  const editableCompany = client && currentCompany?.tenantId === tenantId && currentCompany.status === 'active' &&
+  const editableCompany = canManageTeam && currentCompany &&
     validRevision(revision) ? { ...currentCompany, revision } : null;
   const otherCompanyDraft = Boolean(editor && editor.tenantId !== tenantId);
   const activeEmployeeId = selectedEmployeeId ?? orgQuery.data?.chief?.employeeId ?? null;
@@ -143,7 +145,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
   const modelOptions = versionedModelOptions(modelProfiles, employee?.modelProfile?.profileId);
   const canEditInitialModel = ready && employee?.employeeId === activeEmployeeId && employee?.employmentStatus === 'active' &&
     validRevision(modelControlRevision) && modelOptions.length > 0;
-  const editableEmployee = client && employee?.employmentStatus === 'active' && validRevision(employee?.profileRevision)
+  const editableEmployee = canManageTeam && employee?.employmentStatus === 'active' && validRevision(employee?.profileRevision)
     ? { ...employee, revision: employee.profileRevision } : null;
   const employeeDepartment = departments.find(dept => dept.departmentId === employee?.departmentId);
   const sourceRouter = employeeDepartment?.router;
@@ -152,7 +154,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
     employee?.role === 'executor' && employee.employmentStatus === 'active' && !employee.positionBrief &&
     validRevision(employee.profileRevision) && employeeDepartment && sourceRouter?.employmentStatus === 'active' &&
     chiefId && departments.some(dept => dept.departmentId !== employeeDepartment.departmentId && dept.router?.employmentStatus === 'active');
-  const canEditPosition = !v20 && ready && Boolean(client?.editPositionBrief) && editableEmployee?.employeeId === activeEmployeeId &&
+  const canEditPosition = !v20 && canManageTeam && Boolean(client?.editPositionBrief) && editableEmployee?.employeeId === activeEmployeeId &&
     employee?.canEditPositionBrief === true;
   const currentEditorRevision = editor?.rename && !canRename ? undefined : editor?.target?.entity_type === 'department'
     ? orgQuery.isSuccess ? (structure?.units.find(unit => unit.unitId === editor.target?.id) ??
@@ -165,11 +167,11 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
     <div className="flex h-full min-h-0">
       {/* Left: Grouped Organization Roster */}
       <aside
-        className="w-[276px] shrink-0 overflow-y-auto border-r flex flex-col"
+        className="workbench-index team-index flex shrink-0 flex-col overflow-y-auto"
         style={{ borderColor: 'var(--canvas-hairline)' }}
       >
         <div
-          className="titlebar-drag border-b px-4 pt-3.5 pb-3"
+          className="titlebar-drag px-4 pt-3.5 pb-3"
           style={{ borderColor: 'var(--canvas-hairline)' }}
         >
           <div className="flex items-center justify-between gap-2">
@@ -215,7 +217,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
               核对上次主管交接
             </GlassButton>
           )}
-          {!v20 && ready && pendingHere && !addingHere && (
+          {!v20 && canManageTeam && pendingHere && !addingHere && (
             <GlassButton className="ml-2.5" variant="subtle" size="sm" disabled={Boolean(editor)}
               onClick={() => setStaffingTarget(pendingHere.kind === 'department' ? { kind: 'department', tenantId } : {
                 kind: 'executor', tenantId, departmentId: pendingHere.departmentId,
@@ -269,7 +271,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                         target: { entity_type: 'department', id: dept.departmentId },
                       })}><Pencil className="h-3 w-3" aria-hidden="true" /></GlassButton>
                   )}
-                  {orgQuery.isSuccess && typeof dept.overview === 'string' && validRevision(dept.revision) && (
+                  {canManageTeam && typeof dept.overview === 'string' && validRevision(dept.revision) && (
                     <GlassButton variant="ghost" size="sm" disabled={otherCompanyDraft} onClick={() => openEditor({
                       tenantId, name: dept.name, text: dept.overview!, revision: dept.revision!,
                       target: { entity_type: 'department', id: dept.departmentId },
@@ -294,7 +296,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                     onClick={() => selectEmployee(ex.employeeId)}
                   />
                 ))}
-                {ready && dept.canAddExecutor === true && !pending && (
+                {canManageTeam && dept.canAddExecutor === true && !pending && (
                   <GlassButton className="ml-2.5" variant="ghost" size="sm" disabled={Boolean(editor)}
                     onClick={() => setStaffingTarget({ kind: 'executor', tenantId, departmentId: dept.departmentId, departmentName: dept.name })}>
                     新增执行员工
@@ -324,44 +326,17 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
 
       {/* Right: Employee Inspector */}
       <section className="flex flex-1 flex-col min-w-0 min-h-0">
-        <GlassToolbar
-          bordered
-          title={activeUnit?.name ?? inspectorQuery.data?.profile.displayName ?? '成员详情'}
-          subtitle={
-            activeUnit ? undefined : member ? `${member.positionName} · ${member.unitName}` : inspectorQuery.data
-              ? `${formatRoleLabel(inspectorQuery.data.profile.role)}${
-                  inspectorQuery.data.profile.departmentName
-                    ? ` · ${inspectorQuery.data.profile.departmentName}`
-                    : ''
-                }`
-              : undefined
-          }
-          right={
-            !activeUnit && inspectorQuery.data && (
-              <SegmentedControl
-                ariaLabel="员工主页视图"
-                size="sm"
-                value={inspectorTab}
-                onChange={setInspectorTab}
-                options={[
-                  { id: 'profile', label: '档案' },
-                  { id: 'tasks', label: '任务' },
-                  { id: 'chat', label: '会话' },
-                ]}
-              />
-            )
-          }
-        />
+        {activeUnit && <GlassToolbar bordered title={activeUnit.name} />}
 
-        <div className="flex-1 overflow-y-auto px-8 pt-6 pb-24">
+        <div className={`flex-1 overflow-y-auto px-[var(--shell-inset)] pb-24 ${activeUnit ? 'pt-4' : ''}`}>
           {activeUnit && structure ? (
             <OrganizationUnitPanel key={tenantId + ':' + activeUnit.unitId} tenantId={tenantId} unit={activeUnit} structure={structure}
               modelProfiles={modelProfiles} canStaff={canCreateDepartment}
               canChangeOrganization={canChangeOrganization}
-              canEditRoles={ready && snapshot?.supportsRoleKinds === true}
-              canEditBrief={ready && snapshot?.supportsPositionBrief === true}
-              canEditCharters={ready && snapshot?.supportsUnitCharters === true}
-              onEditOverview={ready && !editor && activeUnit.active && activeUnit.parentId !== null ? () => openEditor({
+              canEditRoles={canManageTeam && snapshot?.supportsRoleKinds === true}
+              canEditBrief={canManageTeam && snapshot?.supportsPositionBrief === true}
+              canEditCharters={canManageTeam && snapshot?.supportsUnitCharters === true}
+              onEditOverview={canManageTeam && !editor && activeUnit.active && activeUnit.parentId !== null ? () => openEditor({
                 tenantId, name: activeUnit.name, text: activeUnit.overview, revision: activeUnit.revision,
                 target: { entity_type: 'department', id: activeUnit.unitId },
               }) : undefined}
@@ -385,15 +360,14 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
               正在读取成员档案…
             </div>
           ) : (
-            <div className="mx-auto max-w-[740px] space-y-6">
-              {/* Profile Summary Banner */}
-              <div className="flex items-center gap-4">
+            <div className="mx-auto max-w-[740px]">
+              <header className="titlebar-drag sticky top-0 z-10 flex items-center gap-4 bg-[var(--canvas-surface)] py-4">
                 <AvatarMonogram
                   name={inspectorQuery.data.profile.displayName}
                   tone={inspectorQuery.data.profile.role === 'chief' ? 'accent' : 'neutral'}
                   size="lg"
                 />
-                <div className="min-w-0">
+                <div className="titlebar-no-drag min-w-0 flex-1 break-words">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h2 className="font-display text-[21px] font-semibold tracking-[-0.025em]">
                       {inspectorQuery.data.profile.displayName}
@@ -434,10 +408,22 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                       : ''}
                   </p>
                 </div>
-              </div>
+                <SegmentedControl
+                  className="titlebar-no-drag shrink-0"
+                  ariaLabel="员工主页视图"
+                  size="sm"
+                  value={inspectorTab}
+                  onChange={setInspectorTab}
+                  options={[
+                    { id: 'profile', label: '档案' },
+                    { id: 'tasks', label: '任务' },
+                    { id: 'chat', label: '会话' },
+                  ]}
+                />
+              </header>
 
               {inspectorTab === 'profile' && (
-                <div className="apple-grouped-list-subtle divide-y text-[13px]" style={{ borderColor: 'var(--canvas-hairline)' }}>
+                <div className="apple-grouped-list-subtle divide-y divide-[var(--canvas-hairline)] text-[13px]">
                   {member && <div className="p-4">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
                       {supervisor && <span>直属上级 {supervisor.displayName}</span>}
@@ -484,7 +470,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                   </div>
 
                   <div
-                    className="grid grid-cols-2 gap-4 p-4 text-[12.5px]"
+                    className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-4 break-words p-4 text-[12.5px]"
                     style={{ borderColor: 'var(--canvas-hairline)' }}
                   >
                     <div>
@@ -545,7 +531,7 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
                   {(editableEmployee || inspectorQuery.data.profile.bioOrInstructionsSummary) && (
                     <div className="p-4" style={{ borderColor: 'var(--canvas-hairline)' }}>
                       <div className="flex items-center justify-between text-[12px]" style={{ color: 'var(--text-tertiary)' }}>
-                        <span>员工普通资料</span>
+                        <span>员工资料</span>
                         {editableEmployee && (
                           <GlassButton variant="ghost" size="sm" disabled={otherCompanyDraft} onClick={() => openEditor({
                             tenantId, name: editableEmployee.displayName, text: editableEmployee.bioOrInstructionsSummary ?? '',
@@ -688,13 +674,14 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
         <CompanyKnowledgeDialog key={tenantId} tenantId={tenantId} companyName={currentCompany?.name ?? ''}
           onClose={() => setKnowledgeTenant(null)} />
       )}
-      {addingHere && (
+      {canManageTeam && addingHere && (
         <StaffingDialog key={addingHere.tenantId + ':' + (addingHere.kind === 'executor' ? addingHere.departmentId : 'new-department')}
+          defaultProfileId={currentCompany?.staffingModels?.[addingHere.kind === 'department' ? 'router' : 'executor']}
           target={addingHere} modelProfiles={modelProfiles} supportsPositionBrief={supportsPositionBrief}
           supportsMemoryOptOut={supportsMemoryOptOut}
           pending={pendingHere && matchesStaffing(pendingHere, addingHere) ? pendingHere : null}
           canStart={addingHere.kind === 'department' ? canCreateDepartment :
-            ready && departments.some(dept => dept.departmentId === addingHere.departmentId && dept.canAddExecutor === true)}
+            canManageTeam && departments.some(dept => dept.departmentId === addingHere.departmentId && dept.canAddExecutor === true)}
           onClose={() => setStaffingTarget(null)} />
       )}
       {modelTarget && (
@@ -703,14 +690,14 @@ export const OrganizationPage: React.FC<{ tenantId: string; modelProfiles: Model
           currentControlRevision={employee?.employeeId === modelTarget.employeeId ? modelControlRevision : undefined}
           onClose={() => setModelTarget(current => current === modelTarget ? null : current)} />
       )}
-      {positionTarget && (
+      {canManageTeam && positionTarget && (
         <PositionBriefEditor target={positionTarget}
           visible={positionTarget.tenantId === tenantId && positionTarget.employeeId === activeEmployeeId}
           currentRevision={canEditPosition && editableEmployee && positionTarget.agentId === editableEmployee.agentId
             ? editableEmployee.revision : undefined}
           onClose={() => setPositionTarget(null)} />
       )}
-      {editor && (
+      {canManageTeam && editor && (
         <OrganizationTextEditor
           draft={editor}
           visible={editor.tenantId === tenantId}
@@ -811,8 +798,9 @@ function InitialModelEditor({ target, modelProfiles, visible, currentControlRevi
   );
 }
 
-function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPositionBrief, supportsMemoryOptOut, onClose }: {
+function StaffingDialog({ target, modelProfiles, defaultProfileId, pending, canStart, supportsPositionBrief, supportsMemoryOptOut, onClose }: {
   target: StaffingTarget;
+  defaultProfileId?: string;
   modelProfiles: ModelProfileSummary[];
   pending: PendingStaffingDraft | null;
   canStart: boolean;
@@ -824,7 +812,7 @@ function StaffingDialog({ target, modelProfiles, pending, canStart, supportsPosi
   const queryClient = useQueryClient();
   const [name, setName] = useState(pending?.name ?? '');
   const [routerName, setRouterName] = useState(pending?.kind === 'department' ? pending.routerName : '');
-  const [model, setModel] = useState(pending?.modelProfileId ?? '');
+  const [model, setModel] = useState(pending?.modelProfileId ?? defaultProfileId ?? '');
   const [positionBrief, setPositionBrief] = useState(pending?.positionBrief ?? '');
   const [memoryEnabled, setMemoryEnabled] = useState(pending?.memoryEnabled !== false);
   const [error, setError] = useState<string | null>(null);

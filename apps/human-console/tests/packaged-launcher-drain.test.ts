@@ -3,7 +3,37 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
-import { buildPackagedLauncherPaths, prepareOfficePreviewUserData, startPackagedBackendLauncher } from '../src/main/packaged-launcher';
+import { buildPackagedLauncherPaths, prepareOfficePreviewUserData, selectPackagedUserData, startPackagedBackendLauncher } from '../src/main/packaged-launcher';
+
+it('only a recognized legacy pair selects a new private profile and later launches keep it', async () => {
+  const root = await mkdtemp(join(realpathSync.native(tmpdir()), 'aotui-profile-choice-'));
+  const user = join(root,'user');
+  const separate = join(user,'desktop-v21');
+  const paths = buildPackagedLauncherPaths(root,user);
+  const probe = join(dirname(paths.launcherEntry),'desktop-profile.mjs');
+  try {
+    expect(selectPackagedUserData(root,user)).toBe(user);
+    await mkdir(paths.dataDir,{recursive:true});
+    await mkdir(dirname(paths.nodeBin),{recursive:true});
+    await mkdir(dirname(paths.launcherEntry),{recursive:true});
+    await symlink(process.execPath,paths.nodeBin);
+    for (const code of ['','process.exit(1)',"console.log('unrecognized')","console.log('legacy-desktop'); process.exit(1)"]) {
+      await writeFile(probe,code);
+      expect(selectPackagedUserData(root,user)).toBe(user);
+    }
+    await writeFile(probe,"console.log('legacy-desktop')");
+    expect(selectPackagedUserData(root,user)).toBe(separate);
+    await mkdir(join(separate,'space'),{mode:0o700});
+    await writeFile(probe,'process.exit(1)');
+    expect(selectPackagedUserData(root,user)).toBe(separate);
+    const other = join(root,'other');
+    await mkdir(other);
+    await symlink(separate,join(other,'desktop-v21'));
+    expect(() => selectPackagedUserData(root,other)).toThrow('目录权限');
+  } finally {
+    await rm(root,{recursive:true,force:true});
+  }
+});
 
 it('waits for the real launcher exit even when app shutdown is requested twice', async () => {
   const root = await mkdtemp(join(tmpdir(), 'aotui-launcher-exit-'));

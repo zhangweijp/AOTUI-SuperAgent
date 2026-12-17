@@ -23,7 +23,7 @@ export function modelEndpoint(value) {
   let url;
   try { url = new URL(value); } catch { throw invalid('VALIDATION_ERROR'); }
   const local = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
-  if ((url.protocol !== 'https:' && !(local && url.protocol === 'http:')) || url.username || url.password || url.search || url.hash) throw invalid('VALIDATION_ERROR');
+  if ((url.protocol !== 'https:' && !(local && url.protocol === 'http:')) || url.username || url.password || /[?#]/.test(url.href)) throw invalid('VALIDATION_ERROR');
   return url.href.replace(/\/$/, '');
 }
 

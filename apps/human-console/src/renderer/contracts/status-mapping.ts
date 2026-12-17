@@ -364,6 +364,16 @@ export function describeBlockingReason(
 ): BlockingReasonPresentation {
   const detail = blockingDetail?.trim() ?? '';
   if (detail) {
+    if (detail === 'E_WIRE_UNVERIFIED' &&
+        (reason === 'recovery_blocked' || reason === 'app_unavailable_retrying')) {
+      const retrying = reason === 'app_unavailable_retrying';
+      return {
+        ...BLOCKING_REASON_MAP[reason],
+        overviewLabel: retrying ? '模型请求校验失败，正在重试' : '模型请求校验失败，后续处理已暂停',
+        chiefBarLabel: retrying ? '模型请求校验失败 · 正在重试' : '模型请求校验失败 · 后续处理已暂停',
+        inspectorDetail: '本地校验发现模型请求与会话记录不一致，已阻止本次请求。此前已发送的消息仍然有效。',
+      };
+    }
     const invalidMatch = /^E_MODEL_RESPONSE_INVALID(?::([a-z0-9_]+))?$/i.exec(detail);
     if (
       invalidMatch &&

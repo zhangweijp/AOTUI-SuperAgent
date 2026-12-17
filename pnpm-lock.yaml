@@ -157,6 +157,9 @@ importers:
       better-sqlite3:
         specifier: 13.2.0
         version: 13.2.0
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
     devDependencies:
       '@types/node':
         specifier: ^22.15.21
@@ -3263,8 +3266,7 @@ snapshots:
 
   undici@6.29.2: {}
 
-  undici@7.30.2:
-    optional: true
+  undici@7.30.2: {}
 
   unified@11.0.5:
     dependencies:

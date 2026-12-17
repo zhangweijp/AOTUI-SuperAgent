@@ -310,6 +310,15 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
     expect(transportExhausted.tone).toBe('warning');
     expect(transportExhausted.overviewLabel).toContain('传输中断');
 
+    const wire = describeBlockingReason('recovery_blocked', 'E_WIRE_UNVERIFIED');
+    expect(wire.chiefBarLabel).toContain('模型请求校验失败');
+    expect(wire.overviewLabel).toContain('后续处理已暂停');
+    expect(wire.inspectorDetail).toContain('此前已发送的消息仍然有效');
+    expect(describeBlockingReason('app_unavailable_retrying', 'E_WIRE_UNVERIFIED').chiefBarLabel)
+      .toContain('正在重试');
+    expect(describeBlockingReason('recovery_blocked', 'HOST_RECOVERY_REQUIRED').overviewLabel)
+      .toContain('重启恢复受阻');
+
     const trueBudget = describeBlockingReason('context_blocked', 'MODEL_INPUT_BUDGET_EXCEEDED');
     expect(trueBudget.chiefBarLabel).toContain('上下文窗口受阻');
 

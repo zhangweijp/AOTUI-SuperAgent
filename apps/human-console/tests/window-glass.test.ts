@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 const addViewMock = vi.fn((..._args: unknown[]) => 1);
@@ -64,10 +65,21 @@ describe('window-glass accessibility & appearance state', () => {
       expect(first).toBe('native-liquid-glass');
       expect(second).toBe('native-liquid-glass');
       expect(addViewMock).toHaveBeenCalledTimes(1);
+      const tokens = readFileSync(new URL('../src/renderer/styles/tokens.css', import.meta.url), 'utf8');
+      const radius = Number(tokens.match(/--radius-window:\s*(\d+)px/)?.[1]);
+      expect(radius).toBe(45);
+      expect(addViewMock).toHaveBeenCalledWith(expect.any(Buffer), expect.objectContaining({ cornerRadius: radius }));
     } else {
       expect(first).toBe('web-refraction-only');
       expect(second).toBe('web-refraction-only');
       expect(addViewMock).not.toHaveBeenCalled();
     }
+  });
+
+  it('leaves the outer corners transparent when native glass is unavailable', () => {
+    isGlassSupportedMock.mockReturnValueOnce(false);
+    const win = { setVibrancy: vi.fn() } as unknown as Electron.BrowserWindow;
+    expect(applyWindowLiquidGlass(win)).toBe('web-refraction-only');
+    expect(win.setVibrancy).not.toHaveBeenCalled();
   });
 });

@@ -12,9 +12,8 @@ import { allChiefMessages, descriptorClient, preflight, readRoster } from './loc
 
 const officialEndpoint = 'https://openrouter.ai/api/v1';
 const namedFree = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*:free$/;
-const modelDialog = '[role=dialog][aria-labelledby=model-profile-dialog-title]';
-const companyDialog = '[role=dialog][aria-labelledby=create-company-dialog-title]';
-const sendButton = 'button[aria-label="发送消息给 Chief"]';
+const modelPage = 'main section[aria-labelledby=model-page-title]';
+const sendButton = 'button[aria-label="发送消息给 SuperAgent"]';
 const usage = 'node scripts/acceptance/desktop-ui.mjs --app <signed.app> --out <directory> [--free-smoke --model <author/model:free> --key-file <private test file> --timeout-seconds 420]';
 class DesktopFailure extends Error {}
 function check(value, code) { if (!value) throw new DesktopFailure(code); }
@@ -134,7 +133,7 @@ async function inspectWindow(url, out) {
     },
     exists:selector => evaluate(s => !!document.querySelector(s)?.checkVisibility(),selector),
     emptyMaskedKey:() => evaluate(() => { const e=document.querySelector('input[name=apiKey]'); return e?.type === 'password' && e.value.length === 0; }),
-    boundProfile:id => evaluate(id => document.querySelector('#cc-profile')?.value === id,id),
+    boundProfile:id => evaluate(id => document.querySelector('#default-model')?.value === id,id),
     hasText:text => evaluate(s => document.body.innerText.includes(s),text),
     async click(labels, scope = 'body') {
       if (typeof labels === 'string') labels = [labels];
@@ -147,6 +146,11 @@ async function inspectWindow(url, out) {
     async set(selector, value) {
       check(await evaluate((selector,value) => {
         const e=document.querySelector(selector); if (!e?.checkVisibility()) return false;
+        if (e.tagName === 'SELECT') {
+          e.value=value;
+          e.dispatchEvent(new Event('change',{bubbles:true}));
+          return e.value === value;
+        }
         const proto=e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         Object.getOwnPropertyDescriptor(proto,'value').set.call(e,value); e.dispatchEvent(new Event('input',{bubbles:true})); return true;
       },selector,value),'VISIBLE_FORM_FIELD_MISSING');
@@ -155,10 +159,11 @@ async function inspectWindow(url, out) {
 }
 
 export async function withWindow(ctx, run) {
-  const {profile,app,executable,descriptor,out,replyTimeoutMs} = ctx;
+  const {profile,launchProfile = profile,app,executable,descriptor,out,replyTimeoutMs} = ctx;
   await rm(join(profile,'DevToolsActivePort'),{force:true});
   const ui = spawn(join(app,'Contents/MacOS',executable),[
-    '--user-data-dir='+profile,'--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
+    '--user-data-dir='+launchProfile,'--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
+    ...(ctx.testProxyPort ? ['--proxy-server=http://127.0.0.1:'+ctx.testProxyPort] : []),
   ],{env:Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','TZ'].flatMap(k=>process.env[k]?[[k,process.env[k]]]:[])),stdio:'ignore'});
   const exited = once(ui,'exit');
   let page;
@@ -177,6 +182,11 @@ export async function withWindow(ctx, run) {
     },'PACKAGED_WINDOW_UNAVAILABLE');
     page = await inspectWindow(url,out);
     await until(()=>existsSync(descriptor),'LOCAL_HOST_UNAVAILABLE');
+    // CDP can advertise the file URL while the initial blank document is
+    // still active. That origin cannot access the profile's localStorage.
+    await until(()=>page.evaluate(()=>location.protocol === 'file:' && document.readyState === 'complete' &&
+      !!document.body && typeof window.humanConsoleBridge?.getRuntimeConfig === 'function').catch(()=>false),
+      'DESKTOP_DOCUMENT_UNAVAILABLE');
     const api=descriptorClient(descriptor,AbortSignal.timeout(replyTimeoutMs+180000));
     return await run(page,api);
   } finally {
@@ -193,7 +203,7 @@ export async function withWindow(ctx, run) {
 }
 
 export async function ensureChiefPage(page) {
-  if (!await page.exists(sendButton)) await page.click('Chief');
+  if (!await page.exists(sendButton)) await page.click('对话');
   await until(()=>page.exists(sendButton),'CHIEF_COMPOSER_UNAVAILABLE');
 }
 
@@ -269,23 +279,27 @@ async function main(opt) {
     await withWindow(ctx,async(page,api)=>{
       const boot=await api('system/bootstrap-status');
       check(boot.hostOnline && !boot.companies.length && !boot.modelProfiles.length,'FRESH_SPACE_REQUIRED');
-      // A fresh space opens the mandatory model dialog when the bootstrap query resolves.
-      // The welcome button can disappear between attaching to the window and its first paint.
-      await until(()=>page.exists(modelDialog),'FIRST_MODEL_DIALOG_MISSING');
-      check(await page.emptyMaskedKey(),'FIRST_MODEL_KEY_FIELD_UNEXPECTED');
+      await until(()=>page.exists('#welcome-heading'),'WELCOME_MISSING');
+      check(!await page.exists(modelPage),'UNEXPECTED_MODEL_FORM');
       await page.snapshot('first-launch');
+      await page.click('模型配置','nav');
+      await until(()=>page.exists('#mp-apikey'),'FIRST_MODEL_FORM_MISSING');
+      check(await page.emptyMaskedKey(),'FIRST_MODEL_KEY_FIELD_UNEXPECTED');
       let profileId;
       if (opt.live) {
         profileId=await createFreeProfile(api,opt,installed);
-        await page.reload(); // Refetch onboarding after the separate local API client created the profile.
+        await page.reload();
+        await page.click('模型配置','nav');
       } else {
-        await page.set('input[name=providerId]','compatible'); await page.set('input[name=modelId]','ui-loopback-fixture');
-        await page.set('input[name=baseURL]','http://127.0.0.1:1/v1'); await page.set('input[name=apiKey]','local-ui-fixture');
-        await page.click(['保存配置','保存模型配置'],modelDialog);
+        await page.set('#mp-provider','compatible');
+        await page.set('#mp-baseurl','http://127.0.0.1:1/v1');
+        await page.set('#mp-model','ui-loopback-fixture');
+        await page.set('input[name=apiKey]','local-ui-fixture');
+        await page.click('保存并继续',modelPage);
       }
-      await until(()=>page.exists(companyDialog),'COMPANY_FORM_MISSING');
+      await until(()=>page.exists('#default-model'),'DEFAULT_MODEL_MISSING');
       if (profileId) check(await page.boundProfile(profileId),'FREE_PROFILE_NOT_SELECTED_IN_UI');
-      await page.click('创建公司',companyDialog);
+      await page.click('直接开始',modelPage);
       const company=await until(async()=> (await api('system/bootstrap-status')).companies.find(c=>c.status==='active'),'COMPANY_NOT_CREATED');
       tenantPath='tenants/'+encodeURIComponent(company.tenantId);
       const org=await api(tenantPath+'/organization');
@@ -294,7 +308,7 @@ async function main(opt) {
       if (opt.live) check(employees.every(e=>e.modelProfile?.profileId===profileId && e.modelProfile?.status==='valid' &&
         e.modelProfile.modelId===opt.model && e.modelProfile.providerId==='openrouter' && e.modelProfile.baseURL===officialEndpoint),'EMPLOYEE_FREE_PROFILE_MISMATCH');
       chief=employees.find(employee=>employee.employeeId===roster.employees.chief);
-      await until(async()=>await page.hasText(company.name) && !await page.exists(modelDialog),'COMPANY_WORKSPACE_MISSING');
+      await until(async()=>await page.hasText(company.name) && !await page.exists(modelPage),'COMPANY_WORKSPACE_MISSING');
       if (!opt.live) await page.snapshot('company-overview');
       const gov=await api(tenantPath+'/governance/host');
       firstEpoch=gov.hostEpoch;
@@ -306,7 +320,7 @@ async function main(opt) {
       check(!(await allChiefMessages(api,tenantPath)).some(m=>m.content===goal),'DUPLICATE_OWNER_GOAL');
       await page.set('textarea',goal);
       const sent=Date.now();
-      await page.click('发送消息给 Chief');
+      await page.click('发送消息给 SuperAgent');
       const readPair=async()=>officePair(await allChiefMessages(api,tenantPath),{goal,expected,chiefEmployeeId:chief.employeeId});
       original=await until(async()=>(await readPair()).original,'ORIGINAL_DM_MISSING');
       if (opt.live) {

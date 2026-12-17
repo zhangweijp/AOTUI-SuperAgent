@@ -1,45 +1,58 @@
-/* ============================================================================
- * Optical Liquid Glass & Architectural Surface Primitives
- * Standard unprefixed `backdrop-filter` ONLY for LightningCSS / Chromium 45+.
- * ============================================================================ */
+/* 白瓷淡彩 2.1 · Window, materials and shared controls */
 
-/* Layer 0 · Outer Shell letting native NSGlassEffectView shine through */
 .tahoe-window-shell {
-  background: var(--window-shell-tint);
+  gap: var(--shell-inset);
+  padding: var(--shell-inset);
+  border: 1px solid var(--glass-sidebar-border);
+  border-radius: var(--radius-window);
+  background-color: var(--window-shell-tint);
+  background-image: var(--window-light);
 }
 
-/* Non-macOS fallback subtle architectural atmosphere */
-[data-glass-capability='web-refraction-only'] .tahoe-window-shell {
-  background: linear-gradient(145deg, #e7eaf0 0%, #f4f5f8 52%, #e6e9f0 100%);
-}
-
-[data-theme='dark'][data-glass-capability='web-refraction-only'] .tahoe-window-shell {
-  background: linear-gradient(145deg, #050507 0%, #0d0e13 52%, #040406 100%);
-}
-
-/* Layer 1 · Floating Optical Liquid Glass Sidebar */
+/* Static fallback while the sidebar glass loads or WebGL is unavailable. */
 .glass-sidebar {
-  background: var(--glass-sidebar-bg);
+  background: var(--glass-sidebar-solid);
   border: 1px solid var(--glass-sidebar-border);
   box-shadow: var(--glass-sidebar-shadow);
   border-radius: var(--radius-panel);
-  backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
-  transition:
-    background var(--duration-normal) var(--ease-apple),
-    border-color var(--duration-normal) var(--ease-apple);
 }
 
-/* Layer 2 · Architectural High-Contrast Content Canvas */
+@supports (backdrop-filter: blur(1px)) {
+  .glass-sidebar {
+    background: var(--glass-sidebar-bg);
+    backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
+  }
+}
+
+[data-reduced-transparency='true'] .glass-sidebar {
+  background: var(--glass-sidebar-solid);
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-sidebar {
+    background: var(--glass-sidebar-solid);
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+}
+
 .content-canvas {
-  background: var(--canvas-bg);
-  border: 1px solid var(--canvas-border);
+  background: var(--canvas-surface);
   border-radius: var(--radius-panel);
-  box-shadow: var(--canvas-shadow);
 }
 
 .toolbar-glass {
   background: var(--toolbar-glass-bg);
-  backdrop-filter: blur(24px) saturate(185%);
+}
+
+@supports (corner-shape: superellipse(1.26)) {
+  .tahoe-window-shell, .glass-sidebar, .content-canvas, .glass-sheet, .glass-popover,
+  .vercel-frame, .vercel-frame-subtle, .apple-grouped-list, .apple-grouped-list-subtle,
+  .vercel-telemetry-rail, .apple-input, .glass-floating-bar, .sidebar-nav-item {
+    corner-shape: superellipse(1.26);
+  }
 }
 
 /* Subtle Tahoe Scroll-Edge Fade under Glass Toolbars */
@@ -59,11 +72,10 @@
   background: var(--canvas-scroll-fade);
 }
 
-/* Architectural 1px-Hairlined Container (Zero ghost shadow clutter) */
+/* Grouped surfaces with individually embedded rows. */
 .vercel-frame,
 .apple-grouped-list {
-  background: var(--canvas-surface-elevated);
-  border: 1px solid var(--canvas-hairline);
+  background: var(--canvas-surface-grouped);
   border-radius: var(--radius-card);
   overflow: hidden;
 }
@@ -71,24 +83,19 @@
 .vercel-frame-subtle,
 .apple-grouped-list-subtle {
   background: var(--canvas-surface-grouped);
-  border: 1px solid var(--canvas-hairline);
   border-radius: var(--radius-card);
 }
 
 /* Architectural Unified Telemetry Rail */
 .vercel-telemetry-rail {
   background: var(--canvas-surface-grouped);
-  border: 1px solid var(--canvas-hairline);
   border-radius: var(--radius-card);
   overflow: hidden;
 }
 
-/* Layer 3 · Floating Refractive Liquid Glass Controls */
+/* Embedded controls and floating surfaces. */
 .glass-control {
   background: var(--glass-control-bg);
-  border: 1px solid var(--glass-control-border);
-  box-shadow: var(--glass-control-shadow);
-  backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
   transition:
     background-color var(--duration-fast) var(--ease-apple),
     border-color var(--duration-fast) var(--ease-apple),
@@ -108,10 +115,7 @@
 
 /* Floating Refractive Liquid Glass Dock / Composer Bar */
 .glass-floating-bar {
-  background: var(--glass-floating-bar-bg);
-  border: 1px solid var(--glass-floating-bar-border);
-  box-shadow: var(--glass-floating-bar-shadow);
-  backdrop-filter: blur(36px) saturate(210%);
+  background: var(--canvas-surface-grouped);
   transition:
     transform var(--duration-fast) var(--ease-out-expo),
     box-shadow var(--duration-fast) var(--ease-apple),
@@ -134,7 +138,6 @@
   border: 1px solid var(--glass-popover-border);
   border-radius: 12px;
   box-shadow: var(--glass-popover-shadow);
-  backdrop-filter: blur(var(--blur-popover)) saturate(205%);
   animation: apple-popover-in 160ms var(--ease-out-expo) both;
 }
 
@@ -144,14 +147,12 @@
   border: 1px solid var(--glass-sheet-border);
   border-radius: var(--radius-sheet);
   box-shadow: var(--glass-sheet-shadow);
-  backdrop-filter: blur(var(--blur-sheet)) saturate(200%);
   animation: apple-sheet-in 210ms var(--ease-out-expo) both;
 }
 
 /* Frosted Modal Backdrop Scrim */
 .modal-scrim {
   background: var(--modal-scrim);
-  backdrop-filter: blur(18px) saturate(140%);
 }
 
 /* High-Contrast Inverted Monochrome Primary Button */
@@ -180,8 +181,8 @@
 .vercel-btn-primary:disabled,
 .apple-btn-prominent:disabled {
   background: var(--canvas-surface-subtle);
-  color: var(--text-tertiary);
-  border: 1px solid var(--canvas-hairline);
+  color: var(--text-quaternary);
+  border: 1px solid transparent;
   box-shadow: none;
   opacity: 1;
 }
@@ -211,14 +212,12 @@
 .apple-segmented-item[data-active='true'] {
   background: var(--segmented-thumb);
   color: var(--text-primary);
-  box-shadow: var(--segmented-thumb-shadow);
 }
 
 /* Precision Architectural Text Input */
 .apple-input {
   background: var(--input-bg);
-  border: 1px solid var(--canvas-hairline-strong);
-  box-shadow: var(--input-shadow);
+  border: 1px solid transparent;
   color: var(--text-primary);
   border-radius: var(--radius-control);
   transition:
@@ -233,8 +232,8 @@
 
 .apple-input:focus {
   outline: none;
-  border-color: var(--text-primary);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
 }
 
 /* Precision Keyboard Hint Keycap */
@@ -261,16 +260,14 @@
     transform var(--duration-fast) var(--ease-out-expo);
 }
 
-.sidebar-nav-item:hover:not([aria-current='page']) {
+.sidebar-nav-item:hover:not([aria-current='page']):not(:disabled) {
   background: var(--sidebar-item-hover);
   color: var(--text-primary);
 }
 
 .sidebar-nav-item[aria-current='page'] {
   background: var(--sidebar-item-active-bg);
-  border-color: var(--sidebar-item-active-border);
   color: var(--sidebar-item-active-fg);
-  box-shadow: inset 0 1px 0 var(--sidebar-item-active-rim);
 }
 
 .sidebar-nav-item:active {
@@ -279,6 +276,7 @@
 
 .sidebar-nav-item[data-shortcut]::after {
   content: attr(data-shortcut);
+  visibility: hidden;
   width: 22px;
   flex-shrink: 0;
   text-align: right;
@@ -289,19 +287,8 @@
   color: var(--sidebar-text-muted);
 }
 
-.sidebar-nav-item[aria-current='page'][data-shortcut]::after {
-  color: var(--sidebar-text);
-}
-
-/* Reduced Transparency Overrides — strictly zero backdrop-filter */
-[data-reduced-transparency='true'] .glass-sidebar,
-[data-reduced-transparency='true'] .toolbar-glass,
-[data-reduced-transparency='true'] .glass-control,
-[data-reduced-transparency='true'] .glass-floating-bar,
-[data-reduced-transparency='true'] .glass-popover,
-[data-reduced-transparency='true'] .glass-sheet,
-[data-reduced-transparency='true'] .modal-scrim {
-  backdrop-filter: none !important;
+.sidebar-nav-item:is(:hover, :focus-visible)[data-shortcut]::after {
+  visibility: visible;
 }
 
 @keyframes apple-popover-in {
@@ -324,4 +311,165 @@
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+.text-link {
+  color: var(--text-link);
+  text-underline-offset: 3px;
+}
+
+.text-link:hover { text-decoration: underline; }
+
+.sidebar-brand { color: var(--text-heading); }
+.sidebar-workspace-trigger { background: var(--sidebar-tray); }
+button.sidebar-workspace-trigger:hover { background: var(--sidebar-item-active-bg); }
+.sidebar-nav-item { font-weight: 500; }
+.sidebar-nav-item[aria-current='page'],
+.sidebar-nav-item[data-guide='true'] { font-weight: 600; }
+.sidebar-nav-item:disabled { color: var(--text-quaternary); cursor: default; }
+.sidebar-nav-item[data-guide='true'] {
+  background: var(--accent-soft);
+  color: var(--text-heading);
+}
+.model-guide-arrow {
+  color: var(--accent);
+  animation: guide-left 1.2s var(--ease-apple) .25s 2;
+}
+@keyframes guide-left {
+  0%, 100% { transform: none; }
+  45% { transform: translateX(-7px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .model-guide-arrow { animation: none; }
+}
+
+@media (max-width: 1260px) {
+  .tahoe-window-shell { --sidebar-width: 212px; }
+}
+
+@media (max-width: 1100px) {
+  .tahoe-window-shell { --sidebar-width: 64px; --shell-inset: 8px; --radius-window: 28px; --radius-panel: 19px; }
+  .sidebar-brand, .sidebar-links, .sidebar-footer, .sidebar-workspace { padding-inline: 6px; }
+  .sidebar-brand, .sidebar-workspace-trigger, .sidebar-nav-item { justify-content: center; }
+  .sidebar-brand span, .sidebar-workspace-name, .sidebar-row-label, .sidebar-row-indicator,
+  .sidebar-sync-label, .sidebar-nav-item[data-shortcut]::after { display: none; }
+  .sidebar-nav-item { position: relative; padding-inline: 0; }
+  .model-guide-arrow { position: absolute; right: 3px; width: 11px; animation: none; }
+  .sidebar-appearance, .sidebar-appearance .apple-segmented { flex-direction: column; }
+  .sidebar-footer button { justify-content: center; }
+  .toolbar-glass { padding-inline: 14px; }
+}
+
+.glass-sidebar { position: relative; z-index: 2; }
+.conversation-workbench { background: transparent; }
+.conversation-panes { gap: var(--shell-inset); }
+.conversation-rail {
+  width: 308px;
+  flex: none;
+  overflow: auto;
+  padding: var(--shell-inset);
+}
+.conversation-rail-trigger { display: none; }
+.conversation-detail-group {
+  border-radius: var(--radius-card);
+  background: var(--canvas-surface-grouped);
+  padding: 10px;
+}
+.conversation-detail-item {
+  border-radius: var(--radius-row);
+  background: var(--canvas-surface);
+}
+.conversation-detail-item:hover { background: var(--canvas-row-selected); }
+.conversation-detail-dialog {
+  position: fixed;
+  inset: var(--shell-inset) var(--shell-inset) var(--shell-inset) auto;
+  width: min(308px, calc(100% - 2 * var(--shell-inset)));
+  height: calc(100% - 2 * var(--shell-inset));
+  max-height: none;
+  margin: 0;
+  padding: 14px;
+  overflow: auto;
+  color: var(--text-primary);
+}
+.conversation-detail-dialog::backdrop { background: var(--modal-scrim); }
+.conversation-bubble {
+  max-width: 82%;
+  border-radius: var(--radius-card);
+  corner-shape: superellipse(1.26);
+  background: var(--canvas-surface-grouped);
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+.conversation-bubble-owner { background: var(--owner-bubble-bg); color: var(--owner-bubble-fg); }
+.conversation-composer:focus-within {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+.conversation-composer textarea { max-height: 30vh; }
+.conversation-model {
+  background: var(--canvas-surface);
+  border-radius: var(--radius-pill);
+}
+.conversation-recovery {
+  border-radius: var(--radius-card);
+  background: var(--canvas-surface-grouped);
+  padding: 10px 12px;
+}
+
+@media (max-width: 1179px) {
+  .conversation-rail { display: none; }
+  .conversation-rail-trigger { display: inline-flex; }
+}
+
+.task-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 188px), 1fr));
+  flex: 1;
+  gap: 10px;
+}
+.task-lane {
+  min-width: 0;
+  min-height: 8rem;
+  padding: 10px;
+  border-radius: var(--radius-card);
+  background: var(--canvas-surface-grouped);
+}
+.task-row, .task-child {
+  border-radius: var(--radius-row);
+  background: var(--canvas-surface);
+}
+.task-row-main { border-radius: inherit; }
+.task-row-main:hover, .task-child:hover,
+.task-row-main[data-selected], .task-child[data-selected] { background: var(--canvas-row-selected); }
+.task-children {
+  margin: 0 6px 6px;
+  border-radius: var(--radius-row);
+  background: var(--canvas-surface-grouped);
+}
+
+@supports (corner-shape: superellipse(1.26)) {
+  .conversation-detail-group, .conversation-detail-item, .task-lane, .task-row, .task-child {
+    corner-shape: superellipse(1.26);
+  }
+}
+
+.workbench-index {
+  margin: var(--shell-inset) 0 var(--shell-inset) var(--shell-inset);
+  background: var(--canvas-surface-grouped);
+  border-radius: var(--radius-card);
+  corner-shape: superellipse(1.26);
+}
+.audit-index { width: clamp(190px, 24vw, 300px); }
+.team-index { width: clamp(180px, 22vw, 276px); }
+.audit-message {
+  background: var(--canvas-surface-grouped);
+  border-radius: var(--radius-card);
+}
+.audit-excerpt {
+  background: var(--canvas-surface);
+  border-radius: var(--radius-row);
+}
+.task-evidence-drawer {
+  inset: var(--shell-inset) var(--shell-inset) var(--shell-inset) auto;
+  width: min(540px, calc(100% - 2 * var(--shell-inset)));
 }
