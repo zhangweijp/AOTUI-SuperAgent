@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { TEAM_MANAGEMENT_ENABLED } from '../../apps/human-console/src/renderer/features/organization/team-access.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +14,7 @@ import { createFreeProfile, desktopOptions, ensureChiefPage, officePair, visible
 import { allChiefMessages } from './local-host.mjs';
 import { openRouterBaseURL, selectFreeModel } from '../../super-agent-host/src/model/free-openrouter.mjs';
 import { scriptedActors } from '../../super-agent-host/test/fixtures/office-scripted-actors.mjs';
+import { until } from '../../super-agent-host/test/fixtures/real-host.mjs';
 
 const base=['--app','signed.app','--out','output'];
 const name='fixture/tools:free';
@@ -101,8 +103,175 @@ test('the native verifier loads while the acceptance CLI is awaiting it at modul
   assert.equal(result.status,0,result.stderr);
 });
 
+test('packaged Host uses Electron proxy resolution for model lists and inference, never loopback', {
+  skip:process.platform !== 'darwin' || !process.env.AOTUI_DESKTOP_TEST_APP, timeout:60000,
+}, async t => {
+  const app = await realpath(process.env.AOTUI_DESKTOP_TEST_APP);
+  const profile = await realpath(await mkdtemp(join(tmpdir(),'aotui-proxy-')));
+  const proxy = createServer((req,res)=>res.writeHead(403).end());
+  const tunnels = [];
+  proxy.on('connect',(req,socket) => {
+    if (req.url.endsWith('.example.invalid:443')) tunnels.push({host:req.url,headers:req.headers});
+    socket.on('error',()=>{});
+    socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+  });
+  proxy.listen(0,'127.0.0.1');
+  await once(proxy,'listening');
+  t.after(async () => {
+    proxy.closeAllConnections();
+    proxy.close();
+    await rm(profile,{recursive:true,force:true});
+  });
+  const ctx = {app,profile,out:profile,descriptor:join(profile,'human-api.json'),replyTimeoutMs:15000,
+    testProxyPort:proxy.address().port,
+    executable:execFileSync('/usr/libexec/PlistBuddy',['-c','Print :CFBundleExecutable',join(app,'Contents/Info.plist')],
+      {encoding:'utf8'}).trim()};
+  await withWindow(ctx,async(page,api) => {
+    await until(()=>page.exists('#welcome-heading'),Boolean,'Loopback Host not available');
+    const { modelProviders } = await api('system/bootstrap-status');
+    const compatible = modelProviders.find(p => p.id === 'compatible');
+    const draft = {apiKey:localFixtureValue,providerId:compatible.routes.find(r => r.protocol === 'responses')?.id ?? 'compatible'};
+    await assert.rejects(api('system/model-profiles/discover',{
+      ...draft,baseURL:'https://catalog.example.invalid/v1',operationKey:'list',
+    }),/LOCAL_HTTP_502|LOCAL_HTTP_503/);
+    assert.ok(tunnels.some(r=>r.host==='catalog.example.invalid:443'));
+    const {profile: saved}=await api('system/model-profiles',{
+      ...draft,baseURL:'https://inference.example.invalid/v1',operationKey:'save',modelId:'fixture',
+    });
+    const company = await api('companies',{operationKey:'setup',name:'Proxy check',modelProfileId:saved.profileId});
+    const tenant='tenants/'+company.tenantId;
+    await api(tenant+'/chief/messages',{operationKey:'test-post',content:'Synthetic proxy check'});
+    await until(()=>tunnels.some(r=>r.host==='inference.example.invalid:443'),Boolean,'Inference skipped Electron proxy');
+    assert.ok(!JSON.stringify(tunnels).includes(localFixtureValue));
+    assert.ok(tunnels.every(r=>!r.headers.authorization && !r.headers['x-aotui-local-token']));
+    assert.equal((await allChiefMessages(api,tenant)).length,1);
+  });
+});
+
+test('a Host 9 / Office 4 desktop stays intact while the new app starts and reopens independently', {
+  skip: process.platform !== 'darwin' || !process.env.AOTUI_DESKTOP_TEST_APP || !process.env.AOTUI_LEGACY_DESKTOP_TEST_APP,
+  timeout: 90000,
+}, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(),'aotui-ui-legacy-')));
+  t.after(() => rm(root,{recursive:true, force:true}));
+  const context = (app,profile) => ({
+    app, profile, launchProfile:root, descriptor:join(profile,'human-api.json'), out:root, replyTimeoutMs:30000,
+    executable:execFileSync('/usr/libexec/PlistBuddy',['-c','Print :CFBundleExecutable',join(app,'Contents/Info.plist')],
+      {encoding:'utf8'}).trim(),
+  });
+  const legacy = context(process.env.AOTUI_LEGACY_DESKTOP_TEST_APP,root);
+  const current = context(process.env.AOTUI_DESKTOP_TEST_APP,join(root,'desktop-v21'));
+  const profileInput = {operationKey:'saved', providerId:'compatible',modelId:'local-test',
+    baseURL:'http://127.0.0.1:1/v1', apiKey:localFixtureValue};
+  let priorId, newId;
+  await withWindow(legacy,async (page,api) => {
+    await page.evaluate(() => localStorage.setItem('legacy-test','old'));
+    priorId = (await api('system/model-profiles',profileInput)).profile.profileId;
+    const result = await api('companies',{name:'Legacy',overview:'',operationKey:'legacy',modelProfileId:priorId,
+      employeeNames:{chief:'A',router:'B',executor:'C'}});
+    assert.equal(result.status,'ready');
+  });
+  const oldSpace = join(root,'space');
+  async function snapshot() {
+    const entries = await readdir(oldSpace,{withFileTypes:true,recursive:true});
+    const paths = entries.filter(item=>item.isFile()).map(item=>join(item.parentPath,item.name)).sort();
+    return Promise.all(paths.map(async path=>[path,createHash('sha256').update(await readFile(path)).digest('hex')]));
+  }
+  const before = await snapshot();
+  await withWindow(current,async (page,api) => {
+    await until(()=>page.exists('#welcome-heading'),Boolean,'new version did not open');
+    assert.ok(await page.hasText('旧版中查看'));
+    assert.equal(await page.evaluate(()=>localStorage.getItem('legacy-test')),null);
+    assert.deepEqual((await api('system/bootstrap-status')).modelProfiles,[]);
+    newId = (await api('system/model-profiles',{...profileInput,modelId:'new-model'})).profile.profileId;
+    await page.evaluate(() => localStorage.setItem('legacy-test','new'));
+  });
+  await withWindow(current,async (page,api) => {
+    assert.deepEqual((await api('system/bootstrap-status')).modelProfiles.map(p=>p.profileId),[newId]);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('legacy-test')),'new');
+  });
+  assert.deepEqual(await snapshot(),before);
+  await withWindow(legacy,async (page,api) => {
+    assert.deepEqual((await api('system/bootstrap-status')).modelProfiles.map(p=>p.profileId),[priorId]);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('legacy-test')),'old');
+  });
+});
+
+test('saved models and unconfirmed choices survive closing the signed app before first use', {
+  skip: process.platform !== 'darwin' || !process.env.AOTUI_DESKTOP_TEST_APP, timeout: 60000,
+}, async t => {
+  const app = await realpath(process.env.AOTUI_DESKTOP_TEST_APP);
+  const executable = execFileSync('/usr/libexec/PlistBuddy',['-c','Print :CFBundleExecutable',join(app,'Contents/Info.plist')],
+    {encoding:'utf8'}).trim();
+  const profile = await realpath(await mkdtemp(join(tmpdir(),'aotui-ui-resume-')));
+  const ctx = {app, executable, profile, descriptor:join(profile,'human-api.json'), out:profile, replyTimeoutMs:30000};
+  const ids = {};
+  let requests = 0;
+  const server = createServer((req,res) => { requests++; res.writeHead(400).end(); });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(profile,{recursive:true,force:true});
+  });
+  const choices = '分别设置思考与执行模型（可选）';
+  const waitFor = (page,selector) => until(() => page.exists(selector), Boolean, 'Missing ' + selector);
+  await withWindow(ctx, async (page,api) => {
+    await waitFor(page,'#welcome-heading');
+    await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'6',metaKey:true})));
+    await waitFor(page,'#mp-provider');
+    await page.set('#mp-provider','moonshotai-cn');
+    await waitFor(page,'#mp-catalog');
+    await until(()=>page.evaluate(()=>document.querySelector('#mp-catalog')?.options[1]?.value?.startsWith('kimi-')),
+      Boolean,'Packaged Kimi catalog missing');
+    assert.ok(await page.hasText('https://api.moonshot.cn/v1'));
+    const { modelProviders } = await api('system/bootstrap-status');
+    assert.deepEqual(await page.evaluate(()=>Array.from(document.querySelector('#mp-provider').options,o=>o.value).sort()),
+      modelProviders.map(p=>p.id).sort());
+    for (const id of ['primary','light']) {
+      if (id === 'light') await page.click('添加模型','main');
+      await waitFor(page,'#mp-provider');
+      await page.set('#mp-provider','compatible');
+      await waitFor(page,'#mp-baseurl');
+      await page.set('#mp-baseurl','http://127.0.0.1:'+server.address().port+'/v1');
+      await page.set('#mp-model',id);
+      await page.set('#mp-apikey',localFixtureValue);
+      await page.click(id === 'primary' ? '保存并继续' : '保存配置','main');
+      await waitFor(page,'#default-model');
+      const boot = await api('system/bootstrap-status');
+      ids[id] = boot.modelProfiles.find(p => p.modelId === id).profileId;
+      assert.equal(boot.companies.length,0);
+      assert.ok(await page.boundProfile(ids.primary));
+    }
+    await page.click(choices,'main');
+    await waitFor(page,'#execution-model');
+    await page.set('#execution-model',ids.light);
+  });
+  await withWindow(ctx, async (page,api) => {
+    await page.click('模型配置','nav');
+    await waitFor(page,'#execution-model');
+    assert.ok(await page.boundProfile(ids.primary));
+    assert.equal(await page.evaluate(() => document.querySelector('#execution-model').value),ids.light);
+    assert.equal(await page.exists('#mp-apikey'),false);
+    assert.equal(await page.evaluate(key => JSON.stringify([localStorage,sessionStorage]).includes(key), localFixtureValue), false);
+    await page.click(choices,'main');
+    await page.click('直接开始','main');
+    await waitFor(page,'main [aria-label="首次对话引导"]');
+    const {companies} = await api('system/bootstrap-status');
+    assert.equal(companies.length,1);
+    const path = 'tenants/' + companies[0].tenantId;
+    const {employees} = await api(path + '/organization');
+    assert.equal(employees.length,3);
+    assert.ok(employees.every(e => e.modelProfile.profileId === ids.primary));
+    assert.deepEqual(await allChiefMessages(api,path),[]);
+    assert.equal(requests,0);
+  });
+});
+
 // Opt in with a signed local .app path. This fixture binds to IPv4 loopback and supplies its own synthetic replies.
-test('packaged window renders an Office tool reply on arrival and after native restart', {
+for (const repair of [false, true]) test(repair
+  ? 'packaged desktop recovers the same message after a rejected credential, without resending'
+  : 'packaged window renders an Office tool reply on arrival and after native restart', {
   skip:process.platform!=='darwin' || !process.env.AOTUI_DESKTOP_TEST_APP,
 }, async t=>{
   const app=await realpath(process.env.AOTUI_DESKTOP_TEST_APP);
@@ -117,6 +286,11 @@ test('packaged window renders an Office tool reply on arrival and after native r
     const bytes=[]; for await(const chunk of req) bytes.push(chunk);
     const input=JSON.parse(Buffer.concat(bytes));
     wireRequests++;
+    if (req.headers.authorization !== 'Bearer local-offline-placeholder') {
+      res.writeHead(401, {'content-type':'application/json'});
+      res.end(JSON.stringify({error:{message:'Denied synthetic key'}}));
+      return;
+    }
     const names=new Set(input.tools?.map(tool=>tool.function.name));
     const view=input.messages.filter(m=>typeof m.content==='string').map(m=>m.content).join('\n');
     const conversationView=view.match(/<view view_id="([^"]+)" view_type="Conversation"/)?.[1];
@@ -146,16 +320,49 @@ test('packaged window renders an Office tool reply on arrival and after native r
     throw Error('Local desktop reply was not confirmed.');
   }
   await withWindow(ctx,async(page,api)=>{
+    await page.click('模型配置','nav');
     await poll(()=>page.emptyMaskedKey());
-    const {profile}=await api('system/model-profiles',{operationKey:'profile',label:'Local UI test',providerId:'compatible',modelId:'fixture',
-      baseURL:'http://127.0.0.1:'+server.address().port+'/v1',apiKey:'local-offline-placeholder'});
-    await page.reload();await poll(()=>page.boundProfile(profile.profileId));
-    await page.click('创建公司','[role=dialog][aria-labelledby=create-company-dialog-title]');
+    await page.set('#mp-provider', 'compatible');
+    await page.set('#mp-baseurl','http://127.0.0.1:'+server.address().port+'/v1');
+    await page.set('#mp-model','fixture');
+    await page.set('#mp-label','Local UI test');
+    await page.set('input[name=apiKey]',repair ? 'rejected-fixture-key' : 'local-offline-placeholder');
+    await page.click('保存并继续', 'main');
+    const profile=await poll(async()=>(await api('system/bootstrap-status')).modelProfiles.find(item=>item.label==='Local UI test'));
+    await poll(()=>page.boundProfile(profile.profileId));
+    await page.click('直接开始','main');
     const company=await poll(async()=>(await api('system/bootstrap-status')).companies.find(c=>c.status==='active'));
     path='tenants/'+encodeURIComponent(company.tenantId);
     chief=(await api(path+'/organization')).chief;
     epoch=(await api(path+'/governance/host')).hostEpoch;
-    await ensureChiefPage(page);await page.set('textarea',goal);await page.click('发送消息给 Chief');
+    await ensureChiefPage(page);
+    await poll(()=>page.exists('main [aria-label="首次对话引导"] button'));
+    const example = await page.evaluate(()=>{
+      const item = document.querySelector('main [aria-label="首次对话引导"] button');
+      item.click();
+      // The short label previews a full, editable prompt in the tooltip.
+      return item.title;
+    });
+    assert.ok(example.trim(), 'The conversation starter should supply a nonempty prompt');
+    await poll(()=>page.evaluate(text => document.querySelector('main textarea')?.value === text,example));
+    assert.equal(wireRequests,0);
+    assert.deepEqual(await allChiefMessages(api,path),[]);
+    await page.set('textarea',goal);
+    await page.click('发送消息给 SuperAgent');
+    if (repair) {
+      await page.click('修复模型配置', 'main');
+      await poll(()=>page.emptyMaskedKey());
+      assert.ok(await page.hasText('fixture'));
+      assert.equal(wireRequests,1);
+      assert.equal((await allChiefMessages(api,path)).length,1);
+      await page.set('#mp-apikey','local-offline-placeholder');
+      await page.click('更新密钥并重试','main');
+      await poll(()=>page.exists('main textarea'));
+      const updated=(await api('system/bootstrap-status')).modelProfiles;
+      assert.equal(updated.length,1);
+      assert.equal(updated[0].profileId,profile.profileId);
+      assert.equal(updated[0].configurationRevision,2);
+    }
     first=await poll(async()=>{
       const pair=officePair(await allChiefMessages(api,path),{goal,expected,chiefEmployeeId:chief.employeeId});
       return pair.original?.dispatchState==='handoff_completed' && pair.reply && pair;
@@ -214,21 +421,23 @@ test('the signed desktop revises the first personal draft and accepts the second
   const draftText = ['I confirmed eight line items.', 'I confirmed eight line items on synthetic invoice INV04.'];
   let tenantPath, original, first, second, epoch;
   await withWindow(ctx, async (page, api) => {
+    await page.click('模型配置','nav');
     await waitFor(() => page.emptyMaskedKey(), 'The model form did not load');
     const { profile: selected } = await api('system/model-profiles', {
       operationKey:'personal-ui-profile', label:'Personal review test', providerId:'compatible', modelId:'fixture',
       baseURL:'http://127.0.0.1:'+model.server.address().port+'/v1', apiKey:'loopback-personal-ui-fixture',
     });
     await page.reload();
-    await waitFor(() => page.boundProfile(selected.profileId), 'The company form did not select the local test model');
-    await page.click('创建公司','[role=dialog][aria-labelledby=create-company-dialog-title]');
+    await page.click('模型配置','nav');
+    await waitFor(() => page.boundProfile(selected.profileId), 'The model page did not select the local test model');
+    await page.click('直接开始','main');
     const company = await waitFor(async()=> (await api('system/bootstrap-status')).companies.find(row=>row.status==='active'),
       'The company did not become active');
     tenantPath = 'tenants/' + encodeURIComponent(company.tenantId);
     epoch = (await api(tenantPath+'/governance/host')).hostEpoch;
     await ensureChiefPage(page);
     await page.set('textarea',goal);
-    await page.click('发送消息给 Chief');
+    await page.click('发送消息给 SuperAgent');
     original = await waitFor(async()=> (await allChiefMessages(api,tenantPath)).find(row=>row.content===goal),
       'The original goal was not recorded');
     const pendingDraft = text => waitFor(async()=> (await allChiefMessages(api,tenantPath)).find(row=>
@@ -280,7 +489,8 @@ test('the signed desktop revises the first personal draft and accepts the second
   });
 });
 
-test('the signed desktop retains the new department, transfer and appointment after reopening', {
+test(!TEAM_MANAGEMENT_ENABLED ? 'the signed desktop keeps the team read-only after reopening' :
+  'the signed desktop retains the new department, transfer and appointment after reopening', {
   skip: process.platform !== 'darwin' || !process.env.AOTUI_DESKTOP_TEST_APP, timeout: 120000,
 }, async t => {
   const app = await realpath(process.env.AOTUI_DESKTOP_TEST_APP);
@@ -320,20 +530,30 @@ test('the signed desktop retains the new department, transfer and appointment af
     }, name, value), 'Missing unique visible option for ' + (name || value));
   }
 
+  async function verifyReadOnlyTeam(page) {
+    await waitFor(() => page.hasText('共享工作方式'), 'Organization panel did not open');
+    const actions = await page.evaluate(() => [...document.querySelectorAll('main button, main summary')]
+      .map(el => el.getAttribute('aria-label') || el.textContent.trim())
+      .filter(text => /^(编辑|新建|新增|更正|调岗|授权|添加|交接|任命)/.test(text)));
+    assert.deepEqual(actions, []);
+  }
+
   const teamTree = 'nav[aria-label="组织架构"]';
   const dialog = 'dialog[open]';
   const unitName = '证据审查部', headName = 'Morgan', employeeName = 'Skyler';
   const roleName = '证据审核', positionName = '凭据审核员';
   let tenantPath, epoch, unit, position, employee, role, targetPosition, appointment;
   await withWindow(ctx, async (page, api) => {
+    await page.click('模型配置','nav');
     await waitFor(() => page.emptyMaskedKey(), 'The model form did not load');
     const { profile: selected } = await api('system/model-profiles', {
       operationKey: 'organization-ui-profile', label: 'Organization test', providerId: 'compatible', modelId: 'fixture',
       baseURL: 'http://127.0.0.1:' + model.server.address().port + '/v1', apiKey: 'loopback-organization-ui-fixture',
     });
     await page.reload();
-    await waitFor(() => page.boundProfile(selected.profileId), 'The company form did not select the local model');
-    await page.click('创建公司', '[role=dialog][aria-labelledby=create-company-dialog-title]');
+    await page.click('模型配置','nav');
+    await waitFor(() => page.boundProfile(selected.profileId), 'The model page did not select the local model');
+    await page.click('直接开始','main');
     const company = await waitFor(async () => (await api('system/bootstrap-status')).companies.find(row => row.status === 'active'),
       'The company did not become active');
     tenantPath = 'tenants/' + encodeURIComponent(company.tenantId);
@@ -345,6 +565,7 @@ test('the signed desktop retains the new department, transfer and appointment af
     epoch = (await api(tenantPath + '/governance/host')).hostEpoch;
     await page.click('团队');
     await page.click('公司组织', teamTree);
+    if (!TEAM_MANAGEMENT_ENABLED) return verifyReadOnlyTeam(page);
     if (initial.delegation) {
       await waitFor(() => page.evaluate(id => {
         const field = document.querySelector('details input[name=create]');
@@ -523,6 +744,12 @@ test('the signed desktop retains the new department, transfer and appointment af
   await withWindow(ctx, async (page, api) => {
     assert.ok((await api(tenantPath + '/governance/host')).hostEpoch > epoch);
     await page.click('团队');
+    if (!TEAM_MANAGEMENT_ENABLED) {
+      await page.click('公司组织', teamTree);
+      await verifyReadOnlyTeam(page);
+      assert.equal((await api(tenantPath + '/organization')).employees.length, 3);
+      return;
+    }
     await page.click(unitName, teamTree);
     const visible = await page.evaluate((unitId, positionId, employeeName, roleName) => {
       const branch = document.querySelector('[data-unit-id="' + unitId + '"]');
