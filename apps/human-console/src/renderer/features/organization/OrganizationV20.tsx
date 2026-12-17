@@ -11,6 +11,7 @@ import { UnitCharterDialog } from './UnitCharterDialog';
 import { UnitHandoffDialog } from './UnitHandoffDialog';
 
 type OrganizationStructure = {
+  staffingModels?: OrganizationSnapshot['tenant']['staffingModels'];
   delegation?: OrganizationSnapshot['delegation'];
   root: OrganizationUnit;
   units: OrganizationUnit[];
@@ -23,7 +24,7 @@ export function organizationStructure(snapshot: OrganizationSnapshot | undefined
   if (!snapshot?.supportsV20Organization || !snapshot.orgUnits || !snapshot.positions || !snapshot.employees || !snapshot.roleKinds) return;
   const root = snapshot.orgUnits.find(unit => unit.active && unit.parentId === null);
   if (!root) return;
-  return { root, delegation: snapshot.delegation, units: snapshot.orgUnits, positions: snapshot.positions, employees: snapshot.employees, roles: snapshot.roleKinds };
+  return { root, staffingModels: snapshot.tenant.staffingModels, delegation: snapshot.delegation, units: snapshot.orgUnits, positions: snapshot.positions, employees: snapshot.employees, roles: snapshot.roleKinds };
 }
 
 export function OrganizationTree({ structure, selectedUnitId, onSelectUnit, renderEmployee }: {
@@ -168,6 +169,7 @@ export function OrganizationUnitPanel({ tenantId, unit, structure, modelProfiles
     {root && canChangeOrganization && <AppRequestsPanel key={tenantId} tenantId={tenantId} employees={structure.employees} />}
     {edit?.kind === 'staffing' && <OrganizationStaffingDialog tenantId={tenantId} target={edit.target} positions={structure.positions}
       chiefCoverage={structure.delegation && !!structure.delegation.policy?.hireUnderParentIds?.includes(unit.unitId)}
+      defaultProfileId={structure.staffingModels?.[edit.target.kind === 'unit' ? 'router' : 'executor']}
       roles={structure.roles} modelProfiles={modelProfiles} onStaffed={receipt => onSelectEmployee(receipt.employeeId)} onClose={close} />}
     {edit?.kind === 'role' && (edit.roleKindId === undefined || roles.has(edit.roleKindId)) &&
       <RoleKindDialog tenantId={tenantId} role={edit.roleKindId ? roles.get(edit.roleKindId) : undefined} onClose={close} />}

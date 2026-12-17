@@ -6,12 +6,13 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { TEAM_MANAGEMENT_ENABLED } from '../src/renderer/features/organization/team-access.ts';
 
 // After a Console build: AOTUI_CONSOLE_TEST_CHROMIUM=/path/to/chromium node --test tests/router-handoff.browser.mjs
 const browser = process.env.AOTUI_CONSOLE_TEST_CHROMIUM;
 const renderer = new URL('../out/renderer/', import.meta.url);
 const asOf = '2026-12-12T00:00:00.000Z';
-const tenant = { tenantId: 'test-company', name: '合成公司', overview: '', status: 'active', createdAt: asOf };
+const tenant = { tenantId: 'test-company', name: '合成公司', overview: '', revision: 1, status: 'active', createdAt: asOf };
 const taskId = 'verified-plan', declinedId = 'unverified-plan', cursor = 'opaque/+/second';
 const oldBody = '合成正文旧版：只保留公开工作信息。\n保留原文换行。';
 const newBody = '合成正文新版：从已核对清单开始。\n不要导入旧私聊。';
@@ -21,7 +22,7 @@ const newPreview = { ...oldPreview, taskRevision: 9, submissionId: 'doc-4', docu
 const department = (swapped) => {
   const outgoing = employee('old-router', '原任合成主管', swapped ? 'executor' : 'department_router');
   const incoming = employee('next-router', '指定合成接任', swapped ? 'department_router' : 'executor');
-  return { departmentId: 'finance', name: '财务', router: swapped ? incoming : outgoing, executors: [swapped ? outgoing : incoming], inactiveMembers: [] };
+  return { departmentId: 'finance', name: '财务', revision: 1, overview: '', canAddExecutor: true, router: swapped ? incoming : outgoing, executors: [swapped ? outgoing : incoming], inactiveMembers: [] };
 };
 function employee(employeeId, displayName, role) {
   const identity = { employeeId, agentId: employeeId + '-agent', displayName, role, employmentStatus: 'active' };
@@ -57,6 +58,14 @@ async function exercise(f) {
   const confirm = '确认主管交接';
 
   await click('团队');
+  if (!f.management) {
+    await wait(() => document.body.innerText.includes('指定合成接任') &&
+      document.body.innerText.includes('绑定模型'), 'Missing department or employee profile');
+    for (const label of ['主管交接', '编辑公司资料', '新建部门', '编辑部门简介', '新增执行员工', '编辑员工资料']) {
+      check(!button(label), 'Unexpected management action: ' + label);
+    }
+    return;
+  }
   if (f.swapped) {
     await click('核对上次主管交接');
     const dialog = await wait(dialogOpen, 'Pending retry dialog missing after reload and role change');
@@ -102,7 +111,8 @@ async function exercise(f) {
   return 'reload';
 }
 
-test('built team UI confirms one reviewed handoff version and replays the same receipt after roles change', {
+test(!TEAM_MANAGEMENT_ENABLED ? 'legacy departments stay read-only even with Host management capabilities' :
+  'built team UI confirms one reviewed handoff version and replays the same receipt after roles change', {
   skip: !browser, timeout: 30000,
 }, async t => {
   const profile = await mkdtemp(join(tmpdir(), 'sa-router-handoff-'));
@@ -120,7 +130,7 @@ test('built team UI confirms one reviewed handoff version and replays the same r
         .replace('</head>', '<script src="/test-bridge.js"></script></head>'), 'text/html');
       if (path === '/test-bridge.js') return send('window.humanConsoleBridge={getRuntimeConfig:async()=>({apiUrl:location.origin+"/api/v1",fixtureMode:false,platform:"linux",glassCapability:"web-refraction-only",resolvedTheme:"light",reducedTransparency:false,descriptorError:null}),onSystemAppearanceChange:()=>()=>{},setThemePreference:async()=>"light"};' +
         'window.addEventListener("load",async()=>{let result;try{if(await (' + exercise.toString() + ')(' +
-        JSON.stringify({ swapped, taskId, declinedId, oldBody, newBody }) +
+        JSON.stringify({ management: TEAM_MANAGEMENT_ENABLED, swapped, taskId, declinedId, oldBody, newBody }) +
         ')==="reload"){location.reload();return;}result={ok:true};}catch(error){result={error:String(error)};}' +
         'await fetch("/test-result",{method:"POST",body:JSON.stringify(result)});});', 'text/javascript');
       if (/^\/assets\/[\w.-]+$/.test(path)) return send(await readFile(new URL('.' + path, renderer)),
@@ -131,10 +141,10 @@ test('built team UI confirms one reviewed handoff version and replays the same r
       if (path === tenantPath + '/overview') return json({ tenant, hostOnline:true, sections, asOf });
       if (path === tenantPath + '/organization') {
         if (swapped) swappedOrgReads++;
-        return json({ tenant, chief, supportsRouterHandoff:true, departments:[department(swapped)], unassignedOrInactiveEmployees:[], asOf });
+        return json({ tenant, chief, canRenameOrganization:true, canCreateDepartment:true, supportsRouterHandoff:true, departments:[department(swapped)], unassignedOrInactiveEmployees:[], asOf });
       }
       if (path === tenantPath + '/organization/employees/chief')
-        return json({ profile:{ ...chief, createdAt:asOf }, tasks:{ asAssignee:[], asReviewer:[], cleanupResponsibilities:[] }, recentConversations:[], asOf });
+        return json({ profile:{ ...chief, profileRevision:1, createdAt:asOf }, tasks:{ asAssignee:[], asReviewer:[], cleanupResponsibilities:[] }, recentConversations:[], asOf });
       if (path === tenantPath + '/tasks') {
         cursors.push(url.searchParams.get('cursor'));
         assert.equal(url.searchParams.get('status'), 'accepted');
@@ -184,6 +194,10 @@ test('built team UI confirms one reviewed handoff version and replays the same r
   });
   const result = await Promise.race([finished.promise, exited.then(([code]) => ({error:'Chromium exited '+code+': '+log}))]);
   assert.equal(result.ok, true, result.error);
+  if (!TEAM_MANAGEMENT_ENABLED) {
+    assert.deepEqual({ getCalls, posts, cursors, otherPosts }, { getCalls: [], posts: [], cursors: [], otherPosts: [] });
+    return;
+  }
   assert.deepEqual(getCalls, [taskId, declinedId, taskId, taskId].map(id => handoffPath + id));
   assert.ok(cursors.includes(null) && cursors.includes(cursor));
   assert.ok(swappedOrgReads > 0);

@@ -106,6 +106,7 @@ export interface AssociatedTaskRef {
 }
 
 export interface AgentActivitySummary {
+  modelProfileId?: string;
   employeeId: string;
   agentId: string;
   displayName: string;
@@ -137,6 +138,7 @@ export interface ModelProfileSummary {
 }
 
 export interface CompanySummary {
+  staffingModels?: { router: string; executor: string };
   tenantId: string;
   name: string;
   overview: string;
@@ -145,26 +147,68 @@ export interface CompanySummary {
   createdAt: IsoUtcString;
 }
 
+export type ModelProtocol = 'chat' | 'responses' | 'anthropic' | 'google';
+export interface ModelProviderRoute {
+  id: string;
+  protocol: ModelProtocol;
+  url: string;
+  count: number;
+  offlineOnly?: boolean;
+  note?: string;
+}
+export interface ModelProvider {
+  id: string;
+  name: string;
+  routes: ModelProviderRoute[];
+  unavailable?: string;
+}
+export interface CatalogModel {
+  id: string;
+  name: string;
+  contextWindow: number;
+  maxTokens: number;
+  reasoning: boolean;
+  input: string[];
+}
+
 export interface BootstrapStatusResponse {
   hostOnline: boolean;
   hostVersion?: string;
   hasValidModelProfile: boolean;
   supportsRoleModelProfileIds?: true;
+  managedNativeProviderIds?: string[];
+  modelProviders?: ModelProvider[];
   supportsV20Organization?: true;
   modelProfiles: ModelProfileSummary[];
   companies: CompanySummary[];
   asOf: IsoUtcString;
 }
 
-export interface UpsertModelProfileInput {
+export interface DiscoverModelsInput {
+  operationKey: string;
+  providerId: string;
+  baseURL: string;
+  apiKey: string;
+}
+
+export interface DiscoverModelsResponse {
+  modelIds: string[];
+  truncated: boolean;
+}
+
+export type UpsertModelProfileInput = {
   operationKey: string;
   profileId?: string;
   label?: string;
   providerId: string;
   modelId: string;
   baseURL: string;
-  apiKey: string;
-}
+  expectedRevision?: number;
+  expectedLabel?: string;
+} & (
+  | { apiKey: string; keepCredential?: never }
+  | { keepCredential: true; apiKey?: never; profileId: string; expectedRevision: number; expectedLabel: string }
+);
 
 export interface UpsertModelProfileResponse {
   profile: ModelProfileSummary;
@@ -1424,6 +1468,8 @@ export interface HumanApiClient {
   readonly mode: 'local-api' | 'fixture';
 
   getBootstrapStatus(opts?: RequestOptions): Promise<BootstrapStatusResponse>;
+  getCatalogModels(routeId: string, opts?: RequestOptions): Promise<{models: CatalogModel[]}>;
+  discoverModels(input: DiscoverModelsInput, opts?: RequestOptions): Promise<DiscoverModelsResponse>;
   upsertModelProfile(
     input: UpsertModelProfileInput,
     opts?: RequestOptions,

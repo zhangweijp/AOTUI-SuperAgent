@@ -14,6 +14,7 @@ import type {
   AuditMessagesWindowQuery,
   AuditMessagesWindowResponse,
   BootstrapStatusResponse,
+  CatalogModel,
   CancelUnitHandoffInput,
   ChangePositionRoleKindInput,
   ChangePositionRoleKindResult,
@@ -93,6 +94,8 @@ import type {
   UpdatePositionAppsResult,
   UpdatePositionSkillsInput,
   UpdatePositionSkillsResult,
+  DiscoverModelsInput,
+  DiscoverModelsResponse,
   UpsertModelProfileInput,
   UpsertModelProfileResponse,
   ValidateModelCutoverInput,
@@ -293,6 +296,14 @@ export class LocalHumanApiClient implements HumanApiClient {
     return this.requestJson('GET', '/system/bootstrap-status', undefined, opts);
   }
 
+  getCatalogModels(routeId: string, opts?: RequestOptions): Promise<{models: CatalogModel[]}> {
+    return this.requestJson('GET', '/system/model-catalog/' + encodeURIComponent(routeId), undefined, opts);
+  }
+
+  discoverModels(input: DiscoverModelsInput, opts?: RequestOptions): Promise<DiscoverModelsResponse> {
+    return this.requestJson('POST', '/system/model-profiles/discover', input, opts);
+  }
+
   upsertModelProfile(
     input: UpsertModelProfileInput,
     opts?: RequestOptions,
@@ -309,7 +320,7 @@ export class LocalHumanApiClient implements HumanApiClient {
       capabilities.supportsRoleModelProfileIds !== true) {
       throw new ApiClientError(409, {
         code: 'PROVISIONING_CONFLICT',
-        message: '当前后台不支持为岗位单独选择模型。请切回兼容版本，原建司草稿不会改动。',
+        message: '当前服务不支持分开设置规划和执行模型。请更新本地服务后继续，原选择已保留。',
         retryable: false,
       });
     }

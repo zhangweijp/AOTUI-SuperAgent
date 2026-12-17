@@ -33,7 +33,7 @@ export const GovernancePage: React.FC<{ tenantId: string }> = ({ tenantId }) => 
   const queryClient = useQueryClient();
   const subTab = useUiStore((s) => s.governanceSubTab);
   const setSubTab = useUiStore((s) => s.setGovernanceSubTab);
-  const setModelConfigModalOpen = useUiStore((s) => s.setModelConfigModalOpen);
+  const setActiveTab = useUiStore((s) => s.setActiveTab);
 
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -103,7 +103,7 @@ export const GovernancePage: React.FC<{ tenantId: string }> = ({ tenantId }) => 
             <GlassButton
               variant="glass"
               size="sm"
-              onClick={() => setModelConfigModalOpen(true)}
+              onClick={() => setActiveTab('models')}
             >
               <KeyRound className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
               模型配置

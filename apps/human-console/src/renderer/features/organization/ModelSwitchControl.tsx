@@ -70,8 +70,9 @@ export function ModelSwitchControl({ tenantId, employee, modelProfiles, disabled
       {state.status === 'pending' && <p role="status" className="text-xs">等待下次业务请求：{target}</p>}
       {state.status === 'blocked' && <p role="alert" className="text-xs">{target && target + '：'}{state.reason ?? '暂不能切换到目标模型。'}</p>}
       {options.length > 0 && (
-        <>
-          <select aria-label="下轮目标模型" className="apple-input w-full px-2 py-1 text-xs"
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="下轮目标模型" className="apple-input h-7 min-w-0 max-w-full flex-[1_1_9rem] px-2 text-[12px]"
+            style={{ backgroundColor: 'var(--canvas-surface)' }}
             disabled={locked} value={choice ? choice.value : ''}
             onChange={event => { setSelection({ version, value: event.currentTarget.value }); setNotice(undefined); }}>
             <option value="" disabled>选择下轮模型</option>
@@ -79,7 +80,7 @@ export function ModelSwitchControl({ tenantId, employee, modelProfiles, disabled
           </select>
           <GlassButton variant="subtle" size="sm" disabled={locked || !choice}
             onClick={() => choice && submit(choice.profileId, choice.configurationRevision)}>下轮切换</GlassButton>
-        </>
+        </div>
       )}
       {pending && (
         <GlassButton variant="ghost" size="sm" disabled={locked}

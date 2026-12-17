@@ -35,13 +35,14 @@ function loadDraft(key: string, target: OrganizationStaffingTarget): StaffingInt
   } catch { /* An unreadable draft cannot select a different company or position. */ }
 }
 
-export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, positions, roles, modelProfiles, onClose, onStaffed }: {
+export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, positions, roles, modelProfiles, defaultProfileId, onClose, onStaffed }: {
   tenantId: string;
   chiefCoverage?: boolean;
   target: OrganizationStaffingTarget;
   positions: readonly OrganizationPosition[];
   roles: readonly OrganizationRoleKind[];
   modelProfiles: readonly ModelProfileSummary[];
+  defaultProfileId?: string;
   onClose(): void;
   onStaffed?(receipt: OrganizationStaffingReceipt): void;
 }) {
@@ -62,7 +63,7 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
   const [positionName, setPositionName] = useState('');
   const [positionBrief, setPositionBrief] = useState('');
   const [roleKindId, setRoleKindId] = useState('');
-  const [modelProfileId, setModelProfileId] = useState(availableModels[0]?.profileId ?? '');
+  const [modelProfileId, setModelProfileId] = useState(defaultProfileId ?? (availableModels.length === 1 ? availableModels[0].profileId : ''));
   const [memory, setMemory] = useState(false);
   const [skillText, setSkillText] = useState('');
   const [storageError, setStorageError] = useState(false);
@@ -159,6 +160,7 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
             <label className="block space-y-1">模型
               <select className={fieldStyle} value={modelProfileId} onChange={event => setModelProfileId(event.currentTarget.value)}>
                 <option value="">选择模型配置</option>
+                {modelProfileId && !modelAvailable && <option disabled value={modelProfileId}>原模型不可用，请重新选择</option>}
                 {availableModels.map(model => <option value={model.profileId} key={model.profileId}>{model.label}</option>)}
               </select>
             </label>

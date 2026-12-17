@@ -13,6 +13,7 @@ import type {
   AuditMessageItem,
   BlockingReason,
   BootstrapStatusResponse,
+  CatalogModel,
   ChiefMessageItem,
   ChiefMessagesQuery,
   CompanyKnowledgeReleaseResult,
@@ -54,6 +55,8 @@ import type {
   TenantEventSubscription,
   TenantInvalidationResource,
   TransferExecutorResult,
+  DiscoverModelsInput,
+  DiscoverModelsResponse,
   UpsertModelProfileInput,
   UpsertModelProfileResponse,
   WatchdogReportsQuery,
@@ -1252,6 +1255,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       hostOnline: this.hostOnline,
       hostVersion: '0.1.0-fixture',
       supportsRoleModelProfileIds: true,
+      managedNativeProviderIds: [],
       hasValidModelProfile: this.modelProfiles.some((p) => p.status === 'valid'),
       modelProfiles: [...this.modelProfiles],
       companies: Array.from(this.tenants.values()).map((t) => t.company),
@@ -1259,8 +1263,16 @@ export class FixtureHumanApiClient implements HumanApiClient {
     };
   }
 
+  async getCatalogModels(routeId: string): Promise<{models: CatalogModel[]}> {
+    return { models: [{id:routeId+'-demo', name:'演示模型', contextWindow:8192, maxTokens:2048, reasoning:false, input:['text']}] };
+  }
+
+  async discoverModels(input: DiscoverModelsInput): Promise<DiscoverModelsResponse> {
+    return { modelIds: [input.providerId + '-demo', input.providerId + '-demo-mini'], truncated: false };
+  }
+
   async upsertModelProfile(input: UpsertModelProfileInput): Promise<UpsertModelProfileResponse> {
-    if (!input.providerId.trim() || !input.modelId.trim() || !input.baseURL.trim() || !input.apiKey.trim()) {
+    if (!input.providerId.trim() || !input.modelId.trim() || !input.baseURL.trim() || (!input.keepCredential && !input.apiKey.trim())) {
       throw new ApiClientError(400, {
         code: 'VALIDATION_ERROR',
         message: 'providerId、modelId、显式 baseURL 与 apiKey 均不能为空。',
@@ -1268,9 +1280,18 @@ export class FixtureHumanApiClient implements HumanApiClient {
     }
     const profileId = input.profileId?.trim() || `prof_${Date.now().toString(36)}`;
     const idx = this.modelProfiles.findIndex(profile => profile.profileId === profileId);
+    const prior = this.modelProfiles[idx];
+    if (input.expectedRevision !== undefined &&
+        (prior?.configurationRevision !== input.expectedRevision || prior.label !== input.expectedLabel)) {
+      throw new ApiClientError(409, { code: 'REVISION_CONFLICT', message: '配置已变更。' });
+    }
+    if (input.keepCredential && (prior.status !== 'valid' || prior.providerId !== input.providerId ||
+        prior.baseURL !== input.baseURL || prior.modelId !== input.modelId)) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '保留密钥时只能修改名称。' });
+    }
     const profile: ModelProfileSummary = {
       profileId,
-      configurationRevision: (this.modelProfiles[idx]?.configurationRevision ?? 0) + 1,
+      configurationRevision: input.keepCredential ? input.expectedRevision : (prior?.configurationRevision ?? 0) + 1,
       label: input.label?.trim() || `${input.providerId} · ${input.modelId}`,
       providerId: input.providerId.trim(),
       modelId: input.modelId.trim(),
@@ -1313,7 +1334,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       if (existing.inputHash !== inputHash) {
         throw new ApiClientError(409, {
           code: 'IDEMPOTENCY_CONFLICT',
-          message: '同一 operationKey 不允许携带不同建司参数重发。',
+          message: '这次创建的设置已发生变化，请先核查原操作的进度。',
         });
       }
       return existing.result;
@@ -1341,6 +1362,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     const company: CompanySummary = {
       revision: 1,
       tenantId,
+      staffingModels: { router: roleProfileIds.router ?? input.modelProfileId, executor: roleProfileIds.executor ?? input.modelProfileId },
       name: input.name.trim(),
       overview: input.overview.trim(),
       status: 'active',
@@ -1383,7 +1405,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       conversationId: `conv_${tenantId}_chief`,
       seq: 1,
       sender: { kind: 'agent', employeeId: chief.employeeId, displayName: chief.displayName },
-      content: `${company.name} 已完成初始化，${deptName}（${router.displayName}、${executor.displayName}）随时待命。直接把第一个目标发给我即可。`,
+      content: '准备好了，告诉我你想做什么。',
       createdAt,
       linkedRootTasks: [],
     };
@@ -1499,7 +1521,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     if (!found) {
       throw new ApiClientError(404, {
         code: 'NOT_FOUND',
-        message: `未找到建司记录: ${operationKey}`,
+        message: `未找到这次创建记录。`,
       });
     }
     return found.result;
