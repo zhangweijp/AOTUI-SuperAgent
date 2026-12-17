@@ -28,7 +28,7 @@ export const GlassButton = React.forwardRef<HTMLButtonElement, GlassButtonProps>
     {
       variant = 'glass',
       size = 'md',
-      pill = true,
+      pill = false,
       type = 'button',
       className = '',
       style,
@@ -37,7 +37,7 @@ export const GlassButton = React.forwardRef<HTMLButtonElement, GlassButtonProps>
     },
     ref,
   ) => {
-    const radiusClass = pill ? 'rounded-full' : 'rounded-[9px]';
+    const radiusClass = pill ? 'rounded-full' : 'rounded-[var(--radius-control)]';
     let variantClass = '';
     let variantStyle: React.CSSProperties = {};
 
@@ -51,10 +51,9 @@ export const GlassButton = React.forwardRef<HTMLButtonElement, GlassButtonProps>
         break;
       case 'subtle':
         variantClass =
-          'border font-medium transition-[background-color,transform] duration-150 hover:bg-[var(--canvas-row-hover)] active:scale-[0.975]';
+          'font-medium transition-[background-color,transform] duration-150 hover:bg-[var(--canvas-row-hover)] active:scale-[0.975]';
         variantStyle = {
           backgroundColor: 'var(--canvas-surface-elevated)',
-          borderColor: 'var(--canvas-hairline-strong)',
           color: 'var(--text-primary)',
         };
         break;
@@ -65,10 +64,10 @@ export const GlassButton = React.forwardRef<HTMLButtonElement, GlassButtonProps>
         break;
       case 'danger':
         variantClass =
-          'font-medium text-white transition-[opacity,transform] duration-150 hover:opacity-92 active:scale-[0.97]';
+          'font-medium transition-[opacity,transform] duration-150 hover:opacity-92 active:scale-[0.97]';
         variantStyle = {
-          backgroundColor: 'var(--state-danger-dot)',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)',
+          backgroundColor: 'var(--state-danger-bg)',
+          color: 'var(--text-primary)',
         };
         break;
     }

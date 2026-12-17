@@ -3,6 +3,7 @@
 @import './tokens.css';
 @import './themes.css';
 @import './materials.css';
+@import './workbench.css';
 
 /* ============================================================================
  * Base Reset & Surface Craft
@@ -40,6 +41,7 @@ body,
 h1,
 h2,
 h3 {
+  color: var(--text-heading);
   text-wrap: balance;
 }
 
@@ -53,8 +55,8 @@ select {
 button:focus-visible,
 a:focus-visible,
 [tabindex]:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2.5px var(--accent-ring);
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
 }
 
 .font-display {
@@ -170,7 +172,7 @@ a:focus-visible,
 }
 
 .safe-markdown a {
-  color: var(--text-primary);
+  color: var(--text-link);
   text-decoration: underline;
   text-decoration-color: var(--canvas-hairline-strong);
   text-underline-offset: 3px;
