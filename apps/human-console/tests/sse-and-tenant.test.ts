@@ -102,39 +102,41 @@ describe('X10 TenantStreamTracker SSE sequencing & epoch isolation', () => {
 });
 
 describe('Chief mutual exclusion, atomic switchTenant & tenant-isolated local Pin', () => {
+  const legacySend = {
+    input: {
+      operationKey: 'quote', content: '提问',
+      quotedContext: {
+        sourceKind: 'audit_message' as const, sourceConversationId: 'conv_1', sourceMessageId: 'm1',
+        sourceLabel: '私聊摘录', excerpt: '仅限 A 公司的私聊内容', capturedAt: '2026-12-10T12:00:00.000Z',
+      },
+    },
+    error: '回执丢失',
+  };
+
   beforeEach(() => {
     useUiStore.setState({
       activeTenantId: 'tenant_a',
       tenantSwitchGeneration: 1,
-      activeTab: 'overview',
+      activeTab: 'tasks',
+      chiefSends: {},
+      chiefDraftTextByTenant: {},
+      repairProfileId: null,
       chiefFloatingMode: 'panel',
       selectedTaskId: 'task_1',
       selectedConversationId: 'conv_1',
       selectedEmployeeId: 'emp_1',
-      chiefQuoteDraft: {
-        tenantId: 'tenant_a',
-        quote: {
-          sourceKind: 'audit_message',
-          sourceConversationId: 'conv_1',
-          sourceMessageId: 'm1',
-          sourceLabel: '私聊摘录',
-          excerpt: '仅限 A 公司的私聊内容',
-          capturedAt: '2026-12-10T12:00:00.000Z',
-        },
-      },
     });
   });
 
   it('enforces strict mutual exclusion between Chief main tab and floating orb/panel', () => {
     expect(isChiefFloatingVisible('chief')).toBe(false);
-    expect(isChiefFloatingVisible('overview')).toBe(true);
     expect(isChiefFloatingVisible('conversations')).toBe(true);
     expect(isChiefFloatingVisible('tasks')).toBe(true);
     expect(isChiefFloatingVisible('organization')).toBe(true);
     expect(isChiefFloatingVisible('governance')).toBe(true);
   });
 
-  it('atomically clears drawers, selections, and unsent Chief quote draft on switchTenant', () => {
+  it('atomically clears drawers and selections on switchTenant', () => {
     const nextGen = useUiStore.getState().switchTenant('tenant_b');
     const state = useUiStore.getState();
 
@@ -143,7 +145,45 @@ describe('Chief mutual exclusion, atomic switchTenant & tenant-isolated local Pi
     expect(state.selectedTaskId).toBeNull();
     expect(state.selectedConversationId).toBeNull();
     expect(state.selectedEmployeeId).toBeNull();
-    expect(state.chiefQuoteDraft).toBeNull();
+  });
+
+  it('rejects new quotes and never resends an old quote when retrying the same text', () => {
+    const ui = useUiStore.getState();
+    expect(ui.beginChiefSend('tenant_a', legacySend.input)).toBeNull();
+    useUiStore.setState({ chiefSends: { tenant_a: legacySend } });
+    const plain = { operationKey: 'plain', content: legacySend.input.content };
+    expect(ui.beginChiefSend('tenant_a', plain)).toBe(plain);
+  });
+
+  it('reuses the operation key only for the same intent and keeps a newer draft', () => {
+    const ui = useUiStore.getState();
+    const input = { operationKey: 'first', content: '提问' };
+    ui.setChiefDraftText('tenant_a', input.content);
+    expect(ui.beginChiefSend('tenant_a', input)).toBe(input);
+    expect(ui.beginChiefSend('tenant_a', input)).toBeNull();
+    ui.settleChiefSend('tenant_a', 'first', '回执丢失');
+    expect(ui.beginChiefSend('tenant_a', { ...input, operationKey: 'retry' })).toBe(input);
+    ui.settleChiefSend('tenant_a', 'first', '回执丢失');
+    const next = { operationKey: 'new', content: '改过的问题' };
+    expect(ui.beginChiefSend('tenant_a', next)).toBe(next);
+    ui.setChiefDraftText('tenant_a', '第二个问题');
+    ui.settleChiefSend('tenant_a', 'first');
+    expect(useUiStore.getState().chiefSends.tenant_a?.input).toBe(next);
+    ui.settleChiefSend('tenant_a', 'new');
+    expect(useUiStore.getState().chiefDraftTextByTenant.tenant_a).toBe('第二个问题');
+    expect(useUiStore.getState().chiefSends.tenant_a).toBeUndefined();
+  });
+
+  it('keeps credential repair and pending sends in the original workspace', () => {
+    const ui = useUiStore.getState();
+    useUiStore.setState({ chiefSends: { tenant_a: legacySend } });
+    ui.repairModel('tenant_a', 'profile_a');
+    expect(useUiStore.getState().repairProfileId).toBe('profile_a');
+    ui.switchTenant('tenant_b');
+    expect(useUiStore.getState().chiefSends.tenant_a).toBeUndefined();
+    ui.repairModel('tenant_a', 'profile_a');
+    expect(useUiStore.getState().repairProfileId).toBeNull();
+    expect(ui.beginChiefSend('tenant_a', { operationKey: 'old', content: '来自 A' })).toBeNull();
   });
 
   it('isolates pinned conversation lists strictly per tenantId', () => {

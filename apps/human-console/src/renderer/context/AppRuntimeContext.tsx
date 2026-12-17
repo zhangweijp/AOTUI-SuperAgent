@@ -20,7 +20,7 @@ interface AppRuntimeContextValue {
   lastEventAsOf: string | null;
   /** 返回当前租户绑定请求的 AbortSignal，switchTenant 时立即中止 */
   getTenantSignal: () => AbortSignal;
-  /** 执行 5 步原子租户切换：中止旧请求与 SSE → 清空旧抽屉/引用草稿 → 切换命名空间 */
+  /** 执行 5 步原子租户切换：中止旧请求与 SSE → 清空旧抽屉和选中态 → 切换命名空间 */
   performSwitchTenant: (nextTenantId: string | null) => void;
   forceRefreshActiveTenant: () => void;
 }

@@ -1,8 +1,10 @@
 import React from 'react';
 import {
+  ArrowLeft,
+  PanelLeft,
+  Building2,
   Check,
   ChevronsUpDown,
-  KeyRound,
   Monitor,
   Moon,
   Plus,
@@ -13,6 +15,8 @@ import type { ThemePreference } from '../../../shared/bridge';
 import type { CompanySummary, SseConnectionState } from '../../contracts/api';
 import type { MainTab } from '../../stores/ui-preferences';
 import { GlassPopover } from './GlassPopover';
+import { SidebarGlass, NavigationLens, useSidebarGlass } from './SidebarGlass';
+import { WorkspaceSearch } from './WorkspaceSearch';
 import { GlassSurface } from './GlassSurface';
 import { SegmentedControl } from './SegmentedControl';
 
@@ -40,7 +44,9 @@ export interface GlassSidebarProps {
   onToggleCompanyMenu: (open: boolean) => void;
   onSwitchCompany: (tenantId: string) => void;
   onCreateCompany: () => void;
-  onOpenModelConfig: () => void;
+  onMessage: (id: string) => void;
+  guideModels?: boolean;
+  setupOnly?: boolean;
   themePreference: ThemePreference;
   onChangeTheme: (theme: ThemePreference) => void;
   isMac: boolean;
@@ -56,13 +62,6 @@ function companyMonogram(name?: string | null): string {
   return Array.from(trimmed)[0] ?? 'A';
 }
 
-/**
- * Floating Optical Liquid Glass Sidebar:
- * - Native macOS traffic light drag header;
- * - Monochrome architectural workspace switcher popover;
- * - High-contrast crystal active capsule with hairline precision;
- * - Quiet sync telemetry & appearance control footer.
- */
 export const GlassSidebar: React.FC<GlassSidebarProps> = ({
   companies,
   activeCompany,
@@ -74,7 +73,9 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
   onToggleCompanyMenu,
   onSwitchCompany,
   onCreateCompany,
-  onOpenModelConfig,
+  guideModels,
+  onMessage,
+  setupOnly,
   themePreference,
   onChangeTheme,
   isMac,
@@ -83,24 +84,35 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
   sseState,
   onForceRefresh,
 }) => {
+  const [compact, setCompact] = React.useState(false);
+  const glass = useSidebarGlass();
   return (
     <GlassSurface
       as="aside"
+      data-compact={compact || undefined}
       variant="sidebar"
       aria-label="主导航侧栏"
       className="flex h-full w-[var(--sidebar-width)] shrink-0 flex-col select-none"
     >
-      {/* Top Drag Region reserving space for native macOS traffic lights */}
-      <div
-        className={`titlebar-drag shrink-0 ${isMac ? 'h-[44px]' : 'h-[14px]'}`}
-        aria-hidden="true"
-      />
+      {glass && <SidebarGlass />}
+      <div className="sidebar-brand titlebar-drag flex items-center font-display font-semibold" data-mac={isMac}>
+        <span>SuperAgent</span>
+        <button type="button" className="titlebar-no-drag" aria-label={compact ? '展开侧栏' : '收起侧栏'}
+          aria-expanded={!compact} onClick={() => setCompact(!compact)}>
+          <PanelLeft size={16} strokeWidth={1.65} />
+        </button>
+      </div>
 
-      {/* Workspace / Company Switcher */}
-      <div className="px-2.5 pb-3">
-        <GlassPopover
+      <div className="sidebar-workspace order-3 px-3 pb-3">
+        {setupOnly ? (
+          <div className="sidebar-workspace-trigger flex items-center gap-2 rounded-[var(--radius-row)] px-2.5 py-2">
+            <Building2 className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+            <span className="sidebar-workspace-name text-[12px] font-medium">本机</span>
+          </div>
+        ) : <GlassPopover
           open={companyMenuOpen}
           onClose={() => onToggleCompanyMenu(false)}
+          placement="top"
           widthClassName="w-[244px]"
           trigger={
             <button
@@ -108,10 +120,11 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
               onClick={() => onToggleCompanyMenu(!companyMenuOpen)}
               aria-haspopup="menu"
               aria-expanded={companyMenuOpen}
-              className="titlebar-no-drag flex w-full items-center gap-2.5 rounded-[9px] border border-transparent px-2 py-1.5 text-left transition-colors duration-150 hover:bg-[var(--sidebar-item-hover)] hover:border-[var(--canvas-hairline)] cursor-pointer"
+              aria-label={activeCompany?.name ?? 'SuperAgent'}
+              className="sidebar-workspace-trigger titlebar-no-drag flex w-full items-center gap-2.5 rounded-[var(--radius-row)] px-2 py-1.5 text-left transition-colors cursor-pointer"
             >
               <span
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border text-[12px] font-semibold"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold"
                 style={{
                   backgroundColor: 'var(--cta-bg)',
                   color: 'var(--cta-fg)',
@@ -120,12 +133,12 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
               >
                 {companyMonogram(activeCompany?.name)}
               </span>
-              <div className="min-w-0 flex-1">
+              <div className="sidebar-workspace-name min-w-0 flex-1">
                 <div
                   className="truncate text-[13px] font-semibold tracking-[-0.015em] leading-tight"
                   style={{ color: 'var(--sidebar-item-active-fg)' }}
                 >
-                  {activeCompany?.name ?? (connected ? '创建或选择公司' : '未连接后台')}
+                  {activeCompany?.name ?? (connected ? '选择 SuperAgent' : '未连接后台')}
                 </div>
                 <div
                   className="mt-0.5 truncate text-[11px] leading-none"
@@ -133,13 +146,13 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
                 >
                   {fixtureMode
                     ? '演示空间'
-                    : companies.length > 0
-                      ? `${companies.length} 个数字公司`
-                      : 'AOTUI Super Agent'}
+                    : companies.length > 1
+                      ? `${companies.length} 个 SuperAgent`
+                      : 'SuperAgent'}
                 </div>
               </div>
               <ChevronsUpDown
-                className="h-3.5 w-3.5 shrink-0"
+                className="sidebar-workspace-name h-3.5 w-3.5 shrink-0"
                 strokeWidth={1.75}
                 style={{ color: 'var(--sidebar-text-muted)' }}
                 aria-hidden="true"
@@ -148,7 +161,7 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
           }
         >
           <div className="px-2.5 py-1.5 text-[11px] font-medium" style={{ color: 'var(--text-tertiary)' }}>
-            工作空间
+            切换 SuperAgent
           </div>
           <div className="space-y-0.5 max-h-56 overflow-y-auto">
             {companies.map((comp) => {
@@ -204,75 +217,52 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
               style={{ color: 'var(--text-primary)' }}
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-              新建数字公司
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onToggleCompanyMenu(false);
-                onOpenModelConfig();
-              }}
-              className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-[var(--sidebar-item-hover)] cursor-pointer"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              模型与凭证设置
+              新建 SuperAgent
             </button>
           </div>
-        </GlassPopover>
+        </GlassPopover>}
       </div>
 
-      {/* Grouped Navigation */}
-      <nav aria-label="主导航" className="flex-1 overflow-y-auto px-2.5 space-y-4">
-        <div>
-          <div
-            className="px-2.5 pb-1.5 text-[11px] font-medium"
-            style={{ color: 'var(--sidebar-text-muted)' }}
-          >
-            工作区
-          </div>
-          <div className="space-y-0.5">
-            {primaryItems.map((item) => (
-              <SidebarRow
-                key={item.id}
-                item={item}
-                active={activeTab === item.id}
-                onClick={() => onSelectTab(item.id)}
-              />
-            ))}
-          </div>
+      <nav aria-label="主导航" className="sidebar-links flex flex-1 flex-col gap-4 overflow-y-auto px-3 py-1">
+        <WorkspaceSearch key={activeCompany?.tenantId ?? 'initial'}
+          tenantId={!setupOnly && connected ? activeCompany?.tenantId : undefined}
+          items={setupOnly ? primaryItems.filter(i => ['models', 'chief'].includes(i.id)) : [...primaryItems, ...systemItems]}
+          isMac={isMac} onSelect={onSelectTab} onMessage={onMessage} />
+        <div className="sidebar-primary" data-glass-host="">
+          {glass && <NavigationLens value={activeTab} />}
+          {primaryItems.map((item) => (
+            <SidebarRow
+              guide={guideModels && item.id === 'models'}
+              disabled={setupOnly && item.id !== 'models' && item.id !== 'chief'}
+              key={item.id}
+              item={item}
+              active={activeTab === item.id}
+              onClick={() => onSelectTab(item.id)}
+            />
+          ))}
         </div>
-
-        <div>
-          <div
-            className="px-2.5 pb-1.5 text-[11px] font-medium"
-            style={{ color: 'var(--sidebar-text-muted)' }}
-          >
-            治理与系统
-          </div>
-          <div className="space-y-0.5">
-            {systemItems.map((item) => (
-              <SidebarRow
-                key={item.id}
-                item={item}
-                active={activeTab === item.id}
-                onClick={() => onSelectTab(item.id)}
-              />
-            ))}
-          </div>
+        <div className="mt-auto order-3 space-y-0.5">
+          {!setupOnly && systemItems.map((item) => (
+            <SidebarRow
+              key={item.id}
+              item={item}
+              active={activeTab === item.id}
+              onClick={() => onSelectTab(item.id)}
+            />
+          ))}
         </div>
       </nav>
 
       {/* Quiet Bottom Footer: Sync notice + Appearance Segmented Control */}
       <div
-        className="mt-auto border-t px-3 py-2.5 space-y-2"
-        style={{ borderColor: 'var(--canvas-hairline)' }}
+        className="sidebar-footer px-3 py-2.5 space-y-2"
       >
         {connected && activeCompany && sseState !== 'open' && (
           <button
             type="button"
             onClick={onForceRefresh}
-            className="flex w-full items-center justify-between gap-2 rounded-[8px] border px-2 py-1.5 text-[11.5px] font-medium transition-colors hover:opacity-85 cursor-pointer"
+            className="sidebar-sync flex w-full items-center justify-between gap-2 rounded-[var(--radius-row)] px-2 py-1.5 text-[11.5px] font-medium transition-colors hover:opacity-85 cursor-pointer"
+            aria-label={sseState === 'connecting' ? '同步连接中' : '实时同步中断，刷新'}
             style={{
               backgroundColor: 'var(--state-warning-bg)',
               borderColor: 'var(--state-warning-border)',
@@ -281,29 +271,29 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
           >
             <span className="inline-flex items-center gap-1.5 truncate">
               <RefreshCw
-                className={`h-3 w-3 shrink-0 ${sseState === 'connecting' ? 'animate-spin' : ''}`}
+                className={`h-3 w-3 shrink-0 text-[var(--state-warning-dot)] ${sseState === 'connecting' ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              {sseState === 'connecting' ? '同步连接中…' : '实时同步中断 · 点此刷新'}
+              <span className="sidebar-sync-label truncate">{sseState === 'connecting' ? '同步连接中…' : '实时同步中断 · 点此刷新'}</span>
             </span>
           </button>
         )}
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="sidebar-appearance flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0 pl-0.5">
             <span
               className="h-1.5 w-1.5 rounded-full shrink-0"
               style={{
                 backgroundColor: !connected
                   ? 'var(--state-danger-dot)'
-                  : sseState === 'open'
+                  : setupOnly || sseState === 'open'
                     ? 'var(--state-success-dot)'
                     : 'var(--state-warning-dot)',
               }}
               aria-hidden="true"
             />
-            <span className="truncate text-[11.5px]" style={{ color: 'var(--sidebar-text-muted)' }}>
-              {!connected ? '离线' : fixtureMode ? '演示模式' : '实时同步'}
+            <span className="sidebar-sync-label truncate text-[11.5px]" style={{ color: 'var(--sidebar-text-muted)' }}>
+              {!connected ? '离线' : fixtureMode ? '演示模式' : setupOnly ? '本机已连接' : '实时同步'}
             </span>
           </div>
 
@@ -328,8 +318,10 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
 const SidebarRow: React.FC<{
   item: SidebarNavItem;
   active: boolean;
+  guide?: boolean;
+  disabled?: boolean;
   onClick: () => void;
-}> = ({ item, active, onClick }) => {
+}> = ({ item, active, onClick, guide, disabled }) => {
   const Icon = item.icon;
   return (
     <button
@@ -337,33 +329,37 @@ const SidebarRow: React.FC<{
       onClick={onClick}
       aria-label={item.label}
       aria-current={active ? 'page' : undefined}
-      data-shortcut={item.shortcut}
-      className="sidebar-nav-item flex h-[34px] w-full items-center gap-2.5 px-2.5 text-left text-[13px] cursor-pointer"
-      style={{ fontWeight: active ? 600 : 480 }}
+      disabled={disabled}
+      data-glass-option=""
+      data-guide={guide || undefined}
+      data-shortcut={guide ? undefined : item.shortcut}
+      className="sidebar-nav-item flex h-[36px] w-full items-center gap-2.5 px-2.5 text-left text-[13px] cursor-pointer"
+      title={item.label}
     >
+      {active && <span aria-hidden="true" data-glass-highlight="" />}
       <Icon
-        className="h-[15px] w-[15px] shrink-0"
+        className="h-[17px] w-[17px] shrink-0"
         strokeWidth={active ? 2 : 1.7}
         style={{
-          color: active ? 'var(--sidebar-item-active-fg)' : 'var(--sidebar-text-muted)',
+          color: guide ? 'currentColor' : active ? 'var(--sidebar-item-active-fg)' : 'var(--sidebar-text-muted)',
         }}
         aria-hidden="true"
       />
-      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      <span className="sidebar-row-label min-w-0 flex-1 truncate">{item.id === 'chief' ? 'Super Agent' : item.label}</span>
+      {guide && <ArrowLeft aria-hidden="true" className="model-guide-arrow size-[17px]" />}
       {item.statusDot && (
         <span
-          className="h-[7px] w-[7px] rounded-full shrink-0"
+          className="sidebar-row-indicator h-[7px] w-[7px] rounded-full shrink-0"
           style={{ backgroundColor: item.statusDot }}
           aria-hidden="true"
         />
       )}
       {typeof item.badge === 'number' && item.badge > 0 && (
         <span
-          className="rounded-full border px-1.5 py-[1px] font-mono text-[10.5px] font-medium tabular-nums leading-[16px]"
+          className="sidebar-row-indicator rounded-full px-1.5 py-[1px] font-mono text-[10.5px] font-medium tabular-nums leading-[16px]"
           style={{
-            backgroundColor: active ? 'var(--cta-bg)' : 'var(--state-neutral-bg)',
-            borderColor: active ? 'transparent' : 'var(--canvas-hairline)',
-            color: active ? 'var(--cta-fg)' : 'var(--sidebar-text)',
+            backgroundColor: 'var(--state-neutral-bg)',
+            color: 'var(--text-primary)',
           }}
         >
           {item.badge}

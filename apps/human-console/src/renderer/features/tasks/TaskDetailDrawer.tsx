@@ -1,11 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
   FileText,
-  Quote,
   ShieldAlert,
   UserCheck,
   X,
@@ -41,7 +40,18 @@ export const TaskDetailDrawer: React.FC<{
 }> = ({ tenantId, taskId, onClose }) => {
   const { client, getTenantSignal } = useAppRuntime();
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
-  const stageQuoteForChief = useUiStore((s) => s.stageQuoteForChief);
+  const dismissButton = useRef<HTMLButtonElement>(null);
+  const isOpen = Boolean(taskId);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement;
+    dismissButton.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [isOpen]);
+
 
   const detailQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, 'tasks', 'detail', taskId),
@@ -58,7 +68,7 @@ export const TaskDetailDrawer: React.FC<{
       data-task-id={taskId}
       aria-modal="false"
       aria-label="任务证据链详情"
-      className="fixed bottom-4 right-4 top-4 z-30 w-[540px] max-w-[calc(100vw-280px)]"
+      className="task-evidence-drawer fixed z-30"
     >
       <GlassSurface variant="sheet" className="flex h-full w-full flex-col overflow-hidden">
         <header
@@ -97,28 +107,8 @@ export const TaskDetailDrawer: React.FC<{
             )}
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
-            {detailQuery.data && (
-              <GlassButton
-                variant="glass"
-                size="sm"
-                onClick={() => {
-                  const t = detailQuery.data!.task;
-                  stageQuoteForChief(tenantId, {
-                    sourceKind: 'task',
-                    sourceTaskId: t.taskId,
-                    sourceLabel: `任务 ${t.title} (rev ${t.revision})`,
-                    excerpt: `状态 ${t.status}，负责人 ${t.assignee.displayName}，验收人 ${t.reviewer.displayName}`,
-                    capturedAt: new Date().toISOString(),
-                  });
-                }}
-                aria-label="引用此任务给 Chief"
-                title="引用给 Chief"
-              >
-                <Quote className="h-3 w-3" aria-hidden="true" />
-                引用给 Chief
-              </GlassButton>
-            )}
             <GlassButton
+              ref={dismissButton}
               variant="ghost"
               size="icon"
               pill={false}
@@ -291,10 +281,9 @@ export const TaskDetailDrawer: React.FC<{
                             {sub.evidenceLinks.map((lnk) => (
                               <span
                                 key={lnk}
-                                className="rounded-[6px] border px-2 py-0.5 text-[11px] font-mono"
+                                className="max-w-full break-all rounded-[6px] px-2 py-0.5 text-[11px] font-mono"
                                 style={{
-                                  backgroundColor: 'var(--canvas-surface-elevated)',
-                                  borderColor: 'var(--canvas-hairline)',
+                                  backgroundColor: 'var(--state-ai-bg)',
                                   color: 'var(--text-secondary)',
                                 }}
                               >

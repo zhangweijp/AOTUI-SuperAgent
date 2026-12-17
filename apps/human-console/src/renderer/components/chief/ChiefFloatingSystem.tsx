@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { MessageCircle, Quote } from 'lucide-react';
+import { AgentFace } from '../status/AgentFace';
 import type { AgentActivitySummary } from '../../contracts/api';
 import { describeBlockingReason, describeHostStatus } from '../../contracts/status-mapping';
 import { isChiefFloatingVisible, useUiStore } from '../../stores/ui-preferences';
@@ -12,7 +12,7 @@ interface ChiefFloatingSystemProps {
   chiefActivity?: AgentActivitySummary | null;
 }
 
-const PILL_WIDTH = 140;
+const PILL_WIDTH = 68;
 const PILL_HEIGHT = 40;
 const PANEL_WIDTH = 424;
 const PANEL_HEIGHT = 556;
@@ -40,7 +40,6 @@ export const ChiefFloatingSystem: React.FC<ChiefFloatingSystemProps> = ({
   const setOrbPos = useUiStore((s) => s.setChiefOrbPos);
   const setPanelPos = useUiStore((s) => s.setChiefPanelPos);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
-  const quoteDraft = useUiStore((s) => s.chiefQuoteDraft);
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
 
   const dragStateRef = useRef<{
@@ -55,7 +54,6 @@ export const ChiefFloatingSystem: React.FC<ChiefFloatingSystemProps> = ({
     return null;
   }
 
-  const hasQuote = Boolean(quoteDraft && quoteDraft.tenantId === tenantId);
   const blocking = chiefActivity?.blockingReason ?? 'none';
   const dotColor =
     blocking !== 'none'
@@ -155,7 +153,7 @@ export const ChiefFloatingSystem: React.FC<ChiefFloatingSystemProps> = ({
         className="fixed z-40 transition-[right] duration-200"
         style={{ right: `${effectiveRight}px`, bottom: `${orbPos.y}px` }}
       >
-        <GlassSurface variant="floating-bar" interactive className="rounded-full">
+        <GlassSurface variant="floating-bar" interactive className="agent-orb rounded-full">
           <button
             type="button"
             onPointerDown={handlePillPointerDown}
@@ -169,34 +167,19 @@ export const ChiefFloatingSystem: React.FC<ChiefFloatingSystemProps> = ({
             }}
             aria-label="打开 Chief 悬浮对话窗（可拖动位置）"
             title="与 Chief 对话（点击展开，按住拖动）"
-            className="flex h-[40px] items-center gap-2 rounded-full pl-2 pr-3.5 text-[12.5px] font-medium cursor-grab active:cursor-grabbing select-none"
+            className="flex h-[40px] items-center gap-1 rounded-full px-1 text-[12.5px] font-medium cursor-grab active:cursor-grabbing select-none"
             style={{ color: 'var(--text-primary)' }}
           >
             <span
-              className="relative flex h-6 w-6 items-center justify-center rounded-full"
-              style={{ backgroundColor: 'var(--cta-bg)', color: 'var(--cta-fg)' }}
+              className="relative flex h-9 w-9 items-center justify-center"
             >
-              <MessageCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <AgentFace role="chief" size={34} />
               <span
                 aria-hidden="true"
                 className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--canvas-surface)]"
                 style={{ backgroundColor: dotColor }}
               />
             </span>
-            <span>{chiefActivity?.displayName ?? 'Chief'}</span>
-            {hasQuote && (
-              <span
-                aria-label="有待发送引用摘录"
-                className="inline-flex h-5 w-5 items-center justify-center rounded-full border"
-                style={{
-                  backgroundColor: 'var(--canvas-surface-subtle)',
-                  borderColor: 'var(--canvas-hairline-strong)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <Quote className="h-2.5 w-2.5" aria-hidden="true" />
-              </span>
-            )}
           </button>
         </GlassSurface>
       </div>

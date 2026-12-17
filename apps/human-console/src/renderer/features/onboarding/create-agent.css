@@ -1,0 +1,34 @@
+.create-agent {
+  width: min(472px, calc(100vw - 48px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  margin: auto;
+  padding: 24px;
+  color: var(--text-primary);
+  border: none;
+}
+.create-agent::backdrop { background: var(--modal-scrim); }
+.create-agent header, .create-agent footer, .create-agent label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.create-agent header { gap: 12px; margin-bottom: 22px; }
+.create-agent h2 { flex: 1; font: 600 19px/26px var(--font-display); letter-spacing: -.02em; }
+.create-agent label { font-size: 13px; font-weight: 600; }
+.create-agent label svg { color: var(--state-ai-dot); }
+.create-agent small { margin-left: auto; color: var(--text-tertiary); font-size: 11.5px; font-weight: 400; }
+.create-agent .apple-input { width: 100%; min-height: 38px; padding: 8px 11px; margin-top: 8px; font-size: 13px; text-overflow: ellipsis; }
+.create-agent .agent-setup-group {
+  display: grid;
+  gap: 18px;
+  margin-top: 18px;
+  background: var(--canvas-surface-grouped);
+  border-radius: var(--radius-card);
+  corner-shape: superellipse(1.26);
+  padding: 16px;
+}
+.create-agent select.apple-input { background: var(--canvas-surface); cursor: pointer; }
+.create-agent p { font-size: 12px; line-height: 1.6; margin-top: 4px; color: var(--text-secondary); }
+.create-agent footer { margin-top: 22px; }
+.create-agent footer button { min-height: 36px; }
