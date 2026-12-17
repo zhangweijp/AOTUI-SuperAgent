@@ -190,9 +190,11 @@ export default createApp({
 | `registerLifecycle({ close?, onDiagnostic? })` | Join saves / release resources on shutdown; observe execution diagnostics |
 | `publish(build)` | Synchronously commit a complete `readonly ViewFrame[]` and return `PublishResult` |
 | `readViewId(Type, key?)` | Query the current healthy local Frame's XML `view_id` (`key` required for `multiple`) |
-| `requestAttention()` | Signal the Host that a background state change warrants Agent attention |
+| `requestAttention(payload?)` | Signal the Host when current state warrants Agent attention. Older v9 peers receive the bare signal |
 
 ### ViewType Modes
+
+The model receives dynamic pages as `<view>` and read-only pages as `<static_view>`. Only versioned static pages carry `version`. Use dynamic page IDs for Tool routing.
 
 | Mode | Declaration | `id` / `idPrefix` | `key` in `frame()` | `context` | Routing |
 | --- | --- | --- | --- | --- | --- |
@@ -218,6 +220,7 @@ export default createApp({
   - Require the first Commit in `initialize` to succeed. A failed Commit keeps prior opening identities intact and causes the next Runtime sample to report a projection fault.
   - For tentative opens/closes, compute the next navigation locally, call `app.publish()`, and commit the local navigation only when `result.ok`. On `SNAPSHOT_CAPACITY`, recover with a valid complete Frame or explain what needs to shrink.
   - If a durable write already succeeded and a subsequent `publish()` fails, return `{ success: true, data: { projection: 'failed', issue: result.issue.code } }` and repair the projection from live state — never report the write as failed.
+- **Attention**. Publish the authorized page before signaling. A negotiated payload has `event`, `summary` and optional `details`, `hint` and `priority` within 1 KiB of JSON. Runtime supplies the App identity and acceptance time. For reliable delivery across restart, durably store the original notification and use the immediate signal to prompt a read. The recipient prepares the original page and its typed Ref under current authorization.
 - **Single active operation & background jobs**: an App admits one active business operation at a time. For long-running work needing interim updates or cancellation, confirm start, publish the running state, return a start receipt (do not await completion in `execute()`), update Views from background callbacks, call `app.requestAttention()` only when warranted, expose cancellation as a Tool, and stop/drain work on `app.signal` + `registerLifecycle({ close })`. Start receipt ≠ completion; cancel request ≠ confirmed termination.
 - **`ToolResult` & Markdown**: return `{ success: true, data?: JsonObject }` or `{ success: false, error: { code, message, context? }, data?: JsonObject }`. Submit raw Markdown in `body` (use code fences for exact file/patch/log text); Runtime escapes XML once.
 - **Persistence**: the App owns its own storage using `app.launchConfig` and `app.desktopId`; confirm saves before returning completion receipts and close/flush in `registerLifecycle({ close })`.

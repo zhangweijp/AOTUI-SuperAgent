@@ -101,7 +101,7 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
 - Each data View publishes one ordered collection of visible Memory objects.
   Search contains only the ID, candidate preview and any displayed time;
   content disclosure contains ID, full content and known event time;
-  full adds the displayed metadata. Hidden fields and private evidence are
+  full adds the displayed metadata, including the reason when supplied. Hidden fields and private evidence are
   never included in the public object. Ordinary SDK links display types
   from the named Memory schema on a matching current SDK.
 - Select objects with the ordinary AOTUI interaction contract; consult the
@@ -113,7 +113,7 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
   Handlers use only selected object IDs; storage is not overwritten by
   fields on a selection. `patch`, `detail`, and `keepRecalled` retain
   their semantics. Old `memo` Ref and Home-read routes are not compatible.
-- Write persists a record and returns its ID; search discovers candidates.
+- Write requires a short, nonblank reason (up to 512 characters) and returns the stored ID. The reason is not searched or shown without full disclosure. A reason edit uses the same observed revision as other updates; omitting it leaves it unchanged.
   Search supports optional `ids` for exact discovery, combined with other
   filters. Only currently loaded SearchResults candidates can be recalled.
   An empty result has no read Tool.
@@ -121,6 +121,11 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
   disclosure depth, even after SearchResults closes. New recalls default to
   content; omitting detail preserves existing disclosure. Search changes and
   clear do not remove recalls. Full metadata is temporary.
+- Resident bodies are supplied only by the negotiated, read-only P01
+  static key with a persisted revision. The default management View lists
+  keywords and actionable Refs, not a second body. Explicit full disclosure
+  is temporary and remains in the authorized View; reason is never in static.
+  A Host without the required P01 capability cannot open this build.
 - Closing `RecalledMemories` via `system-close_view` releases recall without deleting durable storage. Pin moves a recall to
   resident memory; unpin moves it back to recall by default (`keepRecalled=true`), or drops it from active context immediately with
   `keepRecalled=false`. Reopening the same space restores resident content, not
@@ -132,6 +137,19 @@ is renamed, copied, deleted or auto-migrated into the default Desktop store.
 - All actions require current business membership/observation and applicable
   revision. Batch mutations are atomic. Publication failures after a durable
   mutation retain truthful receipts.
+
+### SQLite version 3
+
+The first open of a recognized version 1 or 2 store verifies the trusted
+space and checks the Resident set before completing the upgrade. v1 adds
+the nullable reason first; v3 adds one Resident revision to the existing
+metadata. Old rows keep IDs, order, indexes, and a missing reason if it was
+never supplied. An oversized preexisting set is not truncated or migrated:
+use the previous compatible build to unpin and reopen this build.
+
+Back up an inactive store before upgrading. Older builds cannot open v3;
+to roll back, stop the app and use the preserved compatible backup. That
+backup does not contain later writes. Do not downgrade by changing user_version.
 
 See `docs/memory-interaction-design.md` and the repository
 Memory PRD and implementation/test/acceptance plans under `docs/` for product

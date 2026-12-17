@@ -1,0 +1,45 @@
+{
+  "name": "@aotui/human-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AOTUI Super Agent Desktop App — macOS Apple Liquid Glass Human Console",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "dev:fixture": "AOTUI_FIXTURE_MODE=1 electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "preview:fixture": "AOTUI_FIXTURE_MODE=1 electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check": "pnpm run check:boundaries && pnpm run typecheck && pnpm run test:run && pnpm run build"
+  },
+  "dependencies": {
+    "electron-liquid-glass": "1.1.1"
+  },
+  "devDependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-query": "^5.108.7",
+    "@types/node": "^22.15.21",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.89.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^4.1.12",
+    "zustand": "^5.1.0"
+  }
+}

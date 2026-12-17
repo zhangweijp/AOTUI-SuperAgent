@@ -1,0 +1,221 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { resolveDaemonConnection, type ResolvedDaemonConnection } from './api-bootstrap';
+
+export interface PackagedBackendHandle {
+  connection: ResolvedDaemonConnection;
+  stop(): Promise<void>;
+}
+
+interface OfficePreviewFlags {
+  calendar?: true;
+  knowledge?: true;
+  channelsPath?: string;
+}
+
+export function readOfficePreviewFlags(
+  argv: readonly string[],
+  env: Record<string, string | undefined>,
+  isPackaged: boolean,
+): OfficePreviewFlags | undefined {
+  const args = argv.filter(arg => arg.startsWith('--aotui-office'));
+  if (!args.length) return;
+  if (!isPackaged || [
+    'AOTUI_HUMAN_API_DESCRIPTOR', 'AOTUI_HUMAN_API_URL', 'AOTUI_FIXTURE_MODE', 'ELECTRON_RENDERER_URL',
+  ].some(key => env[key] !== undefined)) {
+    throw new Error('Office 预览只支持随包后台，不能与外部后台、开发界面或演示模式同时启动。');
+  }
+
+  const flags: OfficePreviewFlags = {};
+  const seen = new Set<string>();
+  const channelsFlag = '--aotui-office-channels=';
+  for (const arg of args) {
+    const [key] = arg.split('=', 1);
+    if (seen.has(key)) throw new Error('Office 预览启动参数不能重复。');
+    seen.add(key);
+    if (arg === '--aotui-office-calendar') flags.calendar = true;
+    else if (arg === '--aotui-office-knowledge') flags.knowledge = true;
+    else if (arg.startsWith(channelsFlag)) {
+      const path = arg.slice(channelsFlag.length);
+      if (!isAbsolute(path) || resolve(path) !== path || path.includes('\0')) {
+        throw new Error('请指定私有频道清单的规范绝对路径。');
+      }
+      flags.channelsPath = path;
+    } else {
+      throw new Error('Office 预览启动参数无效。');
+    }
+  }
+  return flags;
+}
+
+export function prepareOfficePreviewUserData(userDataPath: string, flags: OfficePreviewFlags): string {
+  // Keep unsafe file types/permissions away from first-launch provisioning; Host validates the contents.
+  if (flags.channelsPath) {
+    const stat = lstatSync(flags.channelsPath, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) ||
+        realpathSync.native(flags.channelsPath) !== flags.channelsPath) {
+      throw new Error('私有频道清单必须是当前用户拥有、仅本人可访问且不经符号链接的普通文件。');
+    }
+  }
+  mkdirSync(userDataPath, { recursive: true, mode: 0o700 });
+  const path = join(realpathSync.native(userDataPath), 'office-preview');
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(path);
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) ||
+      realpathSync.native(path) !== path) {
+    throw new Error('Office 预览数据必须放在当前用户独有的独立目录，不能使用别名或符号链接。');
+  }
+  const space = lstatSync(join(path, 'space'), { throwIfNoEntry: false });
+  if (space && !space.isDirectory()) throw new Error('Office 预览后台数据目录不能使用符号链接或文件。');
+  return path;
+}
+
+/**
+ * 判断来自本次受控启动器子进程 stdout 的单行输出是否为就绪信号：
+ * 按 Astra #8 对齐契约，固定为单行 "ready"。
+ */
+export function isLauncherReadyLine(line: string): boolean {
+  return line.trim() === 'ready';
+}
+
+export function buildPackagedLauncherPaths(resourcesPath: string, userDataPath: string) {
+  const nodeBin = resolve(join(resourcesPath, 'backend', 'node', 'bin', 'node'));
+  const launcherEntry = resolve(
+    join(resourcesPath, 'backend', 'super-agent-host', 'src', 'desktop-launch.mjs'),
+  );
+  const dataDir = resolve(join(userDataPath, 'space'));
+  const descriptorPath = resolve(join(userDataPath, 'human-api.json'));
+  return { nodeBin, launcherEntry, dataDir, descriptorPath };
+}
+
+/**
+ * 打包态受控启动 Astra 提供的独立 Node 24 后台启动器：
+ * - 严格等待本次子进程发出 ready 标记后，才读取 descriptorPath；
+ * - 绝不读取启动前遗留的旧 descriptor 文件；
+ * - 应用退出时向子进程发 SIGTERM 并等待退出。
+ */
+export async function startPackagedBackendLauncher(options: {
+  resourcesPath: string;
+  userDataPath: string;
+  readyTimeoutMs?: number;
+  officePreview?: OfficePreviewFlags;
+}): Promise<PackagedBackendHandle> {
+  const { nodeBin, launcherEntry, dataDir, descriptorPath } = buildPackagedLauncherPaths(
+    options.resourcesPath,
+    options.userDataPath,
+  );
+  const readyTimeoutMs = options.readyTimeoutMs ?? 20_000;
+
+  if (!existsSync(nodeBin) || !existsSync(launcherEntry)) {
+    return {
+      connection: {
+        apiUrl: null,
+        token: null,
+        fixtureMode: false,
+        descriptorError: `打包目录缺少随包 Node 24 后台资产（检查 ${nodeBin} 与 ${launcherEntry}）。`,
+      },
+      stop: async () => undefined,
+    };
+  }
+
+  // 严禁提前 mkdirSync(dataDir)：Node 24 后台需原子创建全新 space 并配对两库（X01）
+  mkdirSync(dirname(dataDir), { recursive: true });
+  mkdirSync(dirname(descriptorPath), { recursive: true });
+
+  const args = [launcherEntry, '--data-dir', dataDir, '--descriptor', descriptorPath];
+  const preview = options.officePreview;
+  if (preview) {
+    if (preview.calendar) args.push('--office-calendar');
+    if (preview.knowledge) args.push('--office-knowledge');
+    if (preview.channelsPath) args.push('--office-channels', preview.channelsPath);
+  } else {
+    args.push('--office-collaboration');
+  }
+  const child: ChildProcess = spawn(
+    nodeBin,
+    args,
+    {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    },
+  );
+
+  // The launcher records its child's actual exit. A sent signal cannot stand in for that record.
+  const closed = new Promise<void>((resolveClose) => child.once('close', () => resolveClose()));
+  let stopRequested = false;
+  const stop = (): Promise<void> => {
+    if (!stopRequested) {
+      stopRequested = true;
+      if (child.pid && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    }
+    return closed;
+  };
+
+  const readyResult = await new Promise<{ ok: true } | { ok: false; reason: string }>((res) => {
+    let settled = false;
+    let stdoutBuf = '';
+    let stderrTail = '';
+
+    const finish = (outcome: { ok: true } | { ok: false; reason: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      res(outcome);
+    };
+
+    const timeout = setTimeout(() => {
+      finish({
+        ok: false,
+        reason: `等待本地 Node 24 后台 ready 超时（${readyTimeoutMs}ms）${stderrTail ? `：${stderrTail.slice(-240)}` : ''}`,
+      });
+    }, readyTimeoutMs);
+
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdoutBuf += chunk;
+      let idx = stdoutBuf.indexOf('\n');
+      while (idx >= 0) {
+        const line = stdoutBuf.slice(0, idx);
+        stdoutBuf = stdoutBuf.slice(idx + 1);
+        if (isLauncherReadyLine(line)) {
+          finish({ ok: true });
+          return;
+        }
+        idx = stdoutBuf.indexOf('\n');
+      }
+    });
+
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => {
+      stderrTail = `${stderrTail}${chunk}`.slice(-1000);
+    });
+
+    child.once('error', (err) => {
+      finish({ ok: false, reason: `拉起随包 Node 24 后台失败：${err.message}` });
+    });
+
+    child.once('exit', (code, signal) => {
+      finish({
+        ok: false,
+        reason: `随包 Node 24 后台在就绪前退出（code=${String(code)}, signal=${String(signal)}）${stderrTail ? `：${stderrTail.slice(-240)}` : ''}`,
+      });
+    });
+  });
+
+  if (!readyResult.ok) {
+    await stop();
+    return {
+      connection: {
+        apiUrl: null,
+        token: null,
+        fixtureMode: false,
+        descriptorError: readyResult.reason,
+      },
+      stop,
+    };
+  }
+
+  const connection = resolveDaemonConnection({ AOTUI_HUMAN_API_DESCRIPTOR: descriptorPath });
+  return { connection, stop };
+}

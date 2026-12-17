@@ -2,10 +2,11 @@ import { createApp, defineViewType } from '@aotui/sdk';
 import { resolveMemoryConfig } from './storage/config.js';
 import { MemoryRepository } from './storage/repository.js';
 import { MemoryService } from './service/memory-service.js';
-import { HOME_BODY, renderCollection, renderSearch, measureProjection, publishedMemories } from './ui/presentation.js';
+import { HOME_BODY, renderCollection, renderEditableCollection, renderSearch, measureProjection, publishedMemories } from './ui/presentation.js';
 import { SearchSchema, ReadSchema, WriteSchema, UpdateSchema, MemorySelectionSchema, MemoriesSelectionSchema, UnpinSchema, PublishedMemoryListSchema } from './ui/schemas.js';
 export default createApp({
     app_name: 'memory',
+    capabilities: ['versioned-static-view', 'editableText', 'editableLineNumbers'], requires: ['versioned-static-view'],
     initialize(app) {
         let repo;
         app.registerLifecycle({ close() { repo?.close(); repo = undefined; } });
@@ -20,7 +21,7 @@ export default createApp({
             name: 'MemoryHome', id: 'home', multiplicity: 'single',
             tools: {
                 search: { description: 'Find stored memories by keyword, exact IDs, or time (Unix epoch milliseconds). Query terms use OR; ID and time filters apply together. Replaces search results only. Narrow noisy queries.', inputSchema: SearchSchema, execute: ({ input }) => run('search', input) },
-                write: { description: 'Create a persistent memory with content, retrieval keywords, optional occurrence time (Unix epoch milliseconds) and sources. Returns its ID; does not recall or pin.', inputSchema: WriteSchema, execute: ({ input }) => run('write', input) }
+                write: { description: 'Create a persistent memory with content, why it is worth keeping, retrieval keywords, optional occurrence time (Unix epoch milliseconds) and sources. Returns its ID; does not recall or pin.', inputSchema: WriteSchema, execute: ({ input }) => run('write', input) }
             }
         });
         const Search = defineViewType()({
@@ -34,8 +35,10 @@ export default createApp({
         const readDescription = 'Change the disclosure depth of selected memories in this collection. Set detail=full to reveal extra metadata or detail=content to hide it. Omitting detail preserves current disclosure. Does not add memories or change membership or storage.';
         const updateDescription = 'Modify the specified fields of a memory selected from this View. Unspecified fields remain unchanged; the new content replaces the previous visible version. Occurrence time is Unix epoch milliseconds. Use null to remove optional occurrence time or sources.';
         const forgetDescription = 'Permanently delete a memory selected from this View, including its stored record and associated memberships. This deletes only the selected record; it does not remove copies of the same knowledge in other records or independent conversation history, and is not temporary release.';
+        const editContent = ({ input, context, editContext }) => run('update', { id: editContext.memoryId, patch: { content: input.newText } }, context);
         const Resident = defineViewType()({
             name: 'ResidentMemories', id: 'resident', multiplicity: 'single',
+            editableTexts: { content: { onEditText: editContent } },
             tools: {
                 read: { description: readDescription, inputSchema: ReadSchema, execute: ({ input, context }) => read(input, context) },
                 update: { description: updateDescription, inputSchema: UpdateSchema, execute: ({ input, context }) => run('update', { id: input.memory.id, patch: input.patch }, context) },
@@ -45,6 +48,7 @@ export default createApp({
         });
         const Recall = defineViewType()({
             name: 'RecalledMemories', id: 'recall', multiplicity: 'single',
+            editableTexts: { content: { onEditText: editContent } },
             onClose: { execute: ({ context }) => run('close_recall', {}, context) },
             tools: {
                 read: { description: readDescription, inputSchema: ReadSchema, execute: ({ input, context }) => read(input, context) },
@@ -58,9 +62,12 @@ export default createApp({
             const result = app.publish(() => {
                 const frames = [Home.frame({ body: HOME_BODY })];
                 if (s.resident.entries.length)
-                    frames.push(Resident.frame(({ ref }) => {
+                    frames.push(Resident.frame(({ ref, editableText }) => {
                         const residentMemo = ref('residentMemo', publishedMemories(s.resident.entries), { schema: PublishedMemoryListSchema });
-                        return { body: renderCollection('resident', s.resident.entries, residentMemo.link), context: s.resident.evidence };
+                        const body = app.capabilities.includes('editableText')
+                            ? renderEditableCollection('resident', s.resident.entries, residentMemo.link, memory => editableText.content(memory.content, { editContext: { memoryId: memory.id }, lineNumbers: true }))
+                            : renderCollection('resident', s.resident.entries, residentMemo.link);
+                        return { body, context: s.resident.evidence };
                     }));
                 if (s.search) {
                     const q = s.search;
@@ -70,11 +77,14 @@ export default createApp({
                     }));
                 }
                 if (s.recall.entries.length)
-                    frames.push(Recall.frame(({ ref }) => {
+                    frames.push(Recall.frame(({ ref, editableText }) => {
                         const recalledMemo = ref('recalledMemo', publishedMemories(s.recall.entries), { schema: PublishedMemoryListSchema });
-                        return { body: renderCollection('recall', s.recall.entries, recalledMemo.link), context: s.recall.evidence };
+                        const body = app.capabilities.includes('editableText')
+                            ? renderEditableCollection('recall', s.recall.entries, recalledMemo.link, memory => editableText.content(memory.content, { editContext: { memoryId: memory.id }, lineNumbers: true }))
+                            : renderCollection('recall', s.recall.entries, recalledMemo.link);
+                        return { body, context: s.recall.evidence };
                     }));
-                return frames;
+                return { views: frames, vstatic: s.vstatic };
             });
             return result.ok ? { ok: true } : { ok: false, issue: result.issue.code };
         }

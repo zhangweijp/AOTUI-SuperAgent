@@ -1,0 +1,40 @@
+/* ============================================================================
+ * AOTUI Human Console — Core Structural, Typography & Optical Tokens
+ * ============================================================================ */
+
+:root {
+  /* Self-hosted Geist + Geist Mono paired with Apple macOS CJK stack */
+  --font-display: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Display',
+    'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif;
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display',
+    'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif;
+  --font-mono: 'Geist Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+  /* Concentric Architectural Radii (Window 22px -> Inset 10px -> Panels 14px -> Inner 10px/8px) */
+  --radius-window: 22px;
+  --radius-panel: 14px;
+  --radius-sheet: 16px;
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-row: 8px;
+  --radius-pill: 9999px;
+
+  /* Shell Layout Metrics */
+  --shell-inset: 10px;
+  --sidebar-width: 236px;
+  --toolbar-height: 48px;
+
+  /* Exponential Ease-Out & Precision Curves */
+  --ease-apple: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-press: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 140ms;
+  --duration-normal: 200ms;
+  --duration-sheet: 240ms;
+
+  /* Optical Liquid Glass Depths */
+  --blur-glass: 30px;
+  --blur-popover: 36px;
+  --blur-sheet: 42px;
+  --saturate-glass: 195%;
+}

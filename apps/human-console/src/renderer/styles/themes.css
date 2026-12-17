@@ -1,0 +1,378 @@
+/* ============================================================================
+ * AOTUI Human Console — Themes (Architectural Light, Obsidian Dark, Reduced Transparency)
+ * ============================================================================ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Architectural Ink Hierarchy (WCAG AA ≥ 4.5:1 across all light surfaces) */
+  --text-primary: #09090b;
+  --text-secondary: #4a4a53;
+  --text-tertiary: #63636e;
+  --text-quaternary: #a1a1aa;
+
+  /* Inverted Monochrome Primary Action (High-Contrast Precision) */
+  --cta-bg: #09090b;
+  --cta-hover: #27272a;
+  --cta-active: #000000;
+  --cta-fg: #fafafa;
+  --cta-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 1px 2px rgba(9, 9, 11, 0.24),
+    0 4px 10px rgba(9, 9, 11, 0.10);
+
+  /* Single Precision Signal Accent (Focus rings, live running pulse, quiet links) */
+  --accent: #0070f3;
+  --accent-hover: #005ad1;
+  --accent-active: #0047ab;
+  --accent-soft: rgba(0, 112, 243, 0.08);
+  --accent-soft-hover: rgba(0, 112, 243, 0.14);
+  --accent-border: rgba(0, 112, 243, 0.24);
+  --accent-ring: rgba(0, 112, 243, 0.28);
+
+  /* Semantic Telemetry Palette */
+  --state-success: #15803d;
+  --state-success-dot: #16a34a;
+  --state-success-bg: rgba(22, 163, 74, 0.085);
+  --state-success-border: rgba(22, 163, 74, 0.24);
+
+  --state-warning: #b45309;
+  --state-warning-dot: #f59e0b;
+  --state-warning-bg: rgba(245, 158, 11, 0.095);
+  --state-warning-border: rgba(245, 158, 11, 0.28);
+
+  --state-danger: #b91c1c;
+  --state-danger-dot: #ef4444;
+  --state-danger-bg: rgba(239, 68, 68, 0.085);
+  --state-danger-border: rgba(239, 68, 68, 0.24);
+
+  --state-info: #0369a1;
+  --state-info-dot: #0ea5e9;
+  --state-info-bg: rgba(14, 165, 233, 0.085);
+  --state-info-border: rgba(14, 165, 233, 0.24);
+
+  --state-neutral: #52525b;
+  --state-neutral-dot: #71717a;
+  --state-neutral-bg: rgba(9, 9, 11, 0.055);
+  --state-neutral-border: rgba(9, 9, 11, 0.11);
+
+  /* Layer 0 · Transparent Shell exposing native NSGlassEffectView */
+  --window-shell-tint: transparent;
+
+  /* Layer 1 · Floating Optical Crystal Sidebar (legible even over dark wallpapers) */
+  --glass-sidebar-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(247, 248, 252, 0.64) 52%,
+    rgba(241, 243, 249, 0.68) 100%
+  );
+  --glass-sidebar-border: rgba(255, 255, 255, 0.86);
+  --glass-sidebar-shadow:
+    0 0 0 0.5px rgba(9, 9, 11, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.45),
+    0 10px 28px rgba(9, 9, 11, 0.08);
+  --sidebar-text: #18181b;
+  --sidebar-text-muted: #52525b;
+  --sidebar-item-hover: rgba(9, 9, 11, 0.06);
+  --sidebar-item-active-bg: rgba(255, 255, 255, 0.92);
+  --sidebar-item-active-border: rgba(9, 9, 11, 0.095);
+  --sidebar-item-active-rim: rgba(255, 255, 255, 1);
+  --sidebar-item-active-fg: #09090b;
+
+  /* Layer 2 · Architectural High-Contrast Canvas */
+  --canvas-bg: rgba(255, 255, 255, 0.94);
+  --canvas-surface: #ffffff;
+  --canvas-surface-elevated: #ffffff;
+  --canvas-surface-grouped: #fafafa;
+  --canvas-surface-subtle: #f4f4f5;
+  --canvas-row-hover: rgba(9, 9, 11, 0.028);
+  --canvas-row-selected: rgba(9, 9, 11, 0.055);
+  --canvas-border: rgba(9, 9, 11, 0.095);
+  --canvas-hairline: rgba(9, 9, 11, 0.08);
+  --canvas-hairline-strong: rgba(9, 9, 11, 0.14);
+  --canvas-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 1px 2px rgba(9, 9, 11, 0.04),
+    0 12px 32px rgba(9, 9, 11, 0.06);
+  --toolbar-glass-bg: rgba(255, 255, 255, 0.80);
+  --canvas-scroll-fade: linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0) 100%);
+
+  /* Owner Message Bubble (Crisp Monochrome Ink) */
+  --owner-bubble-bg: #111113;
+  --owner-bubble-fg: #fafafa;
+  --owner-bubble-border: rgba(9, 9, 11, 0.16);
+  --owner-bubble-quote-bg: rgba(255, 255, 255, 0.12);
+
+  /* Layer 3 · Floating Refractive Liquid Glass Overlays & Controls */
+  --glass-control-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(248, 249, 252, 0.68) 100%
+  );
+  --glass-control-bg-hover: rgba(255, 255, 255, 0.96);
+  --glass-control-bg-active: rgba(244, 244, 248, 0.98);
+  --glass-control-border: rgba(9, 9, 11, 0.11);
+  --glass-control-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 4px 14px rgba(9, 9, 11, 0.06),
+    0 1px 2px rgba(9, 9, 11, 0.04);
+
+  --glass-popover-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(250, 250, 253, 0.86) 100%
+  );
+  --glass-popover-border: rgba(9, 9, 11, 0.12);
+  --glass-popover-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 20px 50px rgba(9, 9, 11, 0.14),
+    0 4px 12px rgba(9, 9, 11, 0.06);
+
+  --glass-sheet-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.93) 0%,
+    rgba(250, 250, 252, 0.89) 100%
+  );
+  --glass-sheet-border: rgba(9, 9, 11, 0.12);
+  --glass-sheet-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 28px 70px rgba(9, 9, 11, 0.17),
+    0 6px 18px rgba(9, 9, 11, 0.07);
+
+  --glass-floating-bar-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(247, 248, 251, 0.72) 100%
+  );
+  --glass-floating-bar-border: rgba(9, 9, 11, 0.12);
+  --glass-floating-bar-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -0.5px 0 rgba(9, 9, 11, 0.06),
+    0 12px 34px rgba(9, 9, 11, 0.12),
+    0 2px 6px rgba(9, 9, 11, 0.06);
+
+  --modal-scrim: rgba(9, 9, 11, 0.24);
+  --segmented-track: rgba(9, 9, 11, 0.055);
+  --segmented-border: rgba(9, 9, 11, 0.06);
+  --segmented-thumb: #ffffff;
+  --segmented-thumb-shadow:
+    0 1px 2px rgba(9, 9, 11, 0.09),
+    0 0 0 0.5px rgba(9, 9, 11, 0.06);
+  --input-bg: #ffffff;
+  --input-shadow: inset 0 1px 2px rgba(9, 9, 11, 0.03);
+  --kbd-bg: rgba(9, 9, 11, 0.045);
+  --kbd-border: rgba(9, 9, 11, 0.11);
+  --scrollbar-thumb: rgba(9, 9, 11, 0.18);
+  --scrollbar-thumb-hover: rgba(9, 9, 11, 0.36);
+}
+
+/* ----------------------------------------------------------------------------
+ * Dark Mode — Obsidian Architectural Precision × Smoked Crystal Liquid Glass
+ * ---------------------------------------------------------------------------- */
+
+[data-theme='dark'],
+.dark {
+  color-scheme: dark;
+
+  --text-primary: #fafafa;
+  --text-secondary: #b4b4be;
+  --text-tertiary: #94949f;
+  --text-quaternary: #52525b;
+
+  /* Inverted Stark Monochrome Primary Action */
+  --cta-bg: #fafafa;
+  --cta-hover: #e4e4e7;
+  --cta-active: #d4d4d8;
+  --cta-fg: #09090b;
+  --cta-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 1px 2px rgba(0, 0, 0, 0.55),
+    0 4px 12px rgba(0, 0, 0, 0.32);
+
+  /* Precision Cold Signal Accent (Focus rings, running pulse, quiet links) */
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-active: #0ea5e9;
+  --accent-soft: rgba(56, 189, 248, 0.11);
+  --accent-soft-hover: rgba(56, 189, 248, 0.18);
+  --accent-border: rgba(56, 189, 248, 0.28);
+  --accent-ring: rgba(56, 189, 248, 0.35);
+
+  --state-success: #4ade80;
+  --state-success-dot: #22c55e;
+  --state-success-bg: rgba(34, 197, 94, 0.11);
+  --state-success-border: rgba(34, 197, 94, 0.28);
+
+  --state-warning: #fbbf24;
+  --state-warning-dot: #f59e0b;
+  --state-warning-bg: rgba(245, 158, 11, 0.11);
+  --state-warning-border: rgba(245, 158, 11, 0.28);
+
+  --state-danger: #f87171;
+  --state-danger-dot: #ef4444;
+  --state-danger-bg: rgba(239, 68, 68, 0.12);
+  --state-danger-border: rgba(239, 68, 68, 0.30);
+
+  --state-info: #7dd3fc;
+  --state-info-dot: #38bdf8;
+  --state-info-bg: rgba(56, 189, 248, 0.11);
+  --state-info-border: rgba(56, 189, 248, 0.28);
+
+  --state-neutral: #a1a1aa;
+  --state-neutral-dot: #71717a;
+  --state-neutral-bg: rgba(255, 255, 255, 0.06);
+  --state-neutral-border: rgba(255, 255, 255, 0.12);
+
+  /* Layer 0 · Transparent Outer Shell exposing native dark NSGlassEffectView */
+  --window-shell-tint: transparent;
+
+  /* Layer 1 · Smoked Crystal Liquid Glass Sidebar (high contrast even over white wallpapers) */
+  --glass-sidebar-bg: linear-gradient(
+    180deg,
+    rgba(18, 18, 23, 0.80) 0%,
+    rgba(11, 11, 15, 0.75) 54%,
+    rgba(8, 8, 12, 0.80) 100%
+  );
+  --glass-sidebar-border: rgba(255, 255, 255, 0.14);
+  --glass-sidebar-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    0 14px 36px rgba(0, 0, 0, 0.54),
+    0 1px 2px rgba(0, 0, 0, 0.42);
+  --sidebar-text: rgba(250, 250, 250, 0.88);
+  --sidebar-text-muted: rgba(250, 250, 250, 0.68);
+  --sidebar-item-hover: rgba(255, 255, 255, 0.08);
+  --sidebar-item-active-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  --sidebar-item-active-border: rgba(255, 255, 255, 0.18);
+  --sidebar-item-active-rim: rgba(255, 255, 255, 0.28);
+  --sidebar-item-active-fg: #ffffff;
+
+  /* Layer 2 · True Obsidian Architectural Canvas */
+  --canvas-bg: rgba(9, 9, 11, 0.93);
+  --canvas-surface: #09090b;
+  --canvas-surface-elevated: #111114;
+  --canvas-surface-grouped: #0d0d10;
+  --canvas-surface-subtle: #16161b;
+  --canvas-row-hover: rgba(255, 255, 255, 0.038);
+  --canvas-row-selected: rgba(255, 255, 255, 0.075);
+  --canvas-border: rgba(255, 255, 255, 0.105);
+  --canvas-hairline: rgba(255, 255, 255, 0.085);
+  --canvas-hairline-strong: rgba(255, 255, 255, 0.16);
+  --canvas-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 14px 40px rgba(0, 0, 0, 0.50);
+  --toolbar-glass-bg: rgba(9, 9, 11, 0.78);
+  --canvas-scroll-fade: linear-gradient(180deg, #09090b 0%, rgba(9, 9, 11, 0) 100%);
+
+  /* Owner Message Bubble (Luminous Smoked Glass Ink) */
+  --owner-bubble-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  --owner-bubble-fg: #fafafa;
+  --owner-bubble-border: rgba(255, 255, 255, 0.18);
+  --owner-bubble-quote-bg: rgba(0, 0, 0, 0.28);
+
+  /* Layer 3 · Floating Smoked Optical Crystal Controls */
+  --glass-control-bg: linear-gradient(
+    180deg,
+    rgba(36, 36, 44, 0.68) 0%,
+    rgba(20, 20, 25, 0.62) 100%
+  );
+  --glass-control-bg-hover: rgba(46, 46, 56, 0.84);
+  --glass-control-bg-active: rgba(58, 58, 68, 0.90);
+  --glass-control-border: rgba(255, 255, 255, 0.15);
+  --glass-control-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 20px rgba(0, 0, 0, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+
+  --glass-popover-bg: linear-gradient(
+    180deg,
+    rgba(24, 24, 30, 0.88) 0%,
+    rgba(14, 14, 18, 0.90) 100%
+  );
+  --glass-popover-border: rgba(255, 255, 255, 0.15);
+  --glass-popover-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 24px 60px rgba(0, 0, 0, 0.68),
+    0 6px 16px rgba(0, 0, 0, 0.42);
+
+  --glass-sheet-bg: linear-gradient(
+    180deg,
+    rgba(20, 20, 25, 0.90) 0%,
+    rgba(12, 12, 16, 0.92) 100%
+  );
+  --glass-sheet-border: rgba(255, 255, 255, 0.15);
+  --glass-sheet-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 32px 76px rgba(0, 0, 0, 0.72),
+    0 8px 20px rgba(0, 0, 0, 0.44);
+
+  --glass-floating-bar-bg: linear-gradient(
+    180deg,
+    rgba(30, 30, 37, 0.78) 0%,
+    rgba(16, 16, 21, 0.74) 100%
+  );
+  --glass-floating-bar-border: rgba(255, 255, 255, 0.17);
+  --glass-floating-bar-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
+    0 16px 40px rgba(0, 0, 0, 0.62),
+    0 2px 8px rgba(0, 0, 0, 0.38);
+
+  --modal-scrim: rgba(0, 0, 0, 0.62);
+  --segmented-track: rgba(255, 255, 255, 0.06);
+  --segmented-border: rgba(255, 255, 255, 0.08);
+  --segmented-thumb: rgba(255, 255, 255, 0.14);
+  --segmented-thumb-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    0 1px 3px rgba(0, 0, 0, 0.40);
+  --input-bg: rgba(16, 16, 20, 0.94);
+  --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+  --kbd-bg: rgba(255, 255, 255, 0.06);
+  --kbd-border: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.36);
+}
+
+/* ----------------------------------------------------------------------------
+ * Reduced Transparency Accessibility Mode (High-Contrast Solid Surfaces)
+ * ---------------------------------------------------------------------------- */
+
+[data-reduced-transparency='true'] {
+  --window-shell-tint: #eceef2;
+  --glass-sidebar-bg: #f4f4f6;
+  --glass-sidebar-border: rgba(9, 9, 11, 0.16);
+  --canvas-bg: #ffffff;
+  --toolbar-glass-bg: #ffffff;
+  --glass-control-bg: #ffffff;
+  --glass-control-bg-hover: #f4f4f5;
+  --glass-control-border: rgba(9, 9, 11, 0.18);
+  --glass-popover-bg: #ffffff;
+  --glass-sheet-bg: #ffffff;
+  --glass-floating-bar-bg: #ffffff;
+  --modal-scrim: rgba(9, 9, 11, 0.52);
+}
+
+[data-theme='dark'][data-reduced-transparency='true'] {
+  --window-shell-tint: #050507;
+  --glass-sidebar-bg: #111114;
+  --glass-sidebar-border: rgba(255, 255, 255, 0.20);
+  --canvas-bg: #09090b;
+  --toolbar-glass-bg: #09090b;
+  --glass-control-bg: #18181d;
+  --glass-control-bg-hover: #222228;
+  --glass-control-border: rgba(255, 255, 255, 0.22);
+  --glass-popover-bg: #141418;
+  --glass-sheet-bg: #121216;
+  --glass-floating-bar-bg: #18181d;
+  --modal-scrim: rgba(0, 0, 0, 0.78);
+}

@@ -1,4 +1,4 @@
-export const limits = { content: 2000, contentBytes: 8192, keywords: 24, keyword: 80, sources: 8, source: 256, query: 256, cues: 64, page: 5, maxPage: 20, candidates: 50, batch: 20, recall: 20, recallBytes: 24 * 1024, resident: 10, residentBytes: 4096, residentFullBytes: 8192, frameBytes: 65536, preview: 160 };
+export const limits = { content: 2000, contentBytes: 8192, reason: 512, keywords: 24, keyword: 80, sources: 8, source: 256, query: 256, cues: 64, page: 5, maxPage: 20, candidates: 50, batch: 20, recall: 20, recallBytes: 24 * 1024, resident: 10, residentBytes: 4096, residentFullBytes: 8192, frameBytes: 65536, preview: 160 };
 export class MemoryError extends Error {
     code;
     constructor(code, message) {
@@ -59,17 +59,18 @@ function keywords(value) {
     });
 }
 export function inputMemory(value) {
-    const o = object(value, ['content', 'keywords', 'occurredAt', 'sources']);
-    return { content: content(o.content), keywords: keywords(o.keywords),
+    const o = object(value, ['content', 'reason', 'keywords', 'occurredAt', 'sources']);
+    return { content: content(o.content), reason: text(o.reason, limits.reason), keywords: keywords(o.keywords),
         ...(o.occurredAt === undefined ? {} : { occurredAt: timestamp(o.occurredAt) }),
         ...(o.sources === undefined ? {} : { sources: strings(o.sources, limits.sources, limits.source, false) }) };
 }
 export function inputPatch(value) {
-    const o = object(value, ['content', 'keywords', 'occurredAt', 'sources']);
+    const o = object(value, ['content', 'reason', 'keywords', 'occurredAt', 'sources']);
     if (!Object.keys(o).length)
         invalid('Provide at least one field to update.');
     return {
         ...(o.content === undefined ? {} : { content: content(o.content) }),
+        ...(o.reason === undefined ? {} : { reason: text(o.reason, limits.reason) }),
         ...(o.keywords === undefined ? {} : { keywords: keywords(o.keywords) }),
         ...(o.occurredAt === undefined ? {} : { occurredAt: o.occurredAt === null ? null : timestamp(o.occurredAt) }),
         ...(o.sources === undefined ? {} : { sources: o.sources === null ? null : strings(o.sources, limits.sources, limits.source, false) })

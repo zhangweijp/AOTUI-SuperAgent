@@ -1,0 +1,11 @@
+{
+  "app_name": "office",
+  "description": "All-in-One Agent-first Office Business Suite (Organization, DM, Task) for AOTUI Super Agent",
+  "whatItIs": "Company workspace unifying organization directory, direct messages, two-level task delegation, review, cancellation cleanup, and human delivery.",
+  "whenToUse": "Check actionable conversations and tasks on Home, coordinate with teammates via DM, delegate/submit/review/cancel tasks, or maintain authorized profiles and department overviews.",
+  "version": "0.1.0",
+  "entry": {
+    "main": "dist/entry.js",
+    "types": "dist/entry.d.ts"
+  }
+}

@@ -1,0 +1,227 @@
+@import 'tailwindcss';
+@import './fonts.css';
+@import './tokens.css';
+@import './themes.css';
+@import './materials.css';
+
+/* ============================================================================
+ * Base Reset & Surface Craft
+ * ============================================================================ */
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.5;
+  caret-color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
+::selection {
+  background: var(--accent-soft-hover);
+  color: var(--text-primary);
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2.5px var(--accent-ring);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Electron macOS Draggable Titlebar Regions */
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Refined Thin Scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Safe Markdown Prose */
+.safe-markdown {
+  font-size: 13.5px;
+  line-height: 1.62;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.safe-markdown p {
+  margin: 0 0 0.55em;
+}
+
+.safe-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.safe-markdown h3,
+.safe-markdown h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  margin: 0.75em 0 0.35em;
+  letter-spacing: -0.015em;
+}
+
+.safe-markdown ul,
+.safe-markdown ol {
+  margin: 0.35em 0 0.6em;
+  padding-left: 1.25em;
+}
+
+.safe-markdown ul {
+  list-style: disc;
+}
+
+.safe-markdown ol {
+  list-style: decimal;
+}
+
+.safe-markdown li + li {
+  margin-top: 0.22em;
+}
+
+.safe-markdown code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--state-neutral-bg);
+  border: 1px solid var(--canvas-hairline);
+  padding: 0.08em 0.36em;
+  border-radius: 5px;
+}
+
+.safe-markdown pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--canvas-surface-grouped);
+  border: 1px solid var(--canvas-hairline);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  margin: 0.5em 0;
+}
+
+.safe-markdown pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.safe-markdown a {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--canvas-hairline-strong);
+  text-underline-offset: 3px;
+}
+
+.safe-markdown a:hover {
+  text-decoration-color: var(--text-primary);
+}
+
+.safe-markdown-table-wrap {
+  margin: 0.65em 0;
+  overflow-x: auto;
+  border: 1px solid var(--canvas-hairline);
+  border-radius: 8px;
+  background: var(--canvas-surface-elevated);
+}
+
+.safe-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-markdown th,
+.safe-markdown td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--canvas-hairline);
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.safe-markdown th {
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--canvas-surface-grouped);
+}
+
+.safe-markdown tr:last-child td {
+  border-bottom: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

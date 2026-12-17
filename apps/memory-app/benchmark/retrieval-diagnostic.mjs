@@ -24,9 +24,9 @@ try{
   let clock=Date.UTC(2026,11,7);
   repo=new MemoryRepository({spaceId:'amb-fixed-retrieval',dbPath:join(dir,'memory.sqlite')},()=>clock++);
   const gold=repo.transaction(()=>cases.map(([label,content,keywords,query])=>{
-    const ids=[repo.insert({content,keywords:keywords.split(' ')}).id];
+    const ids=[repo.insert({content,reason:'This is the independent search target.',keywords:keywords.split(' ')}).id];
     // A second known relevant atom, rather than automatically labeling every lexical match.
-    ids.push(repo.insert({content:'独立知识条目：'+label+'。适用于该事实已验证的情境。',keywords:[query.normalize('NFKC'),label]}).id);
+    ids.push(repo.insert({content:'独立知识条目：'+label+'。适用于该事实已验证的情境。',reason:'Compare a second independent record.',keywords:[query.normalize('NFKC'),label]}).id);
     return {label,query,ids};
   }));
   repo.transaction(()=>{
@@ -34,7 +34,7 @@ try{
       const [label,,,query]=cases[i%cases.length];
       const distractor=i%4===0?'非目标项目的历史草稿，未经验证，不属于已知目标事实。':'与目标无关的虚构测试文档编号 '+i;
       // Partial overlap deliberately introduces noise; these are curated irrelevant documents.
-      repo.insert({content:distractor,keywords:i%4===0?[query,'非目标草稿']:['杂项','fixture-'+i,label+' 附录']});
+      repo.insert({content:distractor,reason:'Check that unrelated records do not score as relevant.',keywords:i%4===0?[query,'非目标草稿']:['杂项','fixture-'+i,label+' 附录']});
     }
   });
   const results=gold.map(g=>{

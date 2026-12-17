@@ -8,4 +8,4 @@ Implementation follows the delivery plan:
 - IM02: platform-side Managed Driver and actual execution hooks are developed in the AOTUI Platform repository and consumed here only through published package versions.
 - IM03: integrate the real two-Agent generic runtime loop.
 
-No Host implementation is claimed by this scaffold. This package consumes the exact published AOTUI RC matrix pinned in the workspace lockfile.
+The packaged Electron app starts this Host through its bundled Node 24 launcher. The Host stores local identities, schedules employee sessions, journals model and tool execution, and exposes the authenticated loopback Human API. Run `pnpm --filter @aotui/super-agent-host test:run` for the Host tests. [Desktop setup and integration evidence](../docs/delivery/validation/desktop-c0.md)

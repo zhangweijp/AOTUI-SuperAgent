@@ -53,6 +53,12 @@ export declare const PublishedMemorySchema: {
             };
             readonly maxItems: 8;
         };
+        readonly reason: {
+            readonly type: 'string';
+            readonly minLength: 1;
+            readonly maxLength: 512;
+            readonly description: 'Why this memory is worth keeping for future work.';
+        };
     };
     readonly required: readonly ['id'];
     readonly additionalProperties: false;
@@ -113,6 +119,12 @@ export declare const PublishedMemoryListSchema: {
                     readonly maxLength: 256;
                 };
                 readonly maxItems: 8;
+            };
+            readonly reason: {
+                readonly type: 'string';
+                readonly minLength: 1;
+                readonly maxLength: 512;
+                readonly description: 'Why this memory is worth keeping for future work.';
             };
         };
         readonly required: readonly ['id'];
@@ -232,6 +244,12 @@ export declare const ReadSchema: {
                         };
                         readonly maxItems: 8;
                     };
+                    readonly reason: {
+                        readonly type: 'string';
+                        readonly minLength: 1;
+                        readonly maxLength: 512;
+                        readonly description: 'Why this memory is worth keeping for future work.';
+                    };
                 };
                 readonly required: readonly ['id'];
                 readonly additionalProperties: false;
@@ -254,6 +272,12 @@ export declare const WriteSchema: {
             readonly type: 'string';
             readonly minLength: 1;
             readonly maxLength: 2000;
+        };
+        readonly reason: {
+            readonly type: 'string';
+            readonly minLength: 1;
+            readonly maxLength: 512;
+            readonly description: 'Why this memory is worth keeping for future work.';
         };
         readonly keywords: {
             readonly type: 'array';
@@ -281,7 +305,7 @@ export declare const WriteSchema: {
             readonly maxItems: 8;
         };
     };
-    readonly required: readonly ['content', 'keywords'];
+    readonly required: readonly ['content', 'reason', 'keywords'];
     readonly additionalProperties: false;
 };
 export declare const UpdateSchema: {
@@ -342,6 +366,12 @@ export declare const UpdateSchema: {
                     };
                     readonly maxItems: 8;
                 };
+                readonly reason: {
+                    readonly type: 'string';
+                    readonly minLength: 1;
+                    readonly maxLength: 512;
+                    readonly description: 'Why this memory is worth keeping for future work.';
+                };
             };
             readonly required: readonly ['id'];
             readonly additionalProperties: false;
@@ -353,6 +383,12 @@ export declare const UpdateSchema: {
                     readonly type: 'string';
                     readonly minLength: 1;
                     readonly maxLength: 2000;
+                };
+                readonly reason: {
+                    readonly type: 'string';
+                    readonly minLength: 1;
+                    readonly maxLength: 512;
+                    readonly description: 'Why this memory is worth keeping for future work.';
                 };
                 readonly keywords: {
                     readonly type: 'array';
@@ -452,6 +488,12 @@ export declare const MemorySelectionSchema: {
                     };
                     readonly maxItems: 8;
                 };
+                readonly reason: {
+                    readonly type: 'string';
+                    readonly minLength: 1;
+                    readonly maxLength: 512;
+                    readonly description: 'Why this memory is worth keeping for future work.';
+                };
             };
             readonly required: readonly ['id'];
             readonly additionalProperties: false;
@@ -519,6 +561,12 @@ export declare const MemoriesSelectionSchema: {
                             readonly maxLength: 256;
                         };
                         readonly maxItems: 8;
+                    };
+                    readonly reason: {
+                        readonly type: 'string';
+                        readonly minLength: 1;
+                        readonly maxLength: 512;
+                        readonly description: 'Why this memory is worth keeping for future work.';
                     };
                 };
                 readonly required: readonly ['id'];
@@ -590,6 +638,12 @@ export declare const UnpinSchema: {
                             readonly maxLength: 256;
                         };
                         readonly maxItems: 8;
+                    };
+                    readonly reason: {
+                        readonly type: 'string';
+                        readonly minLength: 1;
+                        readonly maxLength: 512;
+                        readonly description: 'Why this memory is worth keeping for future work.';
                     };
                 };
                 readonly required: readonly ['id'];

@@ -19,7 +19,7 @@ The first Office product is one All-in-One Agent-first App. Host owns generic Ag
 
 Requirements: Node.js 24.24.0 (Node 24 LTS), pnpm 10.15.1. Run corepack enable, then corepack prepare pnpm@10.15.1 --activate, then pnpm install and pnpm check.
 
-The root workspace pins the five published AOTUI packages, and applies the published Agent Driver TypeScript 7 provider-utils patch from patches/. The patch is versioned in this repository and recorded in the lockfile.
+The workspace pins the five published AOTUI packages in the package manifests and `pnpm-lock.yaml`.
 
 ## Memory App
 
@@ -31,8 +31,8 @@ Run pnpm --filter @aotui/system-memory build and pnpm --filter @aotui/system-mem
 
 ## Design and implementation
 
-Start at docs/index.md. H01–H06 and A00–A06 are the product design authorities. P01 is mirrored here as a frozen reference; the authoritative platform copy remains in the AOTUI Platform repository.
+Local product design notes live in the ignored `docs/` directory. The platform contracts are maintained in the AOTUI Platform repository.
 
 ## Status
 
-The public GitHub repository is initialized. Platform package publication and Registry consumer verification are complete. The Host, Office C0 and three-Agent system are not yet implemented; follow the IM00–IM09 plan and its evidence gates.
+The Electron app starts a bundled Node 24 Host and an Office workspace with three employees. Build with `pnpm run package:mac`.

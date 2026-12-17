@@ -1,3 +1,4 @@
+import { fail, limits } from '../model.js';
 export const HOME_BODY = `# Memory - Application Instruction
 
 > Remember what improves future decisions.  
@@ -11,9 +12,9 @@ Persistent knowledge for future tasks, with selective recall and resident knowle
 ## How to use
 
 - **Recall:** Use MemoryHome search when previous knowledge, experience or decisions could help. Review SearchResults. If the visible information is sufficient for an answer, use it directly; otherwise use SearchResults read on the relevant candidates to open RecalledMemories. Read content by default; request full metadata only when needed.
-- **Write:** Create reusable knowledge in MemoryHome when the user asks you to remember something or you learn something worth retaining. Search for related knowledge if duplication or conflict is likely.
-- **Update:** To correct or enrich stored knowledge, search for the existing memory, then read the selected candidate to bring it into RecalledMemories. Its update tool becomes available there. If the memory is already in RecalledMemories or ResidentMemories, update it directly in that View. Do not create a duplicate merely because update is not available in SearchResults.
-- **Forget:** Only when permanent deletion is intended and authorized. For a record, recall the target if needed and use forget in its RecalledMemories or ResidentMemories View. This deletes only that record, not copies of its knowledge elsewhere. If the user authorizes forgetting knowledge, search related records (including keywords and aliases), inspect their full details as needed, forget only authorized target records and update remaining records to remove only the authorized knowledge from content, keywords and sources. Preserve unrelated facts and record identities; update mixed records rather than delete unrelated knowledge. Verify affected records and search again. Search is bounded and sources are not indexed, so an empty search alone does not prove complete removal. Report remaining uncertainty without repeating the forgotten knowledge. Do not widen a record-only request to other records without authorization. This memory space does not include independent conversation history.
+- **Write:** Create reusable knowledge in MemoryHome when the user asks you to remember something or you learn something worth retaining. Include a brief reason why it will help future work. Search for related knowledge if duplication or conflict is likely.
+- **Update:** To correct or enrich stored knowledge, search for the existing memory, then read the selected candidate to bring it into RecalledMemories. Use the editable block for a visible body and update for metadata or a combined change. Do not create a duplicate merely because update is not available in SearchResults.
+- **Forget:** Only when permanent deletion is intended and authorized. For a record, recall the target if needed and use forget in its RecalledMemories or ResidentMemories View. This deletes only that record, not copies of its knowledge elsewhere. If the user authorizes forgetting knowledge, search related records (including keywords and aliases), inspect their full details as needed, forget only authorized target records and update remaining records to remove only the authorized knowledge from content, reason, keywords and sources. Preserve unrelated facts and record identities; update mixed records rather than delete unrelated knowledge. Verify affected records and search again. Search is bounded and sources and reasons are not indexed, so an empty search alone does not prove complete removal. Report remaining uncertainty without repeating the forgotten knowledge. Do not widen a record-only request to other records without authorization. This memory space does not include independent conversation history.
 - **Manage attention:** Pin recalled knowledge that deserves ongoing attention. Clear search results or use the host's page close action to close RecalledMemories when no longer needed for the current task (stored records are preserved). Unpin resident knowledge to return it to RecalledMemories by default (keepRecalled=true) so it stays visible, or set keepRecalled=false to drop it from active context immediately. These actions do not delete stored knowledge.
 
 Inspect the resulting visible View after a change. A successful receipt plus sufficient current evidence is enough to proceed or finish; do not repeat a read or search without a new information need. If an outcome is uncertain, inspect current state before retrying.
@@ -25,7 +26,7 @@ Inspect the resulting visible View after a change. A successful receipt plus suf
 | MemoryHome | Search stored knowledge; write new memories. |
 | SearchResults | Current candidates. read recalls selected memories; load_more discovers more; clear dismisses results. |
 | RecalledMemories | Knowledge selected for current work. update, pin, forget; read adjusts disclosure depth; close this View via the host's page close action to release all recalled memories without deleting them. |
-| ResidentMemories | Knowledge retained for ongoing work. update, unpin (defaults to moving back to Recall; keepRecalled=false drops from active context), forget; read adjusts disclosure depth. |
+| ResidentMemories | Manage resident knowledge using up to three keywords and current selections. The full bodies are in read-only Resident static context. Use read(full) for explicit temporary disclosure of the selected record and its metadata; update, unpin and forget use this View's current selections. |
 
 ## Memory Strategy
 
@@ -53,6 +54,8 @@ export function publishedMemories(entries) {
         if ('preview' in m) {
             return { id: m.id, preview: m.preview, ...(m.relevantTime?.value === undefined ? {} : { [m.relevantTime.field]: m.relevantTime.value }) };
         }
+        if (m.summaryKeywords)
+            return { id: m.id, keywords: m.summaryKeywords };
         return { id: m.id, content: m.content, ...(m.occurredAt === undefined ? {} : { occurredAt: m.occurredAt }), ...(m.metadata ?? {}) };
     });
 }
@@ -76,8 +79,21 @@ const itemLabel = (i) => 'Memory ' + (i + 1);
 export function searchTitle(vm) {
     return vm.options.query ? 'Search results of ' + vm.options.query : 'Search results';
 }
-function active(m, link) {
-    const fields = ['## ' + link, block(m.content)];
+export function residentStatic(snapshotRevision, entries) {
+    if (entries.length > limits.resident || Buffer.byteLength(JSON.stringify(entries)) > limits.residentBytes)
+        fail('MEMORY_CAPACITY', 'Resident capacity exceeded; unpin a memory or shorten its content.');
+    const content = entries.length ? ['# Resident memories', ...entries.map((m, i) => [
+            '## ' + itemLabel(i), block(m.content), ...(m.occurredAt === undefined ? [] : ['- **Occurred:** ' + iso(m.occurredAt)])
+        ].join('\n\n'))].join('\n\n') : '';
+    const snapshot = { snapshotRevision, entries: entries.length ? [{ key: 'resident', version: snapshotRevision, content }] : [] };
+    if (Buffer.byteLength(JSON.stringify(snapshot)) > 32 * 1024)
+        fail('MEMORY_CAPACITY', 'Resident static context exceeds 32 KiB; unpin a memory or shorten its content.');
+    return snapshot;
+}
+function active(m, link, content) {
+    if (m.summaryKeywords)
+        return ['## ' + link, '- **Keywords:** ' + m.summaryKeywords.map(literal).join(', ')];
+    const fields = ['## ' + link, content(m)];
     if (m.occurredAt !== undefined)
         fields.push('- **Occurred:** ' + iso(m.occurredAt));
     if (m.metadata) {
@@ -85,14 +101,18 @@ function active(m, link) {
             '- **Keywords:** ' + m.metadata.keywords.map(literal).join(', '),
             '- **Created:** ' + iso(m.metadata.createdAt),
             '- **Updated:** ' + iso(m.metadata.updatedAt),
-            '- **Sources:** ' + (m.metadata.sources?.map(literal).join(', ') || 'Not supplied')
+            '- **Sources:** ' + (m.metadata.sources?.map(literal).join(', ') || 'Not supplied'),
+            ...(m.metadata.reason === undefined ? [] : ['- **Reason:** ' + literal(m.metadata.reason)])
         ].join('\n'));
     }
-    return fields.join('\n\n');
+    return fields;
+}
+export function renderEditableCollection(area, entries, link, content) {
+    const header = '# ' + link(area === 'resident' ? 'Resident Memories' : 'Recalled Memories');
+    return [header, ...entries.flatMap((m, i) => active(m, link(itemLabel(i), i), content))];
 }
 export function renderCollection(area, entries, link) {
-    const header = '# ' + link(area === 'resident' ? 'Resident Memories' : 'Recalled Memories');
-    return [header, ...entries.map((m, i) => active(m, link(itemLabel(i), i)))].join('\n\n');
+    return renderEditableCollection(area, entries, link, memory => block(memory.content)).join('\n\n');
 }
 export function renderSearch(vm, link) {
     const o = vm.options;
@@ -127,5 +147,5 @@ export function measureProjection(s) {
     if (s.search)
         views.push({ id: 'search', key: s.search.evidence.generation, body: renderSearch(s.search, link('results')), refs: { results: publishedMemories(s.search.entries) }, context: s.search.evidence });
     // Local payload estimate, not Core/Host admission.
-    return Buffer.byteLength(JSON.stringify(views)) + 2048;
+    return Buffer.byteLength(JSON.stringify({ views, vstatic: s.vstatic })) + 2048;
 }
