@@ -1,10 +1,11 @@
 import React, { useRef } from 'react';
 import { AgentFace } from '../status/AgentFace';
 import type { AgentActivitySummary } from '../../contracts/api';
-import { describeBlockingReason, describeHostStatus } from '../../contracts/status-mapping';
+import { deriveAgentPanelStatus } from '../../contracts/status-mapping';
 import { isChiefFloatingVisible, useUiStore } from '../../stores/ui-preferences';
 import { GlassSurface } from '../glass';
-import { getToneDotColor } from '../status/StatusBadges';
+import { useTranslation } from '../../i18n/react';
+import { AgentStatusMark } from '../status/StatusBadges';
 import { ChiefConversationPanel } from './ChiefConversationPanel';
 
 interface ChiefFloatingSystemProps {
@@ -30,6 +31,7 @@ export const ChiefFloatingSystem: React.FC<ChiefFloatingSystemProps> = ({
   tenantId,
   chiefActivity,
 }) => {
+  const { t } = useTranslation('chief');
   const activeTab = useUiStore((s) => s.activeTab);
   const floatingMode = useUiStore((s) => s.chiefFloatingMode);
   const pinned = useUiStore((s) => s.chiefPanelPinned);
@@ -54,13 +56,7 @@ export const ChiefFloatingSystem: React.FC<ChiefFloatingSystemProps> = ({
     return null;
   }
 
-  const blocking = chiefActivity?.blockingReason ?? 'none';
-  const dotColor =
-    blocking !== 'none'
-      ? getToneDotColor(describeBlockingReason(blocking, chiefActivity?.blockingDetail).tone)
-      : chiefActivity
-        ? getToneDotColor(describeHostStatus(chiefActivity.hostStatus).tone)
-        : 'var(--state-neutral-dot)';
+  const status = deriveAgentPanelStatus(chiefActivity);
 
   const handlePillPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
@@ -165,20 +161,24 @@ export const ChiefFloatingSystem: React.FC<ChiefFloatingSystemProps> = ({
                 setFloatingMode('panel');
               }
             }}
-            aria-label="打开 Chief 悬浮对话窗（可拖动位置）"
-            title="与 Chief 对话（点击展开，按住拖动）"
+            aria-label={[t('panel.floatingAria'), status.label].join(' · ')}
+            title={t('panel.floatingTitle')}
             className="flex h-[40px] items-center gap-1 rounded-full px-1 text-[12.5px] font-medium cursor-grab active:cursor-grabbing select-none"
             style={{ color: 'var(--text-primary)' }}
           >
             <span
               className="relative flex h-9 w-9 items-center justify-center"
             >
-              <AgentFace role="chief" size={34} />
-              <span
-                aria-hidden="true"
-                className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--canvas-surface)]"
-                style={{ backgroundColor: dotColor }}
+              <AgentFace
+                tenantId={tenantId}
+                role="chief"
+                employeeId={chiefActivity?.employeeId}
+                activity={chiefActivity}
+                size={34}
               />
+              {chiefActivity && <span className="absolute -right-0.5 -top-0.5 inline-flex rounded-full bg-[var(--canvas-surface)] p-px">
+                <AgentStatusMark status={status} />
+              </span>}
             </span>
           </button>
         </GlassSurface>

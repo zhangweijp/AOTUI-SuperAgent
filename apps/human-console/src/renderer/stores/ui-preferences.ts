@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { ThemePreference } from '../../shared/bridge';
+import type { LocalePreference, ThemePreference } from '../../shared/bridge';
+import { isLocalePreference } from '../../shared/i18n/locales';
 import type { SendChiefMessageInput } from '../contracts/api';
 import { isStaffingPositionBrief, type AddExecutorInput, type CompanyKnowledgeReleaseInput, type ConfirmRouterHandoffInput, type CreateCompanyInput, type CreateDepartmentInput, type RestoreModelCutoverInput, type StageModelCutoverInput, type TransferExecutorInput } from '../contracts/api';
 
@@ -10,6 +11,8 @@ export type MainTab =
   | 'organization'
   | 'models'
   | 'governance';
+
+export type LauncherView = 'hub' | 'wizard' | 'workspace' | 'models';
 
 export type ChiefFloatingMode = 'orb' | 'panel';
 
@@ -87,32 +90,6 @@ function writeStoredString(key: string, value: string | null): boolean {
   } catch {
     return false;
   }
-}
-
-// Only saved profile IDs belong here. Never persist the editor's credential draft.
-const setupModelsKey = STORAGE_PREFIX + ':first-models';
-type SetupModels = { selected: string; planning: string; execution: string; split: boolean };
-
-export function readSetupModels(validIds: string[]): SetupModels {
-  const fallback = { selected: validIds[0] ?? '', planning: '', execution: '', split: false };
-  try {
-    const saved = JSON.parse(readStoredString(setupModelsKey) ?? 'null');
-    if (!validIds.includes(saved?.selected)) return fallback;
-    return {
-      selected: saved.selected,
-      planning: validIds.includes(saved.planning) ? saved.planning : '',
-      execution: validIds.includes(saved.execution) ? saved.execution : '',
-      split: saved.split === true,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-export function rememberSetupModels(choices: SetupModels | null) {
-  writeStoredString(setupModelsKey, choices ? JSON.stringify({
-    selected: choices.selected, planning: choices.planning, execution: choices.execution, split: choices.split,
-  }) : null);
 }
 
 type ModelCutoverScope = { tenantId: string; employeeId: string; agentId: string };
@@ -316,6 +293,7 @@ const storedProvisioningDraft: PendingProvisioningDraft | null = (() => {
 export interface UiState {
   // 主题与外观
   themePreference: ThemePreference;
+  localePreference: LocalePreference;
   // 当前租户与切户代际令牌（防慢响应跨租户覆盖）
   activeTenantId: string | null;
   tenantSwitchGeneration: number;
@@ -327,6 +305,8 @@ export interface UiState {
   chiefPanelPinned: boolean;
   chiefOrbPos: FloatingPosition;
   chiefPanelPos: FloatingPosition;
+  chiefDraftFiles: Record<string, File[] | undefined>;
+  setChiefFiles: (tenantId: string, files: File[]) => void;
   chiefDraftTextByTenant: Record<string, string>;
   chiefSends: Record<string, { input: SendChiefMessageInput; error?: string } | undefined>;
   repairProfileId: string | null;
@@ -336,13 +316,17 @@ export interface UiState {
   selectedEmployeeId: string | null;
   // 按 tenantId 隔离的本地 Pin 缓存
   pinnedConversationsByTenant: Record<string, string[]>;
-  // 手动新建弹窗与未完成的初始化草稿（绝不存 apiKey）
-  createCompanyModalOpen: boolean;
+  // 未完成的创建与招聘草稿（绝不存 apiKey）
   pendingProvisioningDraft: PendingProvisioningDraft | null;
   pendingStaffingDraft: PendingStaffingDraft | null;
+  // 前置伙伴画廊与三步创建向导视图状态
+  launcherView: LauncherView | null;
+  launcherReturnView: 'hub' | 'wizard';
+  directWhenSingle: boolean;
 
   // Actions
   setThemePreference: (theme: ThemePreference) => void;
+  setLocalePreference: (locale: LocalePreference) => void;
   setActiveTab: (tab: MainTab) => void;
   setGovernanceSubTab: (sub: 'host' | 'watchdog') => void;
   switchTenant: (nextTenantId: string | null) => number;
@@ -359,9 +343,13 @@ export interface UiState {
   selectEmployee: (employeeId: string | null) => void;
   togglePinConversation: (tenantId: string, conversationId: string) => void;
   loadPinsForTenant: (tenantId: string) => void;
-  setCreateCompanyModalOpen: (open: boolean) => void;
   setPendingProvisioningDraft: (draft: PendingProvisioningDraft | null) => void;
   setPendingStaffingDraft: (draft: PendingStaffingDraft | null) => boolean;
+  setLauncherView: (view: LauncherView | null) => void;
+  openLauncherHub: () => void;
+  openLauncherWizard: () => void;
+  openLauncherModels: (returnTo: 'hub' | 'wizard') => void;
+  setDirectWhenSingle: (value: boolean) => void;
 }
 
 /**
@@ -375,6 +363,10 @@ export function isChiefFloatingVisible(activeTab: MainTab): boolean {
 export const useUiStore = create<UiState>((set, get) => ({
   themePreference:
     (readStoredString(`${STORAGE_PREFIX}:theme`) as ThemePreference | null) ?? 'system',
+  localePreference: (() => {
+    const raw = readStoredString(`${STORAGE_PREFIX}:locale`);
+    return isLocalePreference(raw) ? raw : 'system';
+  })(),
   activeTenantId: readStoredString(`${STORAGE_PREFIX}:active-tenant`),
   tenantSwitchGeneration: 1,
   activeTab: 'chief',
@@ -384,19 +376,30 @@ export const useUiStore = create<UiState>((set, get) => ({
   chiefOrbPos: { x: 22, y: 18 },
   chiefPanelPos: { x: 22, y: 18 },
   chiefDraftTextByTenant: {},
+  chiefDraftFiles: {},
+  setChiefFiles: (tenantId, files) => set(state => ({
+    chiefDraftFiles: { ...state.chiefDraftFiles, [tenantId]: files.length ? files : undefined },
+  })),
   chiefSends: {},
   repairProfileId: null,
   selectedTaskId: null,
   selectedConversationId: null,
   selectedEmployeeId: null,
   pinnedConversationsByTenant: {},
-  createCompanyModalOpen: Boolean(storedProvisioningDraft && !storedProvisioningDraft.initialSetup),
   pendingProvisioningDraft: storedProvisioningDraft,
   pendingStaffingDraft: readStaffingDraft('executor') ?? readStaffingDraft('department'),
+  launcherView: storedProvisioningDraft ? 'wizard' : null,
+  launcherReturnView: 'hub',
+  directWhenSingle: readStoredString(`${STORAGE_PREFIX}:launcher-direct-when-single`) === 'true',
 
   setThemePreference: (theme) => {
     writeStoredString(`${STORAGE_PREFIX}:theme`, theme);
     set({ themePreference: theme });
+  },
+
+  setLocalePreference: (locale) => {
+    writeStoredString(`${STORAGE_PREFIX}:locale`, locale);
+    set({ localePreference: locale });
   },
 
   setActiveTab: (tab) => {
@@ -465,7 +468,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     const prior = state.chiefSends[tenantId];
     if (prior && !prior.error) return null;
     const intent = prior && prior.input.content === input.content &&
-      prior.input.quotedContext === input.quotedContext ? prior.input : input;
+      prior.input.files === input.files && prior.input.quotedContext === input.quotedContext ? prior.input : input;
     set({ chiefSends: { ...state.chiefSends, [tenantId]: { input: intent } } });
     return intent;
   },
@@ -474,10 +477,13 @@ export const useUiStore = create<UiState>((set, get) => ({
     const state = get();
     const send = state.chiefSends[tenantId];
     if (!send || send.input.operationKey !== operationKey) return;
-    const sameDraft = state.chiefDraftTextByTenant[tenantId]?.trim() === send.input.content &&
+    const sameDraft = (state.chiefDraftTextByTenant[tenantId]?.trim() ?? '') === send.input.content &&
       !send.input.quotedContext;
     set({
       chiefSends: { ...state.chiefSends, [tenantId]: error ? { input: send.input, error } : undefined },
+      ...(!error && send.input.files && state.chiefDraftFiles[tenantId] === send.input.files && {
+        chiefDraftFiles: { ...state.chiefDraftFiles, [tenantId]: undefined },
+      }),
       ...(!error && sameDraft && {
         chiefDraftTextByTenant: { ...state.chiefDraftTextByTenant, [tenantId]: '' },
       }),
@@ -518,8 +524,6 @@ export const useUiStore = create<UiState>((set, get) => ({
     }));
   },
 
-  setCreateCompanyModalOpen: (open) => set({ createCompanyModalOpen: open }),
-
   setPendingStaffingDraft: (draft) => {
     const prior = get().pendingStaffingDraft;
     if (draft && (prior || draft.positionBrief !== undefined && !isStaffingPositionBrief(draft.positionBrief) ||
@@ -546,6 +550,19 @@ export const useUiStore = create<UiState>((set, get) => ({
       `${STORAGE_PREFIX}:pending-provisioning`,
       draft ? JSON.stringify(draft) : null,
     );
-    set({ pendingProvisioningDraft: draft, ...(draft && { createCompanyModalOpen: !draft.initialSetup }) });
+    set({ pendingProvisioningDraft: draft });
+  },
+
+  setLauncherView: (view) => set({ launcherView: view }),
+
+  openLauncherHub: () => set({ launcherView: 'hub', selectedTaskId: null }),
+
+  openLauncherWizard: () => set({ launcherView: 'wizard', selectedTaskId: null }),
+
+  openLauncherModels: (returnTo) => set({ launcherView: 'models', launcherReturnView: returnTo }),
+
+  setDirectWhenSingle: (value) => {
+    writeStoredString(`${STORAGE_PREFIX}:launcher-direct-when-single`, value ? 'true' : 'false');
+    set({ directWhenSingle: value });
   },
 }));

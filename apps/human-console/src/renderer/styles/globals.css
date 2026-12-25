@@ -71,12 +71,34 @@ a:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 
-/* Electron macOS Draggable Titlebar Regions */
+/* One native drag band crosses the outer inset, pane gaps and all column tops.
+   Paint it before the controls so their no-drag rectangles take precedence. */
+.tahoe-window-shell[data-mac=true]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--window-inset) + 48px);
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+
+/* Taller toolbars extend the band down to their own bottom edge. */
 .titlebar-drag {
   -webkit-app-region: drag;
 }
 
+.tahoe-window-shell :where(
+  button, a[href], input, textarea, select, label, summary, [contenteditable=true],
+  [role=button], [role=tablist], [role=menu], [role=dialog], dialog,
+  .glass-popover, .glass-sheet, .audit-excerpt
+),
 .titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* The backdrop must receive clicks even over a toolbar underneath. */
+body:has(dialog[open], [role=dialog][aria-modal=true]:not([hidden])) .tahoe-window-shell::before,
+body:has(dialog[open], [role=dialog][aria-modal=true]:not([hidden])) .titlebar-drag {
   -webkit-app-region: no-drag;
 }
 

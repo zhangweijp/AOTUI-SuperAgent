@@ -7,6 +7,7 @@ import type {
   TransferEmployeePositionResult,
   TransferEvidence,
 } from '../../contracts/api';
+import { tNs } from '../../i18n';
 
 export const TRANSFER_DECISION_REASON_MAX_BYTES = 4096;
 
@@ -138,37 +139,37 @@ export function classifyTransferScope(
   targetPositionId: string,
 ): TransferScopeClassification {
   if (!employee.active) {
-    return { eligible: false, reason: '非在职员工不能办理调岗。' };
+    return { eligible: false, reason: tNs('organization', 'positionTransferPlan.inactiveEmployee') };
   }
 
   const sourcePosition = positions.find(pos => pos.positionId === employee.positionId);
   if (!sourcePosition) {
-    return { eligible: false, reason: '未找到员工当前所属岗位，请刷新组织信息。' };
+    return { eligible: false, reason: tNs('organization', 'positionTransferPlan.sourceMissing') };
   }
   if (sourcePosition.active) {
     const activeOccupants = employees.filter(
       row => row.active && row.positionId === sourcePosition.positionId,
     );
     if (activeOccupants.length <= 1) {
-      return { eligible: false, reason: '原岗位仍生效且仅剩一名任职者，不能留下空岗。' };
+      return { eligible: false, reason: tNs('organization', 'positionTransferPlan.lastOccupant') };
     }
   }
 
   if (!targetPositionId) {
-    return { eligible: false, reason: '请选择目标岗位。' };
+    return { eligible: false, reason: tNs('organization', 'positionTransferPlan.selectTarget') };
   }
   if (targetPositionId === employee.positionId) {
-    return { eligible: false, reason: '目标岗位与当前岗位相同。' };
+    return { eligible: false, reason: tNs('organization', 'positionTransferPlan.samePosition') };
   }
   const targetPosition = positions.find(pos => pos.positionId === targetPositionId);
   if (!targetPosition || !targetPosition.active) {
-    return { eligible: false, reason: '所选目标岗位不可用或已停用。' };
+    return { eligible: false, reason: tNs('organization', 'positionTransferPlan.targetUnavailable') };
   }
 
   const sourceUnit = units.find(unit => unit.unitId === sourcePosition.unitId && unit.active);
   const targetUnit = units.find(unit => unit.unitId === targetPosition.unitId && unit.active);
   if (!sourceUnit || !targetUnit) {
-    return { eligible: false, reason: '调出或调入单元不可用，请刷新组织结构。' };
+    return { eligible: false, reason: tNs('organization', 'positionTransferPlan.unitUnavailable') };
   }
 
   const sourceHeadId = effectiveUnitHeadId(units, sourceUnit.unitId);
@@ -191,7 +192,7 @@ export function classifyTransferScope(
 
   const lcaUnit = findLowestCommonAncestorUnit(units, sourceUnit.unitId, targetUnit.unitId);
   if (!lcaUnit) {
-    return { eligible: false, reason: '未能在组织树中定位调出与调入单元的最近共同上级。' };
+    return { eligible: false, reason: tNs('organization', 'positionTransferPlan.lcaMissing') };
   }
   const lcaHeadId = effectiveUnitHeadId(units, lcaUnit.unitId);
   return {
@@ -286,10 +287,10 @@ export function isEligibleTransferEvidenceTask(
 function validTransferDecisionReason(reason: string): { valid: true; trimmed: string } | { valid: false; error: string } {
   const trimmed = reason.trim();
   if (!trimmed || trimmed.includes('\0')) {
-    return { valid: false, error: '请填写非空且有效的裁决理由。' };
+    return { valid: false, error: tNs('organization', 'positionTransferPlan.invalidReason') };
   }
   if (new TextEncoder().encode(trimmed).byteLength > TRANSFER_DECISION_REASON_MAX_BYTES) {
-    return { valid: false, error: `裁决理由最多 ${TRANSFER_DECISION_REASON_MAX_BYTES} 个 UTF-8 字节。` };
+    return { valid: false, error: tNs('organization', 'positionTransferPlan.reasonTooLong', { max: TRANSFER_DECISION_REASON_MAX_BYTES }) };
   }
   return { valid: true, trimmed };
 }
@@ -299,24 +300,24 @@ function validTransferDecisionReason(reason: string): { valid: true; trimmed: st
  */
 export function buildTransferEmployeePositionInput(params: BuildTransferInputParams): TransferEmployeePositionInput {
   if (!params.operationKey.trim()) {
-    throw new Error('缺少调岗 operationKey。');
+    throw new Error(tNs('organization', 'positionTransferPlan.missingOpKey'));
   }
   if (!Number.isSafeInteger(params.employee.revision) || params.employee.revision < 1) {
-    throw new Error('员工修订号无效，请刷新后重试。');
+    throw new Error(tNs('organization', 'positionTransferPlan.invalidEmpRev'));
   }
   if (!params.targetPosition.positionId) {
-    throw new Error('缺少目标岗位 ID。');
+    throw new Error(tNs('organization', 'positionTransferPlan.missingTargetId'));
   }
 
   let evidence: TransferEvidence | undefined;
   if (params.mode === 'cross_unit') {
     if (!params.evidence) {
-      throw new Error('跨单元调岗需要双方确认任务或最近共同上级裁决依据。');
+      throw new Error(tNs('organization', 'positionTransferPlan.missingEvidence'));
     }
     if (params.evidence.kind === 'bilateral') {
       const { sourceTaskId, expectedSourceTaskRevision, targetTaskId, expectedTargetTaskRevision } = params.evidence;
       if (!sourceTaskId.trim() || !targetTaskId.trim()) {
-        throw new Error('请选择有效的调出方与调入方确认任务。');
+        throw new Error(tNs('organization', 'positionTransferPlan.missingBilateralTasks'));
       }
       if (
         !Number.isSafeInteger(expectedSourceTaskRevision) ||
@@ -324,10 +325,10 @@ export function buildTransferEmployeePositionInput(params: BuildTransferInputPar
         !Number.isSafeInteger(expectedTargetTaskRevision) ||
         expectedTargetTaskRevision < 1
       ) {
-        throw new Error('确认任务修订号无效。');
+        throw new Error(tNs('organization', 'positionTransferPlan.invalidConfirmRev'));
       }
       if (sourceTaskId === targetTaskId && expectedSourceTaskRevision !== expectedTargetTaskRevision) {
-        throw new Error('共用确认任务的修订号必须一致。');
+        throw new Error(tNs('organization', 'positionTransferPlan.sharedRevMismatch'));
       }
       evidence = {
         kind: 'bilateral',
@@ -339,10 +340,10 @@ export function buildTransferEmployeePositionInput(params: BuildTransferInputPar
     } else {
       const { decisionTaskId, expectedDecisionTaskRevision, reason } = params.evidence;
       if (!decisionTaskId.trim()) {
-        throw new Error('请选择有效的最近共同上级裁决任务。');
+        throw new Error(tNs('organization', 'positionTransferPlan.missingDecisionTask'));
       }
       if (!Number.isSafeInteger(expectedDecisionTaskRevision) || expectedDecisionTaskRevision < 1) {
-        throw new Error('裁决任务修订号无效。');
+        throw new Error(tNs('organization', 'positionTransferPlan.invalidDecisionRev'));
       }
       const checkedReason = validTransferDecisionReason(reason);
       if (!checkedReason.valid) {

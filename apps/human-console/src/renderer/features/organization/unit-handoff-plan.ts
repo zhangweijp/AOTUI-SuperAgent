@@ -6,6 +6,8 @@ import type {
   OrganizationUnit,
   UnitHandoff,
 } from '../../contracts/api';
+import { tNs } from '../../i18n';
+import { compareLocaleText } from '../../i18n/format';
 
 export const HANDOFF_REASON_MAX_BYTES = 4096;
 
@@ -14,12 +16,12 @@ function validateOptionalHandoffReason(
 ): { valid: true; trimmed?: string } | { valid: false; error: string } {
   if (reason === undefined) return { valid: true };
   if (reason.includes('\0')) {
-    return { valid: false, error: '说明中不能包含空字符。' };
+    return { valid: false, error: tNs('organization', 'unitHandoffPlan.reasonNullChar') };
   }
   const trimmed = reason.trim();
   if (!trimmed) return { valid: true };
   if (new TextEncoder().encode(trimmed).byteLength > HANDOFF_REASON_MAX_BYTES) {
-    return { valid: false, error: `说明最多 ${HANDOFF_REASON_MAX_BYTES} 个 UTF-8 字节。` };
+    return { valid: false, error: tNs('organization', 'unitHandoffPlan.reasonTooLong', { max: HANDOFF_REASON_MAX_BYTES }) };
   }
   return { valid: true, trimmed };
 }
@@ -47,7 +49,7 @@ export function eligibleIncomingHeadCandidates(
       const aSameUnit = a.unitId === unit.unitId ? 0 : 1;
       const bSameUnit = b.unitId === unit.unitId ? 0 : 1;
       if (aSameUnit !== bSameUnit) return aSameUnit - bSameUnit;
-      const nameCmp = a.displayName.localeCompare(b.displayName, 'zh-CN');
+      const nameCmp = compareLocaleText(a.displayName, b.displayName);
       return nameCmp !== 0 ? nameCmp : a.employeeId.localeCompare(b.employeeId);
     });
 }
@@ -68,7 +70,7 @@ export function eligibleCoordinationCandidates(
         emp.employeeId !== incomingEmployeeId,
     )
     .sort((a, b) => {
-      const nameCmp = a.displayName.localeCompare(b.displayName, 'zh-CN');
+      const nameCmp = compareLocaleText(a.displayName, b.displayName);
       return nameCmp !== 0 ? nameCmp : a.employeeId.localeCompare(b.employeeId);
     });
 }
@@ -80,19 +82,19 @@ export function describeHandoffReadinessBlockers(handoff: UnitHandoff): string[]
   const { readiness } = handoff;
   const blockers: string[] = [];
   if (!readiness.unitHeadMatchesOutgoing) {
-    blockers.push('当前单元负责人已不再是发起交接时的原负责人，需取消后重新发起。');
+    blockers.push(tNs('organization', 'unitHandoffPlan.blockerHeadMismatch'));
   }
   if (!readiness.incomingActive) {
-    blockers.push('拟接任负责人已离职或停用，无法应用本次交接。');
+    blockers.push(tNs('organization', 'unitHandoffPlan.blockerIncomingInactive'));
   }
   if (!readiness.incomingHasOfficeInstallation) {
-    blockers.push('拟接任负责人尚未启用 Office 安装，暂不能接管单元职责。');
+    blockers.push(tNs('organization', 'unitHandoffPlan.blockerNoOffice'));
   }
   if (readiness.unacceptedRequiredTaskIds.length > 0) {
-    blockers.push(`仍有 ${readiness.unacceptedRequiredTaskIds.length} 项必需交接任务尚未完成验收。`);
+    blockers.push(tNs('organization', 'unitHandoffPlan.blockerUnacceptedTasks', { count: readiness.unacceptedRequiredTaskIds.length }));
   }
   if (readiness.mismatchedRequiredTaskIds.length > 0) {
-    blockers.push(`有 ${readiness.mismatchedRequiredTaskIds.length} 项必需交接任务的办理人或验收人与当前范围不匹配。`);
+    blockers.push(tNs('organization', 'unitHandoffPlan.blockerMismatchedTasks', { count: readiness.mismatchedRequiredTaskIds.length }));
   }
   return blockers;
 }
@@ -109,19 +111,19 @@ export function buildInitiateUnitHandoffInput(params: {
   coordinationEmployeeIds?: readonly string[];
 }): InitiateUnitHandoffInput {
   if (!params.operationKey.trim()) {
-    throw new Error('缺少发起交接的 operationKey。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.missingInitiateKey'));
   }
   if (!params.unit.active) {
-    throw new Error('已停用单元不能发起负责人交接。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.unitInactiveInitiate'));
   }
   if (!Number.isSafeInteger(params.unit.revision) || params.unit.revision < 1) {
-    throw new Error('单元修订号无效，请刷新后重试。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.invalidUnitRev'));
   }
   if (!params.incomingEmployeeId.trim()) {
-    throw new Error('请选择接任负责人。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.missingIncoming'));
   }
   if (params.incomingEmployeeId === params.unit.headEmployeeId) {
-    throw new Error('接任负责人不能与现任负责人相同。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.sameHead'));
   }
   const checkedReason = validateOptionalHandoffReason(params.reason);
   if (!checkedReason.valid) {
@@ -163,16 +165,16 @@ export function buildApplyUnitHandoffInput(params: {
   unit: Pick<OrganizationUnit, 'revision' | 'active'>;
 }): ApplyUnitHandoffInput {
   if (!params.operationKey.trim()) {
-    throw new Error('缺少应用交接的 operationKey。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.missingApplyKey'));
   }
   if (!params.unit.active) {
-    throw new Error('当前单元已停用，无法应用交接。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.unitInactiveApply'));
   }
   if (params.handoff.state !== 'preparing') {
-    throw new Error('仅处于准备中的交接记录可以应用。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.onlyPreparingApply'));
   }
   if (!params.handoff.readiness.readyToApply) {
-    throw new Error('交接就绪检查尚未全部通过。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.notReady'));
   }
   if (
     !Number.isSafeInteger(params.handoff.revision) ||
@@ -180,7 +182,7 @@ export function buildApplyUnitHandoffInput(params: {
     !Number.isSafeInteger(params.unit.revision) ||
     params.unit.revision < 1
   ) {
-    throw new Error('交接或单元修订号无效，请刷新后重试。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.invalidApplyRev'));
   }
   return {
     operationKey: params.operationKey,
@@ -198,13 +200,13 @@ export function buildCancelUnitHandoffInput(params: {
   reason?: string;
 }): CancelUnitHandoffInput {
   if (!params.operationKey.trim()) {
-    throw new Error('缺少取消交接的 operationKey。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.missingCancelKey'));
   }
   if (params.handoff.state !== 'preparing') {
-    throw new Error('仅处于准备中的交接记录可以取消。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.onlyPreparingCancel'));
   }
   if (!Number.isSafeInteger(params.handoff.revision) || params.handoff.revision < 1) {
-    throw new Error('交接修订号无效，请刷新后重试。');
+    throw new Error(tNs('organization', 'unitHandoffPlan.invalidCancelRev'));
   }
   const checkedReason = validateOptionalHandoffReason(params.reason);
   if (!checkedReason.valid) {

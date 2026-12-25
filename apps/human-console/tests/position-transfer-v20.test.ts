@@ -52,7 +52,6 @@ function makePos(
     brief: 'Position brief',
     briefVersion: 1,
     apps,
-    skills: [],
     active,
     revision,
   };

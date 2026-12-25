@@ -216,22 +216,38 @@ describe('Company profile editing', () => {
 });
 
 describe('pending company draft', () => {
-  it('reopens and preserves the original key and model IDs for legacy and per-role drafts', async () => {
+  it.each([true, false])('reopens the wizard with the original operation and role IDs (initial setup: %s)', async (initial) => {
     const values = new Map<string, string>();
+    const oldChoices = JSON.stringify({ selected: 'old-model', split: true, planning: 'old-plan' });
+    values.set('human-console:v1:first-models', oldChoices);
+    values.set('human-console:v1:active-tenant', 'other-tenant');
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value),
       removeItem: (key: string) => values.delete(key),
     });
     try {
-      for (const draft of [companyDraft, overrideDraft]) {
+      for (const input of [companyDraft, overrideDraft]) {
+        const draft = initial ? { ...input, initialSetup: true as const } : input;
         vi.resetModules();
         const { useUiStore } = await import('../src/renderer/stores/ui-preferences');
         useUiStore.getState().setPendingProvisioningDraft(draft);
         vi.resetModules();
         const { useUiStore: reopened } = await import('../src/renderer/stores/ui-preferences');
-        expect(reopened.getState().createCompanyModalOpen).toBe(true);
+        expect(reopened.getState().launcherView).toBe('wizard');
         expect(reopened.getState().pendingProvisioningDraft).toEqual(draft);
+        reopened.getState().openLauncherModels('wizard');
+        expect(reopened.getState().launcherReturnView).toBe('wizard');
+        expect(reopened.getState().pendingProvisioningDraft).toEqual(draft);
+        reopened.getState().setPendingProvisioningDraft(null);
+        expect(reopened.getState().pendingProvisioningDraft).toBeNull();
+        expect(values.has('human-console:v1:pending-provisioning')).toBe(false);
+        vi.resetModules();
+        const { useUiStore: cleared } = await import('../src/renderer/stores/ui-preferences');
+        expect(cleared.getState().pendingProvisioningDraft).toBeNull();
+        expect(cleared.getState().launcherView).toBeNull();
+        expect(cleared.getState().activeTenantId).toBe('other-tenant');
+        expect(values.get('human-console:v1:first-models')).toBe(oldChoices);
       }
     } finally {
       vi.unstubAllGlobals();

@@ -7,7 +7,6 @@ it('accepts only the selected equipment and Owner-decision receipts and repeats 
   const recorded = { requestId, revision: 5, state: 'approved', decidedByKind: 'human' };
   const replies = [
     null, { ...expected, apps: ['office'] }, { ...expected, apps: ['memory', 'office'] },
-    { ...expected, skills: ['policy'] },
     { ...recorded, decidedByKind: 'employee' }, recorded,
   ];
   const calls: { path: string; body: unknown }[] = [];
@@ -22,8 +21,6 @@ it('accepts only the selected equipment and Owner-decision receipts and repeats 
   await expect(update()).rejects.toMatchObject({ status: 502, retryable: true });
   await expect(update()).rejects.toMatchObject({ status: 502, retryable: true });
   await expect(update()).resolves.toEqual({ ...expected, apps: ['memory', 'office'] });
-  const skills = { operationKey: 'change-skills', expectedRevision: 7, skills: ['policy'] };
-  await expect(client.updatePositionSkills(company, positionId, skills)).resolves.toEqual({ ...expected, skills: ['policy'] });
 
   const decision = { operationKey: 'approve-once', expectedRevision: 4, decision: 'approve' as const };
   const approve = () => client.decideAppRequest(company, requestId, decision);
@@ -32,7 +29,6 @@ it('accepts only the selected equipment and Owner-decision receipts and repeats 
   const root = '/api/v1/tenants/test%2Fcompany/organization';
   expect(calls).toEqual([
     ...Array.from({ length: 3 }, () => ({ path: root + '/positions/selected%2Fposition/apps', body: apps })),
-    { path: root + '/positions/selected%2Fposition/skills', body: skills },
     ...Array.from({ length: 2 }, () => ({ path: root + '/app-requests/selected%2Frequest/decision', body: decision })),
   ]);
 });

@@ -1,6 +1,6 @@
 import { ApiClientError } from '../../services/local-api-client';
-
 import type { ModelProvider, ModelProtocol } from '../../contracts/api';
+import { tNs } from '../../i18n';
 
 // Kept only for Host versions predating the catalog endpoint.
 const presets = [
@@ -10,8 +10,20 @@ const presets = [
   { id: 'xai', name: 'xAI', url: 'https://api.x.ai/v1' },
   { id: 'anthropic', name: 'Anthropic', url: 'https://api.anthropic.com/v1' },
   { id: 'google', name: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta' },
-  { id: 'compatible', name: '自定义 · OpenAI 兼容', url: '' },
+  { id: 'compatible', name: 'Custom · OpenAI Compatible', url: '' },
 ];
+
+// Keep regional presets discoverable under both Chinese and English names.
+export function matchesProvider(provider: ModelProvider, query: string): boolean {
+  const aliases: Record<string, string> = {
+    moonshotai: 'Kimi 月之暗面', 'kimi-coding': 'Moonshot 月之暗面',
+    zai: '智谱 Zhipu', 'zai-coding-cn': 'Z.AI Zhipu',
+    compatible: '自定义 Custom OpenAI Anthropic Google',
+  };
+  const searchable = [provider.name, provider.id, aliases[provider.id],
+    ...provider.routes.map(r => r.id)].join(' ').toLowerCase();
+  return query.trim().toLowerCase().split(/\s+/).every(term => searchable.includes(term));
+}
 
 export function nativeProvider(id: string) {
   return id === 'anthropic' || id === 'google';
@@ -24,24 +36,29 @@ export function providersFor(supported?: string[]) {
 export function providerOptions(directory?: ModelProvider[], native?: string[]): ModelProvider[] {
   if (directory?.some(entry => entry.routes.length)) return directory;
   return providersFor(native).map(p => ({
-    id:p.id, name:p.name,
-    routes:[{ id:p.id, url:p.url, count:0, protocol:
-      p.id === 'google' || p.id === 'anthropic' ? p.id :
-      p.id === 'openai' || p.id === 'xai' ? 'responses' : 'chat' }],
+    id: p.id,
+    name: p.id === 'compatible' ? tNs('settings', 'models.compatibleProviderName') : p.name,
+    routes: [{
+      id: p.id, url: p.url, count: 0, protocol:
+        p.id === 'google' || p.id === 'anthropic' ? p.id :
+          p.id === 'openai' || p.id === 'xai' ? 'responses' : 'chat',
+    }],
   }));
 }
 
-export const protocolNames: Record<ModelProtocol,string> = {
+export const protocolNames: Record<ModelProtocol, string> = {
   chat: 'OpenAI Chat Completions', responses: 'OpenAI Responses',
   anthropic: 'Anthropic Messages', google: 'Google Gemini',
 };
 
-export const parameterNames: Record<string,string> = {
-  region:'AWS 区域', resource:'Azure 资源名称',
-  CLOUDFLARE_ACCOUNT_ID:'Cloudflare 账户 ID', CLOUDFLARE_GATEWAY_ID:'Cloudflare 网关 ID',
+export const parameterNames: Record<string, string> = {
+  get region() { return tNs('settings', 'models.params.region'); },
+  get resource() { return tNs('settings', 'models.params.resource'); },
+  get CLOUDFLARE_ACCOUNT_ID() { return tNs('settings', 'models.params.CLOUDFLARE_ACCOUNT_ID'); },
+  get CLOUDFLARE_GATEWAY_ID() { return tNs('settings', 'models.params.CLOUDFLARE_GATEWAY_ID'); },
 };
 
-export function resolveTemplate(template: string, params: Record<string,string>) {
+export function resolveTemplate(template: string, params: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (token, key) =>
     /^[a-zA-Z0-9_-]{1,128}$/.test(params[key] ?? '') ? params[key] : token);
 }
@@ -71,16 +88,16 @@ export function usableEndpoint(input: string) {
 export function settingsError(error: unknown, discovery = false) {
   const code = error instanceof ApiClientError ? error.code : '';
   switch (code) {
-    case 'MODEL_LIST_AUTH': return '服务商拒绝访问。请检查密钥、接口地址和列出模型的权限。手填 ID 仍需有效密钥。';
-    case 'MODEL_LIST_LIMIT': return '请求太频繁，请稍后再试。';
-    case 'MODEL_LIST_UNSUPPORTED': return '无法解析模型列表，请确认服务商支持模型查询。';
-    case 'MODEL_LIST_UNAVAILABLE': return '服务商暂时无法连接，请检查网络与接口地址后重试。';
-    case 'NOT_FOUND': return '当前后台没有提供此功能。';
-    case 'REVISION_CONFLICT': return '配置已变更，请返回列表重新选择。';
-    case 'CONFLICT': return '此配置正在使用或用于会话恢复，请新建配置，再到团队中切换。';
-    case 'CREDENTIAL_UNAVAILABLE': return '无法访问本机凭证，请检查存储权限后重试。';
-    case 'VALIDATION_ERROR': return '请检查接口地址、密钥格式和字段长度。';
-    default: return discovery ? '暂时无法获取模型列表。' : '未能确认保存结果。请检查本地服务后按原内容重试。';
+    case 'MODEL_LIST_AUTH': return tNs('settings', 'models.errors.MODEL_LIST_AUTH');
+    case 'MODEL_LIST_LIMIT': return tNs('settings', 'models.errors.MODEL_LIST_LIMIT');
+    case 'MODEL_LIST_UNSUPPORTED': return tNs('settings', 'models.errors.MODEL_LIST_UNSUPPORTED');
+    case 'MODEL_LIST_UNAVAILABLE': return tNs('settings', 'models.errors.MODEL_LIST_UNAVAILABLE');
+    case 'NOT_FOUND': return tNs('settings', 'models.errors.NOT_FOUND');
+    case 'REVISION_CONFLICT': return tNs('settings', 'models.errors.REVISION_CONFLICT');
+    case 'CONFLICT': return tNs('settings', 'models.errors.CONFLICT');
+    case 'CREDENTIAL_UNAVAILABLE': return tNs('settings', 'models.errors.CREDENTIAL_UNAVAILABLE');
+    case 'VALIDATION_ERROR': return tNs('settings', 'models.errors.VALIDATION_ERROR');
+    default: return tNs('settings', discovery ? 'models.errors.defaultDiscovery' : 'models.errors.defaultSave');
   }
 }
 
@@ -109,4 +126,35 @@ export function newSuperAgent(operationKey: string, nickname: string, execution:
     name,
     employeeNames: { ...request.employeeNames, chief: name },
   };
+}
+
+export function buildSuperAgentProvisioning(
+  operationKey: string,
+  nickname: string,
+  executionProfileId: string,
+  planningProfileId = '',
+) {
+  const exec = executionProfileId.trim();
+  const plan = planningProfileId.trim();
+  const effectiveDefault = exec || plan;
+  const effectivePlanning = exec && plan && exec !== plan ? plan : '';
+  return newSuperAgent(operationKey, nickname, effectiveDefault, effectivePlanning);
+}
+
+export function describeModelAllocation(
+  executionLabel: string | null,
+  planningLabel: string | null,
+): string {
+  const exec = executionLabel?.trim() || null;
+  const plan = planningLabel?.trim() || null;
+  if (exec && plan && exec !== plan) {
+    return tNs('settings', 'models.allocation.split', { plan, exec });
+  }
+  if (exec) {
+    return tNs('settings', 'models.allocation.singleExec', { exec });
+  }
+  if (plan) {
+    return tNs('settings', 'models.allocation.singlePlan', { plan });
+  }
+  return tNs('settings', 'models.allocation.none');
 }

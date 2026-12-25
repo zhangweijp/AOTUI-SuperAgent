@@ -49,8 +49,12 @@
 
 @supports (corner-shape: superellipse(1.26)) {
   .tahoe-window-shell, .glass-sidebar, .content-canvas, .glass-sheet, .glass-popover,
-  .vercel-frame, .vercel-frame-subtle, .apple-grouped-list, .apple-grouped-list-subtle,
-  .vercel-telemetry-rail, .apple-input, .glass-floating-bar, .sidebar-nav-item {
+  .apple-grouped-list, .apple-grouped-list-subtle,
+  .vercel-telemetry-rail, .apple-input, .glass-floating-bar, .sidebar-nav-item,
+  .status-badge, .workspace-search, .sidebar-workspace-trigger,
+  .settings-button, .appearance-button, .appearance-toast,
+  .sidebar-launcher-btn,
+  .governance-segmented, .governance-segmented .apple-segmented-item {
     corner-shape: superellipse(1.26);
   }
 }
@@ -73,14 +77,12 @@
 }
 
 /* Grouped surfaces with individually embedded rows. */
-.vercel-frame,
 .apple-grouped-list {
   background: var(--canvas-surface-grouped);
   border-radius: var(--radius-card);
   overflow: hidden;
 }
 
-.vercel-frame-subtle,
 .apple-grouped-list-subtle {
   background: var(--canvas-surface-grouped);
   border-radius: var(--radius-card);
@@ -156,7 +158,6 @@
 }
 
 /* High-Contrast Inverted Monochrome Primary Button */
-.vercel-btn-primary,
 .apple-btn-prominent {
   background: var(--cta-bg);
   color: var(--cta-fg);
@@ -167,18 +168,15 @@
     opacity var(--duration-fast) ease;
 }
 
-.vercel-btn-primary:hover:not(:disabled),
 .apple-btn-prominent:hover:not(:disabled) {
   background: var(--cta-hover);
 }
 
-.vercel-btn-primary:active:not(:disabled),
 .apple-btn-prominent:active:not(:disabled) {
   background: var(--cta-active);
   transform: scale(0.975);
 }
 
-.vercel-btn-primary:disabled,
 .apple-btn-prominent:disabled {
   background: var(--canvas-surface-subtle);
   color: var(--text-quaternary);
@@ -321,8 +319,8 @@
 .text-link:hover { text-decoration: underline; }
 
 .sidebar-brand { color: var(--text-heading); }
-.sidebar-workspace-trigger { background: var(--sidebar-tray); }
-button.sidebar-workspace-trigger:hover { background: var(--sidebar-item-active-bg); }
+.sidebar-workspace-trigger { background: var(--sidebar-item-active-bg); }
+button.sidebar-workspace-trigger:hover { background: var(--sidebar-surface-hover); }
 .sidebar-nav-item { font-weight: 500; }
 .sidebar-nav-item[aria-current='page'],
 .sidebar-nav-item[data-guide='true'] { font-weight: 600; }
@@ -348,15 +346,7 @@ button.sidebar-workspace-trigger:hover { background: var(--sidebar-item-active-b
 }
 
 @media (max-width: 1100px) {
-  .tahoe-window-shell { --sidebar-width: 64px; --shell-inset: 8px; --radius-window: 28px; --radius-panel: 19px; }
-  .sidebar-brand, .sidebar-links, .sidebar-footer, .sidebar-workspace { padding-inline: 6px; }
-  .sidebar-brand, .sidebar-workspace-trigger, .sidebar-nav-item { justify-content: center; }
-  .sidebar-brand span, .sidebar-workspace-name, .sidebar-row-label, .sidebar-row-indicator,
-  .sidebar-sync-label, .sidebar-nav-item[data-shortcut]::after { display: none; }
-  .sidebar-nav-item { position: relative; padding-inline: 0; }
-  .model-guide-arrow { position: absolute; right: 3px; width: 11px; animation: none; }
-  .sidebar-appearance, .sidebar-appearance .apple-segmented { flex-direction: column; }
-  .sidebar-footer button { justify-content: center; }
+  .tahoe-window-shell { --shell-inset: 8px; --radius-window: 28px; --radius-panel: 19px; }
   .toolbar-glass { padding-inline: 14px; }
 }
 
@@ -370,16 +360,6 @@ button.sidebar-workspace-trigger:hover { background: var(--sidebar-item-active-b
   padding: var(--shell-inset);
 }
 .conversation-rail-trigger { display: none; }
-.conversation-detail-group {
-  border-radius: var(--radius-card);
-  background: var(--canvas-surface-grouped);
-  padding: 10px;
-}
-.conversation-detail-item {
-  border-radius: var(--radius-row);
-  background: var(--canvas-surface);
-}
-.conversation-detail-item:hover { background: var(--canvas-row-selected); }
 .conversation-detail-dialog {
   position: fixed;
   inset: var(--shell-inset) var(--shell-inset) var(--shell-inset) auto;
@@ -406,10 +386,6 @@ button.sidebar-workspace-trigger:hover { background: var(--sidebar-item-active-b
   outline-offset: 1px;
 }
 .conversation-composer textarea { max-height: 30vh; }
-.conversation-model {
-  background: var(--canvas-surface);
-  border-radius: var(--radius-pill);
-}
 .conversation-recovery {
   border-radius: var(--radius-card);
   background: var(--canvas-surface-grouped);
@@ -417,8 +393,7 @@ button.sidebar-workspace-trigger:hover { background: var(--sidebar-item-active-b
 }
 
 @media (max-width: 1179px) {
-  .conversation-rail { display: none; }
-  .conversation-rail-trigger { display: inline-flex; }
+  .tahoe-window-shell:has(> .glass-sidebar:not([data-compact])) .conversation-rail { display: none; }
 }
 
 .task-board {
@@ -434,21 +409,8 @@ button.sidebar-workspace-trigger:hover { background: var(--sidebar-item-active-b
   border-radius: var(--radius-card);
   background: var(--canvas-surface-grouped);
 }
-.task-row, .task-child {
-  border-radius: var(--radius-row);
-  background: var(--canvas-surface);
-}
-.task-row-main { border-radius: inherit; }
-.task-row-main:hover, .task-child:hover,
-.task-row-main[data-selected], .task-child[data-selected] { background: var(--canvas-row-selected); }
-.task-children {
-  margin: 0 6px 6px;
-  border-radius: var(--radius-row);
-  background: var(--canvas-surface-grouped);
-}
-
 @supports (corner-shape: superellipse(1.26)) {
-  .conversation-detail-group, .conversation-detail-item, .task-lane, .task-row, .task-child {
+  .task-lane {
     corner-shape: superellipse(1.26);
   }
 }
@@ -460,7 +422,7 @@ button.sidebar-workspace-trigger:hover { background: var(--sidebar-item-active-b
   corner-shape: superellipse(1.26);
 }
 .audit-index { width: clamp(190px, 24vw, 300px); }
-.team-index { width: clamp(180px, 22vw, 276px); }
+.team-index { width: clamp(180px, 19vw, 248px); }
 .audit-message {
   background: var(--canvas-surface-grouped);
   border-radius: var(--radius-card);

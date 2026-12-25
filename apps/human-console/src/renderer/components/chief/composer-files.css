@@ -1,0 +1,35 @@
+.composer-add-files {
+  display: inline-grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+.composer-add-files:hover, .composer-add-files:focus-visible {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  color: var(--text-primary);
+}
+.composer-add-files:disabled { opacity: .5; cursor: default; }
+.composer-files {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--state-ai-dot);
+  --dsw-alias-border-l2: var(--canvas-hairline);
+  --dsw-radius-lg: 13px;
+  --dsw-specific-input-major: var(--canvas-surface-elevated);
+  --dsw-alias-label-primary: var(--text-primary);
+  --dsw-alias-label-secondary: var(--text-secondary);
+  --dsw-alias-label-tertiary: var(--text-secondary);
+  --dsw-alias-button-contrast-fill: var(--text-primary);
+  --dsw-alias-label-primary-inverted: var(--canvas-surface-elevated);
+  --dsw-alias-label-on-color: white;
+  --dsw-alias-brand-primary: var(--state-ai-dot);
+  --dsw-alias-state-error-primary: var(--state-danger-dot);
+  --dsw-alias-interactive-bg-hover-solid: var(--canvas-surface-elevated);
+  --dsw-elevation-panel: 0 1px 6px #0002;
+}
+.composer-files + p:not(:empty) { margin-top: 6px; }

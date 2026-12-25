@@ -71,7 +71,12 @@ test('model switch uses the owner HTTP path, checks scope and forwards only the 
   const keep = { ...input, operationKey: 'keep-a', expectedSwitchRevision: 1, modelProfileId: 'profile-a', expectedProfileRevision: 7 };
   await expect(client.requestModelSwitch(tenantId, employeeId, keep)).resolves.toEqual({ status: 'available', modelProfileId: 'profile-a' });
   expect(requestModelSwitch).toHaveBeenNthCalledWith(3, agent, { ...keep, employeeId });
-  expect(events.invalidate).toHaveBeenCalledTimes(2);
+  await expect(client.requestModelSwitch(tenantId,employeeId,{...keep,reasoningEffort:'bad' as never}))
+    .rejects.toMatchObject({status:400});
+  const effort={...keep,operationKey:'change-effort',expectedSwitchRevision:2,reasoningEffort:'high' as const};
+  await expect(client.requestModelSwitch(tenantId,employeeId,effort)).resolves.toEqual({status:'available',modelProfileId:'profile-a'});
+  expect(requestModelSwitch).toHaveBeenNthCalledWith(4,agent,{...effort,employeeId});
+  expect(events.invalidate).toHaveBeenCalledTimes(3);
   expect(events.invalidate).toHaveBeenLastCalledWith(tenantId, ['overview', 'organization', 'governance_host']);
 });
 

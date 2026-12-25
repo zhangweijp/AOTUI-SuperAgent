@@ -7,6 +7,7 @@ import { ApiClientError, createOperationKey } from '../../services/local-api-cli
 import {
   clearRouterHandoffDraft, readRouterHandoffDraft, saveRouterHandoffDraft, useUiStore, type PendingRouterHandoff,
 } from '../../stores/ui-preferences';
+import { useTranslation } from '../../i18n/react';
 
 export function RouterHandoffDialog({ tenantId, departmentId, department, chiefId, onClose }: {
   tenantId: string;
@@ -15,6 +16,7 @@ export function RouterHandoffDialog({ tenantId, departmentId, department, chiefI
   chiefId?: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('organization');
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -61,13 +63,13 @@ export function RouterHandoffDialog({ tenantId, departmentId, department, chiefI
     mutationFn: (draft: PendingRouterHandoff) => {
       const signal = getTenantSignal();
       if (!client?.confirmRouterHandoff || draft.tenantId !== tenantId || !currentTenant() || signal.aborted)
-        throw new Error('原公司已切换。');
+        throw new Error(t('routerHandoff.companySwitched'));
       return client.confirmRouterHandoff(draft.tenantId, draft.taskId, draft, { signal });
     },
     onSuccess: (_receipt, draft) => {
       if (clearRouterHandoffDraft(draft)) setPending(null);
       setDone(true);
-      setNotice({ text: '已核对主管交接回执。当前安排请以刷新后的团队为准。', error: false });
+      setNotice({ text: t('routerHandoff.confirmed'), error: false });
       refresh();
     },
     onError: (cause, draft) => {
@@ -78,7 +80,7 @@ export function RouterHandoffDialog({ tenantId, departmentId, department, chiefI
         setTaskId('');
         setNotice({ text: cause.message, error: true });
       } else {
-        setNotice({ text: '交接结果未确认。只可按原任务、原版本和两位员工重试。', error: true });
+        setNotice({ text: t('routerHandoff.unconfirmed'), error: true });
       }
       refresh();
     },
@@ -99,14 +101,14 @@ export function RouterHandoffDialog({ tenantId, departmentId, department, chiefI
       const result = await client.readRouterHandoff(tenantId, next, { signal });
       if (signal.aborted || !currentTenant()) return;
       if (result.departmentId !== departmentId || result.outgoingEmployeeId !== router?.employeeId) {
-        setNotice({ text: '此任务不对应当前部门及原任主管。', error: true });
+        setNotice({ text: t('routerHandoff.mismatch'), error: true });
         return;
       }
       setPreview(result);
       if (eligible.find(row => row.taskId === next)?.revision !== result.taskRevision) void plans.refetch();
     } catch (cause) {
       if (!signal.aborted && currentTenant()) setNotice({ text: cause instanceof ApiClientError ? cause.message :
-        '未能读取已获认可的交接文档。', error: true });
+        t('routerHandoff.loadDocError'), error: true });
     } finally {
       if (!signal.aborted) setLoading(false);
     }
@@ -127,7 +129,7 @@ export function RouterHandoffDialog({ tenantId, departmentId, department, chiefI
     const { body: _body, ...intent } = currentPreview;
     const draft = { ...intent, tenantId, operationKey: createOperationKey() };
     if (!saveRouterHandoffDraft(draft)) {
-      setNotice({ text: '本机未能保留核对所需的原参数，尚未确认交接。', error: true });
+      setNotice({ text: t('routerHandoff.storageFailed'), error: true });
       return;
     }
     setPending(draft);
@@ -151,50 +153,50 @@ export function RouterHandoffDialog({ tenantId, departmentId, department, chiefI
     <GlassSurface variant="sheet" className="space-y-4 p-5">
       <header className="flex items-center justify-between gap-2">
         <h2 id="router-handoff-title" className="font-display text-[17px] font-semibold">
-          {pending && !done ? '核对上次主管交接' : '主管交接'} · {department?.name ?? departmentId}
+          {t(pending && !done ? 'routerHandoff.titlePending' : 'routerHandoff.title')} · {department?.name ?? departmentId}
         </h2>
-        <GlassButton variant="ghost" size="sm" disabled={confirm.isPending} onClick={onClose}>关闭</GlassButton>
+        <GlassButton variant="ghost" size="sm" disabled={confirm.isPending} onClick={onClose}>{t('common.close')}</GlassButton>
       </header>
-      {!done && <p className="text-sm">先和 Chief 沟通。由 Chief 给原任主管发内部任务，并在要求里只指定一位本部门执行人。原任写一份可共享的交接文档，接任者明确认可这一版，再由 Chief 验收。这里不创建任务。</p>}
+      {!done && <p className="text-sm">{t('routerHandoff.intro')}</p>}
       {notice && <p role={notice.error ? 'alert' : 'status'} className="whitespace-pre-wrap break-words text-sm">{notice.text}</p>}
       {pending && !done && <>
-        <p className="text-sm">原任务 {pending.taskId} · 修订 {pending.taskRevision} · 文档第 {pending.documentVersion} 版。原任：{name(pending.outgoingEmployeeId)}；接任：{name(pending.incomingEmployeeId)}。这里只核对原操作，不重新选择。</p>
+        <p className="text-sm">{t('routerHandoff.pendingSummary', { taskId: pending.taskId, taskRevision: pending.taskRevision, docVersion: pending.documentVersion, outgoing: name(pending.outgoingEmployeeId), incoming: name(pending.incomingEmployeeId) })}</p>
         <GlassButton variant="prominent" disabled={confirm.isPending} onClick={submit}>
-          {confirm.isPending ? '正在核对…' : '按原参数重试主管交接'}
+          {t(confirm.isPending ? 'routerHandoff.checking' : 'routerHandoff.retryOriginal')}
         </GlassButton>
       </>}
       {!pending && !done && <>
         {plans.isError ? (
-          <GlassButton variant="ghost" size="sm" onClick={() => void plans.refetch()}>无法读取内部任务，重试</GlassButton>
+          <GlassButton variant="ghost" size="sm" onClick={() => void plans.refetch()}>{t('routerHandoff.loadTasksError')}</GlassButton>
         ) : plans.isSuccess ? <>
-          <label className="block text-sm">已验收的内部交接任务
+          <label className="block text-sm">{t('routerHandoff.selectTaskLabel')}
             <select className="apple-input mt-1 block w-full p-2" value={taskId}
               disabled={plans.isFetching} onChange={event => void selectTask(event.currentTarget.value)}>
-              <option value="">选择当前部门原任主管的任务</option>
-              {eligible.map(task => <option key={task.taskId} value={task.taskId}>{task.title}（{task.taskId}）</option>)}
+              <option value="">{t('routerHandoff.selectTaskPlaceholder')}</option>
+              {eligible.map(task => <option key={task.taskId} value={task.taskId}>{task.title} ({task.taskId})</option>)}
             </select>
           </label>
           <div className="flex flex-wrap gap-2">
-            {cursor && <GlassButton variant="ghost" size="sm" onClick={() => { void selectTask(''); setCursor(undefined); }}>返回首页</GlassButton>}
+            {cursor && <GlassButton variant="ghost" size="sm" onClick={() => { void selectTask(''); setCursor(undefined); }}>{t('common.firstPage')}</GlassButton>}
             {plans.data.nextCursor && <GlassButton variant="ghost" size="sm" onClick={() => {
               void selectTask(''); setCursor(plans.data.nextCursor!);
-            }}>下一页</GlassButton>}
-            {plan && <GlassButton variant="ghost" size="sm" disabled={loading} onClick={() => void selectTask(taskId)}>重新读取交接文档</GlassButton>}
-            {plan && <GlassButton variant="ghost" size="sm" onClick={() => openTask(taskId)}>查看交接任务</GlassButton>}
+            }}>{t('common.nextPage')}</GlassButton>}
+            {plan && <GlassButton variant="ghost" size="sm" disabled={loading} onClick={() => void selectTask(taskId)}>{t('routerHandoff.reloadDoc')}</GlassButton>}
+            {plan && <GlassButton variant="ghost" size="sm" onClick={() => openTask(taskId)}>{t('routerHandoff.viewHandoffTask')}</GlassButton>}
           </div>
         </> : (router && chiefId ?
-          <p role="status" className="text-sm">正在读取已验收的内部任务…</p> :
-          <p role="alert" className="text-sm">未确认当前部门主管或 Chief。不能确认交接。</p>)}
-        {loading && <p role="status" className="text-sm">正在读取获认可的交接文档…</p>}
-        {preview && !currentPreview && <p role="alert" className="text-sm">任务版本或人员已变化。请重新核对，尚未确认交接。</p>}
+          <p role="status" className="text-sm">{t('routerHandoff.loadingTasks')}</p> :
+          <p role="alert" className="text-sm">{t('routerHandoff.missingParticipants')}</p>)}
+        {loading && <p role="status" className="text-sm">{t('routerHandoff.loadingDoc')}</p>}
+        {preview && !currentPreview && <p role="alert" className="text-sm">{t('routerHandoff.stalePreview')}</p>}
         {currentPreview && <>
-          <section aria-label="已获认可的交接文档" className="space-y-2">
-            <h3 className="text-sm font-semibold">任务修订 {currentPreview.taskRevision} · 文档第 {currentPreview.documentVersion} 版</h3>
-            <p className="text-sm">原任「{name(currentPreview.outgoingEmployeeId)}」仍在职，改为本部门执行人；接任「{name(currentPreview.incomingEmployeeId)}」成为本部门主管。</p>
+          <section aria-label={t('routerHandoff.docAria')} className="space-y-2">
+            <h3 className="text-sm font-semibold">{t('routerHandoff.docHeading', { taskRevision: currentPreview.taskRevision, docVersion: currentPreview.documentVersion })}</h3>
+            <p className="text-sm">{t('routerHandoff.docParties', { outgoing: name(currentPreview.outgoingEmployeeId), incoming: name(currentPreview.incomingEmployeeId) })}</p>
             <pre className="whitespace-pre-wrap break-words rounded border border-current/15 p-3 text-sm">{currentPreview.body}</pre>
           </section>
-          <p className="text-sm">双方保留各自的私有记忆，不移交旧私聊或会话。旧会话归档，不再带入后续模型请求。接任者自行决定记下哪些内容。未结任务或清理责任会阻止交接，不会自动转移。</p>
-          <GlassButton variant="prominent" disabled={plans.isFetching || loading} onClick={submit}>确认主管交接</GlassButton>
+          <p className="text-sm">{t('routerHandoff.memoryNote')}</p>
+          <GlassButton variant="prominent" disabled={plans.isFetching || loading} onClick={submit}>{t('routerHandoff.confirm')}</GlassButton>
         </>}
       </>}
     </GlassSurface>
