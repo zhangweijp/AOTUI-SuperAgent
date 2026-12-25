@@ -1,3 +1,8 @@
+# Ignore dot-prefixed directories at any depth.
+.*/
+!/.github/
+!/.github/workflows/
+
 # Secrets: all real environment files stay local, at any directory depth.
 .env
 .env.*
@@ -28,3 +33,14 @@
 
 # Local project documentation
 /docs/
+
+# Keep working design projects and local driver builds outside the product repository.
+/design/
+/super-agent-host/vendor/aotui-agent-driver-0.4.0-rc.4-native-f892084b.tgz
+
+# Offline Pixel Cat asset generation workspace (raw sheets, intermediate bakes, demo bundle)
+/pixel-cat-v3/
+
+# Python bytecode from the cat atelier and its console export scripts.
+/design/cat-atelier/**/__pycache__/*.pyc
+/apps/human-console/scripts/atelier/**/__pycache__/*.pyc
