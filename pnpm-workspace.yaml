@@ -2,4 +2,4 @@ packages:
   - super-agent-host
   - apps/*
 patchedDependencies:
-  '@aotui/agent-driver@0.4.0-rc.5': patches/agent-driver-catalog.patch
+  '@aotui/agent-driver@0.4.0-rc.5': super-agent-host/vendor/agent-driver-catalog.patch

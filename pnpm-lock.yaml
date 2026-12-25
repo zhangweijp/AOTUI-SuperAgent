@@ -16,7 +16,7 @@ overrides:
 patchedDependencies:
   '@aotui/agent-driver@0.4.0-rc.5':
     hash: 81acee4e40fe60fdf26d0825be586457b29a851fa315f361f3cc6fb42dfbd942
-    path: patches/agent-driver-catalog.patch
+    path: super-agent-host/vendor/agent-driver-catalog.patch
 
 importers:
 

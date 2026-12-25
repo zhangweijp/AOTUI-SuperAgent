@@ -44,3 +44,5 @@
 # Python bytecode from the cat atelier and its console export scripts.
 /design/cat-atelier/**/__pycache__/*.pyc
 /apps/human-console/scripts/atelier/**/__pycache__/*.pyc
+
+/patches/

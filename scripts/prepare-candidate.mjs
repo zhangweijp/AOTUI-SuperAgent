@@ -23,7 +23,7 @@ for (const name of packages) {
 }
 mkdirSync(out,{recursive:true,mode:0o700});
 const exclude = new Set(['node_modules','dist','out','release','coverage','.cache','.tmp','.git','__pycache__']);
-for (const name of ['LICENSE','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','patches','apps','super-agent-host','scripts']) {
+for (const name of ['LICENSE','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','apps','super-agent-host','scripts']) {
   cpSync(join(root,name),join(out,name),{recursive:true,filter:path=>{
     const file=basename(path);
     return !exclude.has(file) && !/^\.env(?:\.|$)/.test(file) && !file.endsWith('.tsbuildinfo') && !file.endsWith('.sqlite');
