@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ConsoleRuntimeConfig, ResolvedTheme } from '../../shared/bridge';
+import type { ConsoleRuntimeConfig, ResolvedTheme, SupportedLocale } from '../../shared/bridge';
+import { resolveLocalePreference } from '../../shared/i18n/locales';
+import { applyAppLocale, detectBrowserLocale, getActiveLocale } from '../i18n';
 import type {
   HumanApiClient,
   SseConnectionState,
@@ -15,6 +17,7 @@ interface AppRuntimeContextValue {
   client: HumanApiClient | null;
   fixtureClient: FixtureHumanApiClient | null;
   resolvedTheme: ResolvedTheme;
+  resolvedLocale: SupportedLocale;
   reducedTransparency: boolean;
   sseState: SseConnectionState;
   lastEventAsOf: string | null;
@@ -45,10 +48,13 @@ export const AppRuntimeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const queryClient = useQueryClient();
   const activeTenantId = useUiStore((s) => s.activeTenantId);
   const themePreference = useUiStore((s) => s.themePreference);
+  const localePreference = useUiStore((s) => s.localePreference);
+  const setLocalePreference = useUiStore((s) => s.setLocalePreference);
   const storeSwitchTenant = useUiStore((s) => s.switchTenant);
 
   const [config, setConfig] = useState<ConsoleRuntimeConfig | null>(null);
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>('light');
+  const [resolvedLocale, setResolvedLocale] = useState<SupportedLocale>(getActiveLocale);
   const [reducedTransparency, setReducedTransparency] = useState(false);
   const [sseState, setSseState] = useState<SseConnectionState>('offline');
   const [lastEventAsOf, setLastEventAsOf] = useState<string | null>(null);
@@ -65,19 +71,45 @@ export const AppRuntimeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
       const prefersReducedTransp =
         window.matchMedia?.('(prefers-reduced-transparency: reduce)').matches ?? false;
-      setConfig({
-        ...FALLBACK_BROWSER_CONFIG,
-        resolvedTheme: prefersDark ? 'dark' : 'light',
-        reducedTransparency: prefersReducedTransp,
+      const initialLocale = resolveLocalePreference(
+        useUiStore.getState().localePreference,
+        detectBrowserLocale(),
+      );
+      void applyAppLocale(initialLocale).then((applied) => {
+        if (!active) return;
+        setResolvedLocale(applied);
+        setConfig({
+          ...FALLBACK_BROWSER_CONFIG,
+          resolvedTheme: prefersDark ? 'dark' : 'light',
+          reducedTransparency: prefersReducedTransp,
+          resolvedLocale: applied,
+        });
       });
       setResolvedTheme(prefersDark ? 'dark' : 'light');
       setReducedTransparency(prefersReducedTransp);
-      return;
+      return () => {
+        active = false;
+      };
     }
 
-    void bridge.getRuntimeConfig().then((runtimeCfg) => {
+    void bridge.getRuntimeConfig().then(async (runtimeCfg) => {
       if (!active) return;
-      setConfig(runtimeCfg);
+      const storedPref = useUiStore.getState().localePreference;
+      const hasLocalChoice =
+        typeof localStorage !== 'undefined' && localStorage.getItem('human-console:v1:locale') !== null;
+      const effectivePref =
+        !hasLocalChoice && runtimeCfg.localePreference ? runtimeCfg.localePreference : storedPref;
+      if (!hasLocalChoice && runtimeCfg.localePreference && runtimeCfg.localePreference !== storedPref) {
+        setLocalePreference(runtimeCfg.localePreference);
+      }
+      const targetLocale = resolveLocalePreference(
+        effectivePref,
+        runtimeCfg.systemLocale ? [runtimeCfg.systemLocale] : detectBrowserLocale(),
+      );
+      const applied = await applyAppLocale(targetLocale);
+      if (!active) return;
+      setResolvedLocale(applied);
+      setConfig({ ...runtimeCfg, resolvedLocale: applied });
       setResolvedTheme(runtimeCfg.resolvedTheme);
       setReducedTransparency(runtimeCfg.reducedTransparency);
     });
@@ -106,6 +138,33 @@ export const AppRuntimeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setResolvedTheme(themePreference === 'system' ? (sysDark ? 'dark' : 'light') : themePreference);
     }
   }, [themePreference]);
+
+  // 2b) 同步语言偏好到 i18n 运行时、DOM lang/dir、Electron Main 与服务端目录缓存
+  useEffect(() => {
+    if (!config) return;
+    let active = true;
+    const bridge = window.humanConsoleBridge;
+    const sync = async () => {
+      const target = bridge?.setLocalePreference
+        ? await bridge.setLocalePreference(localePreference)
+        : resolveLocalePreference(
+            localePreference,
+            config.systemLocale ? [config.systemLocale] : detectBrowserLocale(),
+          );
+      const applied = await applyAppLocale(target);
+      if (!active) return;
+      setResolvedLocale((prev) => {
+        if (prev !== applied) {
+          void queryClient.invalidateQueries({ queryKey: ['system', 'bootstrap-status'] });
+        }
+        return applied;
+      });
+    };
+    void sync();
+    return () => {
+      active = false;
+    };
+  }, [localePreference, config, queryClient]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -210,6 +269,7 @@ export const AppRuntimeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         client,
         fixtureClient,
         resolvedTheme,
+        resolvedLocale,
         reducedTransparency,
         sseState,
         lastEventAsOf,

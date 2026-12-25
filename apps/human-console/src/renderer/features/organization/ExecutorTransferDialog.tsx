@@ -10,6 +10,7 @@ import {
 } from '../../stores/ui-preferences';
 
 import { approvedTransferResult, type ExecutorTransferTarget } from './executor-transfer-plan';
+import { useTranslation } from '../../i18n/react';
 
 export function ExecutorTransferDialog({ target, departments, currentEmployeeRevision, onClose }: {
   target: ExecutorTransferTarget;
@@ -17,6 +18,7 @@ export function ExecutorTransferDialog({ target, departments, currentEmployeeRev
   currentEmployeeRevision?: number;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('organization');
   const { tenantId, employeeId, source } = target;
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
@@ -62,14 +64,14 @@ export function ExecutorTransferDialog({ target, departments, currentEmployeeRev
     retry: false,
     mutationFn: (draft: PendingExecutorTransfer) => {
       const signal = getTenantSignal();
-      if (draft.tenantId !== useUiStore.getState().activeTenantId || signal.aborted) throw new Error('原公司已切换。');
+      if (draft.tenantId !== useUiStore.getState().activeTenantId || signal.aborted) throw new Error(t('executorTransfer.companySwitched'));
       return client!.transferExecutor(draft.tenantId, draft.employeeId, draft, { signal });
     },
     onSuccess: (receipt, draft) => {
       if (clearExecutorTransferDraft(draft)) setPending(null);
       setDone(true);
       const name = departments.find(dept => dept.departmentId === receipt.departmentId)?.name ?? receipt.departmentId;
-      setNotice({ text: '已确认原调岗回执：调往「' + name + '」。当前归属会从团队重新读取。', error: false });
+      setNotice({ text: t('executorTransfer.confirmedReceipt', { name }), error: false });
       for (const domain of ['organization', 'tasks', 'overview', 'governance_host'] as const) {
         void queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, domain) });
       }
@@ -85,7 +87,7 @@ export function ExecutorTransferDialog({ target, departments, currentEmployeeRev
         setNotice({ text: error.message, error: true });
         return;
       }
-      setNotice({ text: '调岗结果未确认。原员工、部门、协作任务和版本已保留，只能按原参数重试。', error: true });
+      setNotice({ text: t('executorTransfer.unconfirmed'), error: true });
     },
   });
 
@@ -105,7 +107,7 @@ export function ExecutorTransferDialog({ target, departments, currentEmployeeRev
       planTaskId: detail.task.taskId, expectedPlanRevision: detail.task.revision, operationKey: createOperationKey(),
     };
     if (!saveExecutorTransferDraft(draft)) {
-      setNotice({ text: '本机未能保留安全重试信息，未提交调岗。', error: true });return;
+      setNotice({ text: t('executorTransfer.storageFailed'), error: true });return;
     }
     setPending(draft);
     transfer.mutate(draft);
@@ -119,68 +121,67 @@ export function ExecutorTransferDialog({ target, departments, currentEmployeeRev
       <GlassSurface variant="sheet" className="space-y-4 p-5">
         <header className="flex items-center justify-between gap-2">
           <h2 id="executor-transfer-title" className="font-display text-[17px] font-semibold">
-            {pending ? '确认原调岗操作' : '执行员工调岗'}
+            {t(pending ? 'executorTransfer.titlePending' : 'executorTransfer.title')}
           </h2>
-          <GlassButton variant="ghost" size="sm" disabled={transfer.isPending} onClick={onClose}>关闭</GlassButton>
+          <GlassButton variant="ghost" size="sm" disabled={transfer.isPending} onClick={onClose}>{t('common.close')}</GlassButton>
         </header>
-        <p className="text-sm">先由相关员工和主管协商，并由 Chief 验收内部协作任务；这里仅确认实际调岗。不会暂停员工或移交旧任务。</p>
+        <p className="text-sm">{t('executorTransfer.intro')}</p>
         {notice && <p role={notice.error ? 'alert' : 'status'} className="text-sm">{notice.text}</p>}
         {pending && !done && (
           <>
-            <p className="text-sm">原目标「{departments.find(d => d.departmentId === pending.departmentId)?.name ?? pending.departmentId}」，
-              原协作任务 {pending.planTaskId}（版本 {pending.expectedPlanRevision}）。</p>
+            <p className="text-sm">{t('executorTransfer.pendingSummary', { target: departments.find(d => d.departmentId === pending.departmentId)?.name ?? pending.departmentId, taskId: pending.planTaskId, version: pending.expectedPlanRevision })}</p>
             <GlassButton variant="prominent" disabled={transfer.isPending} onClick={submit}>
-              {transfer.isPending ? '确认中…' : '按原调岗参数重试'}
+              {t(transfer.isPending ? 'executorTransfer.confirming' : 'executorTransfer.retryOriginal')}
             </GlassButton>
           </>
         )}
         {!pending && !done && source && (
           fresh ? (
             <>
-              <label className="block text-sm">将「{source.employeeName}」调到
-                <select aria-label="目标部门" className="apple-input mt-1 block w-full p-2" value={destination}
+              <label className="block text-sm">{t('executorTransfer.moveToLabel', { name: source.employeeName })}
+                <select aria-label={t('executorTransfer.targetDeptAria')} className="apple-input mt-1 block w-full p-2" value={destination}
                   onChange={event => { setDestination(event.currentTarget.value); setPlan(''); setCursor(undefined); setNotice(undefined); }}>
-                  <option value="">请选择另一部门</option>
+                  <option value="">{t('executorTransfer.selectDept')}</option>
                   {destinations.map(dept => <option key={dept.departmentId} value={dept.departmentId}>{dept.name}</option>)}
                 </select>
               </label>
               {selectedDepartment && (
-                <section aria-label="已验收的内部协作任务" className="space-y-2">
+                <section aria-label={t('executorTransfer.acceptedTasksAria')} className="space-y-2">
                   {plans.isError ?
-                    <GlassButton variant="ghost" size="sm" onClick={() => void plans.refetch()}>协作任务不可用，重试</GlassButton>
+                    <GlassButton variant="ghost" size="sm" onClick={() => void plans.refetch()}>{t('executorTransfer.tasksError')}</GlassButton>
                     : plans.isSuccess ? (
                       <>
-                        <label className="block text-sm">打开协作任务
+                        <label className="block text-sm">{t('executorTransfer.openTaskLabel')}
                           <select className="apple-input mt-1 block w-full p-2" value={plan}
                             onChange={event => { setPlan(event.currentTarget.value); setNotice(undefined); }}>
-                            <option value="">请选择已验收的内部任务</option>
+                            <option value="">{t('executorTransfer.selectTask')}</option>
                             {plans.data.items.filter(task => task.internalOnly === true && task.level === 'root' &&
                               task.status === 'accepted' && task.assignee.employeeId === source.routerId &&
                               task.reviewer.employeeId === source.chiefId)
                               .map(task => <option key={task.taskId} value={task.taskId}>{task.title}</option>)}
                           </select>
                         </label>
-                        {cursor && <GlassButton variant="ghost" size="sm" onClick={() => { setCursor(undefined); setPlan(''); }}>返回首页</GlassButton>}
+                        {cursor && <GlassButton variant="ghost" size="sm" onClick={() => { setCursor(undefined); setPlan(''); }}>{t('common.firstPage')}</GlassButton>}
                         {plans.data.nextCursor && <GlassButton variant="ghost" size="sm" onClick={() => {
                           setCursor(plans.data.nextCursor!); setPlan('');
-                        }}>下一页</GlassButton>}
+                        }}>{t('common.nextPage')}</GlassButton>}
                       </>
-                    ) : <p role="status" className="text-sm">正在读取协作任务…</p>}
+                    ) : <p role="status" className="text-sm">{t('executorTransfer.loadingTasks')}</p>}
                 </section>
               )}
               {plan && currentPlan.isError && (
-                <GlassButton variant="ghost" size="sm" onClick={() => void currentPlan.refetch()}>任务详情不可用，重试</GlassButton>
+                <GlassButton variant="ghost" size="sm" onClick={() => void currentPlan.refetch()}>{t('executorTransfer.detailError')}</GlassButton>
               )}
-              {detail && !approval && <p role="alert" className="text-sm">此任务的已验收成果没有同时引用该员工与所选部门，不能确认调岗。</p>}
+              {detail && !approval && <p role="alert" className="text-sm">{t('executorTransfer.missingBinding')}</p>}
               {detail && approval && (
-                <section aria-label="核对调岗计划" className="space-y-2">
-                  <h3 className="font-semibold">{detail.task.title} · 版本 {detail.task.revision}</h3>
+                <section aria-label={t('executorTransfer.reviewPlanAria')} className="space-y-2">
+                  <h3 className="font-semibold">{t('executorTransfer.planTitle', { title: detail.task.title, version: detail.task.revision })}</h3>
                   <p className="whitespace-pre-wrap break-words rounded border border-current/15 p-3 text-sm">{approval.resultMarkdown}</p>
-                  <GlassButton variant="prominent" onClick={submit} disabled={currentPlan.isFetching || transfer.isPending}>确认调岗</GlassButton>
+                  <GlassButton variant="prominent" onClick={submit} disabled={currentPlan.isFetching || transfer.isPending}>{t('executorTransfer.confirmTransfer')}</GlassButton>
                 </section>
               )}
             </>
-          ) : <p role="alert" className="text-sm">员工资料已更新。请关闭后重新核对员工及协作任务。</p>
+          ) : <p role="alert" className="text-sm">{t('executorTransfer.employeeStale')}</p>
         )}
       </GlassSurface>
     </dialog>

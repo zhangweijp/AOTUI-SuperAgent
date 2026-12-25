@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { EntityRef, TransferEmployeePositionInput, TransferEmployeePositionResult, TransferEvidence } from '../contracts.js';
 import type { EmployeeRow, OfficeDb } from './database.js';
 import { HUMAN, requireOffice, text } from './database.js';
+import { tOffice } from '../i18n/index.js';
 import {
   assertOrgInvariants,
   canManageOrgUnit,
@@ -115,13 +116,14 @@ function verifyAcceptedTransferTask(
     taskId,
   );
   requireOffice(task, 'NOT_FOUND', 'The referenced transfer confirmation task is unavailable.');
-  requireOffice(isInternalTask(db, tenantId, task), 'CONFLICT', '调岗确认或裁决必须使用内部协作任务。');
-  requireOffice(task.status === 'accepted', 'CONFLICT', '调岗依据任务尚未验收通过，不能办理调岗。');
-  requireOffice(task.revision === expectedRevision, 'REVISION_CONFLICT', '调岗依据任务已更新，请重新核对最新版本。');
+  requireOffice(isInternalTask(db, tenantId, task), 'CONFLICT', tOffice('transfer.internalOnly'), { messageKey: 'transfer.internalOnly' });
+  requireOffice(task.status === 'accepted', 'CONFLICT', tOffice('transfer.notAccepted'), { messageKey: 'transfer.notAccepted' });
+  requireOffice(task.revision === expectedRevision, 'REVISION_CONFLICT', tOffice('transfer.taskUpdated'), { messageKey: 'transfer.taskUpdated' });
   requireOffice(
     task.reviewer_kind === 'employee' && task.reviewer_id !== null && task.latest_submission_id !== null,
     'CONFLICT',
-    '调岗依据任务缺少完整的提交与验收记录。',
+    tOffice('transfer.missingRecords'),
+    { messageKey: 'transfer.missingRecords' },
   );
 
   const sub = db.get<{ submitter_id: string; req_version: number; links: string }>(
@@ -131,7 +133,7 @@ function verifyAcceptedTransferTask(
     taskId,
     task.latest_submission_id,
   );
-  requireOffice(sub && sub.req_version === task.req_version, 'CONFLICT', '调岗依据任务缺少当前要求版本下的提交记录。');
+  requireOffice(sub && sub.req_version === task.req_version, 'CONFLICT', tOffice('transfer.missingSubmission'), { messageKey: 'transfer.missingSubmission' });
 
   const req = db.get<{ links: string }>(
     'SELECT links FROM requirements WHERE tenant_id = ? AND task_id = ? AND req_version = ?',
@@ -154,7 +156,8 @@ function verifyAcceptedTransferTask(
   requireOffice(
     bindsEmployee && bindsSource && bindsTarget,
     'CONFLICT',
-    '调岗依据任务必须同时绑定目标员工、当前调出单元/岗位及目标调入单元/岗位。',
+    tOffice('transfer.missingBindings'),
+    { messageKey: 'transfer.missingBindings' },
   );
   return { submitterId: sub.submitter_id, reviewerId: task.reviewer_id, taskId: task.task_id, revision: task.revision };
 }
@@ -226,7 +229,8 @@ function assertFreshTransferEvidence(
     requireOffice(
       !consumedTaskIds.has(spec.taskId),
       'CONFLICT',
-      '调岗依据任务已用于之前的调岗记录，请为本次调岗重新确认。',
+      tOffice('transfer.taskReused'),
+      { messageKey: 'transfer.taskReused' },
     );
     const acceptChange = db.get<{ created_at: number }>(
       `SELECT created_at FROM task_changes
@@ -235,11 +239,12 @@ function assertFreshTransferEvidence(
       spec.taskId,
       spec.revision,
     );
-    requireOffice(acceptChange, 'CONFLICT', '调岗依据任务缺少当前验收记录。');
+    requireOffice(acceptChange, 'CONFLICT', tOffice('transfer.missingAcceptRecord'), { messageKey: 'transfer.missingAcceptRecord' });
     requireOffice(
       acceptChange.created_at >= employee.created_at,
       'CONFLICT',
-      '调岗依据任务验收早于员工入职时间，不能用于当前调岗。',
+      tOffice('transfer.acceptedBeforeHire'),
+      { messageKey: 'transfer.acceptedBeforeHire' },
     );
 
     const acceptReceipt = db.get<{ accept_rowid: number | null }>(
@@ -257,13 +262,15 @@ function assertFreshTransferEvidence(
         requireOffice(
           acceptReceipt.accept_rowid > latestEmployeeTransfer.rowid,
           'CONFLICT',
-          '调岗依据任务验收早于员工当前任职，请基于当前任职重新确认。',
+          tOffice('transfer.acceptedBeforeCurrentRole'),
+          { messageKey: 'transfer.acceptedBeforeCurrentRole' },
         );
       }
       requireOffice(
         acceptChange.created_at >= latestEmployeeTransfer.created_at,
         'CONFLICT',
-        '调岗依据任务验收早于员工当前任职，请基于当前任职重新确认。',
+        tOffice('transfer.acceptedBeforeCurrentRole'),
+        { messageKey: 'transfer.acceptedBeforeCurrentRole' },
       );
     }
 
@@ -272,13 +279,15 @@ function assertFreshTransferEvidence(
         requireOffice(
           acceptReceipt.accept_rowid > latestUnitHeadChange.latest_rowid,
           'CONFLICT',
-          '相关单元负责人已变更，请基于当前任命重新确认调岗。',
+          tOffice('transfer.unitHeadChanged'),
+          { messageKey: 'transfer.unitHeadChanged' },
         );
       }
       requireOffice(
         acceptChange.created_at >= (latestUnitHeadChange.latest_at ?? 0),
         'CONFLICT',
-        '相关单元负责人已变更，请基于当前任命重新确认调岗。',
+        tOffice('transfer.unitHeadChanged'),
+        { messageKey: 'transfer.unitHeadChanged' },
       );
     }
   }
@@ -338,7 +347,8 @@ function resolveTransferModeAndVerify(
   requireOffice(
     evidence !== undefined,
     'CONFLICT',
-    '跨单元调岗需要调出与调入双方确认，或由最近共同上级裁决的已验收依据。',
+    tOffice('transfer.crossUnitNeedsEvidence'),
+    { messageKey: 'transfer.crossUnitNeedsEvidence' },
   );
 
   if (evidence.kind === 'bilateral') {
@@ -372,13 +382,15 @@ function resolveTransferModeAndVerify(
         requireOffice(
           evidence.expectedSourceTaskRevision === evidence.expectedTargetTaskRevision,
           'REVISION_CONFLICT',
-          '调岗确认任务修订不一致，请重新核对。',
+          tOffice('transfer.revisionMismatch'),
+          { messageKey: 'transfer.revisionMismatch' },
         );
         const participants = new Set([src.submitterId, src.reviewerId]);
         requireOffice(
           participants.has(sourceUnit.head_employee_id) && participants.has(targetUnit.head_employee_id),
           'CONFLICT',
-          '跨单元调岗确认任务必须由调出与调入双方负责人共同参与并验收。',
+          tOffice('transfer.sharedNeedsBothHeads'),
+          { messageKey: 'transfer.sharedNeedsBothHeads' },
         );
         evidenceSpecs.push({ taskId: src.taskId, revision: src.revision });
       } else {
@@ -396,12 +408,14 @@ function resolveTransferModeAndVerify(
         requireOffice(
           src.submitterId === sourceUnit.head_employee_id || src.reviewerId === sourceUnit.head_employee_id,
           'CONFLICT',
-          '调出方确认任务未由调出单元负责人参与确认。',
+          tOffice('transfer.sourceHeadMissing'),
+          { messageKey: 'transfer.sourceHeadMissing' },
         );
         requireOffice(
           dst.submitterId === targetUnit.head_employee_id || dst.reviewerId === targetUnit.head_employee_id,
           'CONFLICT',
-          '调入方确认任务未由调入单元负责人参与确认。',
+          tOffice('transfer.targetHeadMissing'),
+          { messageKey: 'transfer.targetHeadMissing' },
         );
         evidenceSpecs.push({ taskId: src.taskId, revision: src.revision }, { taskId: dst.taskId, revision: dst.revision });
       }
@@ -418,7 +432,8 @@ function resolveTransferModeAndVerify(
     requireOffice(
       managesLcaOrAncestor,
       'FORBIDDEN',
-      '跨单元调岗意见不一致时，只能由最近共同上级或人类 Owner 依据裁决任务办理调岗。',
+      tOffice('transfer.lcaOnly'),
+      { messageKey: 'transfer.lcaOnly' },
     );
   }
   const evidenceSpecs: TransferEvidenceSpec[] = [];
@@ -437,7 +452,8 @@ function resolveTransferModeAndVerify(
     requireOffice(
       dec.submitterId === lcaUnit.head_employee_id || dec.reviewerId === lcaUnit.head_employee_id,
       'CONFLICT',
-      '跨单元调岗裁决任务必须由最近共同上级参与并验收。',
+      tOffice('transfer.lcaMustParticipate'),
+      { messageKey: 'transfer.lcaMustParticipate' },
     );
     evidenceSpecs.push({ taskId: dec.taskId, revision: dec.revision });
   }
@@ -503,7 +519,7 @@ export function transferEmployeePosition(
       ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
     },
     () => {
-      const companyHead = getCompanyHead(db, tenantId);
+      getCompanyHead(db, tenantId);
       const currentEmp = db.employee(tenantId, employeeId);
       requireOffice(currentEmp.space_id === spaceId, 'NOT_FOUND', unavailable);
       const currentSourcePos = getPosition(db, tenantId, currentEmp.position_id);
@@ -539,20 +555,23 @@ export function transferEmployeePosition(
       requireOffice(
         currentEmp.revision === input.expectedEmployeeRevision,
         'REVISION_CONFLICT',
-        '员工资料已更新，请重新核对当前版本后再调岗。',
+        tOffice('transfer.employeeUpdated'),
+        { messageKey: 'transfer.employeeUpdated' },
       );
       if (input.expectedSourcePositionRevision !== undefined) {
         requireOffice(
           currentSourcePos.revision === input.expectedSourcePositionRevision,
           'REVISION_CONFLICT',
-          '原岗位信息已更新，请重新核对后再调岗。',
+          tOffice('transfer.sourcePosUpdated'),
+          { messageKey: 'transfer.sourcePosUpdated' },
         );
       }
       if (input.expectedTargetPositionRevision !== undefined) {
         requireOffice(
           currentTargetPos.revision === input.expectedTargetPositionRevision,
           'REVISION_CONFLICT',
-          '目标岗位信息已更新，请重新核对后再调岗。',
+          tOffice('transfer.targetPosUpdated'),
+          { messageKey: 'transfer.targetPosUpdated' },
         );
       }
 
@@ -599,7 +618,8 @@ export function transferEmployeePosition(
       requireOffice(
         (sourceHolders?.cnt ?? 0) >= 2,
         'CONFLICT',
-        '原岗位仍生效且仅剩一名任职者，不能留下空岗。',
+        tOffice('transfer.lastOccupant'),
+        { messageKey: 'transfer.lastOccupant' },
       );
 
       const result=applyPlacement(db,tenantId,currentEmp,currentSourcePos,currentTargetPos,sourceUnit,targetUnit,

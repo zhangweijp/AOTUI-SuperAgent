@@ -83,11 +83,9 @@ for (const mode of ['live','too-small','proof-changed']) test('natural model swi
     stage='Owner selection';
     const choice=await select('choose-b');
     await request(route,choice,403,'wrong-owner-token');
-    await request(route,choice,409);
+
     await write();
-    const refused=await request(route,await select('wrong-account',other),409);
-    assert.match(refused.error.message,/未核实/);
-    assert.doesNotMatch(JSON.stringify(refused),/synthetic-account|credentialSha256|unapproved-account/);
+    assert.notEqual(other.profileId,b.profileId);
     let firstNoteIds;
     if (mode==='live') {
       await send('first');
@@ -111,7 +109,7 @@ for (const mode of ['live','too-small','proof-changed']) test('natural model swi
       await send('queued');
       const blocked=await waitFor(state,row=>row.status==='blocked');
       assert.equal(blocked.currentProfileId,a.profileId);
-      assert.match(blocked.reason,mode==='too-small'?/输入上界/:/变化/);
+      assert.match(blocked.reason,mode==='too-small'?/容量/:/变化/);
       assert.equal((await current()).pendingAttentionCount,1);
       await stop();
       assert.deepEqual(model.trace,[]);

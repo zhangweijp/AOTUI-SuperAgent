@@ -208,7 +208,10 @@ test('an unconfirmed actual CloseReport keeps its fence until a new report, and 
   assert.equal(f.scheduler.activity(f.employee('a')).hostStatus.primary,'ResourceBlocked');
   const report=f.scheduler.lastCloseReport('a');
   assert.equal(report.resourcesReleased,false);assert.equal(report.failureCount,1);assert.equal(report.unresolvedInvocationCount,1);
-  released=true;await f.scheduler.control(f.employee('a'),{action:'retry_close'});
+  released=true;
+  Object.assign(f.agents.get('a'),{paused:false,controlRevision:3});
+  await f.scheduler.control(f.employee('a'),{action:'resume'});
+  assert.equal(f.scheduler.activity(f.employee('a')).hostStatus.primary,'Dormant');
   assert.equal(f.scheduler.lastCloseReport('a').resourcesReleased,true);await f.scheduler.close();
   const entered=gate(), resume=gate(), late=fixture(['b'],{desktop:()=>{entered.open();return resume.promise;}});
   await late.scheduler.start();await entered.promise;
@@ -400,4 +403,30 @@ test('exhausted E_MODEL_RESPONSE_INVALID preserves validationReason, avoids cont
   await until(()=>f.log.filter(r=>r[0]==='run' && r[1]==='invalid').length===4);
   assert.equal(f.scheduler.activity(f.employee('invalid')).blockingReason,'none');
   await f.scheduler.close();
+});
+
+for (const code of ['E_SUMMARY_OUTPUT','E_SUMMARY_NOT_SMALLER']) test('a rejected checkpoint stops repeated model calls until resume: '+code,async t=>{
+  let clock=Date.now(),failed=true;
+  t.mock.method(Date,'now',()=>clock);
+  const f=fixture(['chief'],{async run({agentId,run,config}) {
+    if(failed) {
+      await config.onRunFailure({...run,kind:'incomplete-or-failed',issue:{code}});
+      return {kind:'incomplete-or-failed'};
+    }
+    f.pending.get(agentId).length=0;
+    return {kind:'normal-final'};
+  }});
+  t.after(()=>f.scheduler.close());
+  await f.scheduler.start();
+  const state=()=>f.scheduler.activity(f.employee('chief'));
+  await until(()=>state().blockingDetail===code);
+  assert.equal(state().blockingReason,'context_blocked');
+  assert.equal(state().nextRetryAt,null);
+  clock+=60000;f.scheduler.wake();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.log.filter(r=>r[0]==='run').length,1);
+  failed=false;
+  f.agents.get('chief').controlRevision+=1;
+  await f.scheduler.control(f.employee('chief'),{action:'resume'});
+  await until(()=>f.log.filter(r=>r[0]==='run').length===2);
+  assert.equal(state().blockingReason,'none');
 });

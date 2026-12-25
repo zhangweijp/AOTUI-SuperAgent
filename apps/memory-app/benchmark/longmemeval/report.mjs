@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
-import {join,resolve} from 'node:path';
+import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {categories} from './dataset.mjs';
 import {loadEvaluation,checkLabels,parseLines,judgeModel,evaluatorRevision} from './evaluate.mjs';

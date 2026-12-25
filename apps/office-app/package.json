@@ -33,7 +33,6 @@
     "better-sqlite3": "13.2.0"
   },
   "devDependencies": {
-    "@aotui/core": "0.2.0-rc.4",
     "@aotui/runtime": "9.0.0-rc.4",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.15.21",

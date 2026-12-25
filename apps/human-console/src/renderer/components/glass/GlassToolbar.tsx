@@ -28,7 +28,7 @@ export const GlassToolbar: React.FC<GlassToolbarProps> = ({
       } ${className}`.trim()}
       style={bordered ? { borderColor: 'var(--canvas-hairline)' } : undefined}
     >
-      <div className="titlebar-no-drag flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 items-center gap-3">
         {left}
         {(title || subtitle) && (
           <div className="min-w-0">

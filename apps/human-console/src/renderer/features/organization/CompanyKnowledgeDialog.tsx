@@ -7,12 +7,14 @@ import {
   clearCompanyKnowledgeDraft, readCompanyKnowledgeDraft, saveCompanyKnowledgeDraft, useUiStore,
   type PendingCompanyKnowledgeRelease,
 } from '../../stores/ui-preferences';
+import { useTranslation } from '../../i18n/react';
 
 export function CompanyKnowledgeDialog({ tenantId, companyName, onClose }: {
   tenantId: string;
   companyName: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('organization');
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
   const openTaskDrawer = useUiStore((state) => state.openTaskDrawer);
@@ -51,24 +53,24 @@ export function CompanyKnowledgeDialog({ tenantId, companyName, onClose }: {
     mutationFn: (draft: PendingCompanyKnowledgeRelease) => {
       const signal = getTenantSignal();
       if (draft.tenantId !== useUiStore.getState().activeTenantId || signal.aborted) {
-        throw new Error('原公司已切换。');
+        throw new Error(t('knowledge.companySwitched'));
       }
       return client!.publishCompanyKnowledge(draft.tenantId, draft.knowledgeId, draft, { signal });
     },
     onSuccess: (result, draft) => {
       if (clearCompanyKnowledgeDraft(draft)) setPending(null);
-      setNotice({ text: '已确认第 ' + result.publishedVersion + ' 版的公司发布回执，当前可见范围以刷新后的详情为准。', error: false });
+      setNotice({ text: t('knowledge.publishConfirmed', { version: result.publishedVersion }), error: false });
       void refresh();
     },
     onError: (error, draft) => {
       if (error instanceof ApiClientError && error.code === 'REVISION_CONFLICT' && clearCompanyKnowledgeDraft(draft)) {
         setPending(null);
         selectId(null);
-        setNotice({ text: '已审核版本发生变化，本次没有发布。请选择并重新核对。', error: true });
+        setNotice({ text: t('knowledge.revisionConflict'), error: true });
         void refresh();
         return;
       }
-      setNotice({ text: '尚未确认发布结果。只重试原公司、原知识和原版本，不会发布新版本。', error: true });
+      setNotice({ text: t('knowledge.publishUnconfirmed'), error: true });
     },
   });
 
@@ -88,7 +90,7 @@ export function CompanyKnowledgeDialog({ tenantId, companyName, onClose }: {
       expectedRevision: detail.revision, publishedVersion: detail.publishedVersion,
     };
     if (!saveCompanyKnowledgeDraft(draft)) {
-      setNotice({ text: '无法在本机保留安全重试所需的版本信息，尚未提交。', error: true });
+      setNotice({ text: t('knowledge.storageFailed'), error: true });
       return;
     }
     setPending(draft);
@@ -102,25 +104,25 @@ export function CompanyKnowledgeDialog({ tenantId, companyName, onClose }: {
       onCancel={event => { event.preventDefault(); if (!release.isPending) onClose(); }}>
       <GlassSurface variant="sheet" className="space-y-4 p-5">
         <header className="flex items-center justify-between gap-2">
-          <h2 id="company-knowledge-title" className="font-display text-[17px] font-semibold">公司知识</h2>
-          <GlassButton variant="ghost" size="sm" disabled={release.isPending} onClick={onClose}>关闭</GlassButton>
+          <h2 id="company-knowledge-title" className="font-display text-[17px] font-semibold">{t('knowledge.title')}</h2>
+          <GlassButton variant="ghost" size="sm" disabled={release.isPending} onClick={onClose}>{t('common.close')}</GlassButton>
         </header>
-        <p className="text-sm">只列出部门已审核的版本。发布后，本公司「{companyName}」的在职员工可以查看该版，不会通知全员。</p>
+        <p className="text-sm">{t('knowledge.description', { name: companyName })}</p>
         {notice && <p role={notice.error ? 'alert' : 'status'} className="text-sm">{notice.text}</p>}
         {pending && (
-          <section aria-label="上次发布">
-            <p className="text-sm">已保存第 {pending.publishedVersion} 版的原操作，只可按原参数重试。</p>
+          <section aria-label={t('knowledge.lastPublishAria')}>
+            <p className="text-sm">{t('knowledge.savedVersion', { version: pending.publishedVersion })}</p>
             <GlassButton className="mt-1" variant="prominent" size="sm" disabled={release.isPending} onClick={submit}>
-              {release.isPending ? '确认中…' : '按原版本重试'}
+              {release.isPending ? t('knowledge.confirming') : t('knowledge.retryOriginalVersion')}
             </GlassButton>
           </section>
         )}
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-          <section aria-label="部门已审核列表" className="space-y-2">
+          <section aria-label={t('knowledge.listAria')} className="space-y-2">
             {list.isError ? (
-              <GlassButton variant="ghost" size="sm" onClick={() => void list.refetch()}>列表不可用，重试</GlassButton>
-            ) : !list.isSuccess ? <p role="status" className="text-sm">正在读取已审核知识…</p> :
-              list.data.items.length === 0 ? <p className="text-sm">没有可核对的知识。</p> : (
+              <GlassButton variant="ghost" size="sm" onClick={() => void list.refetch()}>{t('knowledge.listError')}</GlassButton>
+            ) : !list.isSuccess ? <p role="status" className="text-sm">{t('knowledge.loadingList')}</p> :
+              list.data.items.length === 0 ? <p className="text-sm">{t('knowledge.emptyList')}</p> : (
                 <ul className="space-y-1">
                   {list.data.items.map(item => (
                     <li key={item.knowledgeId}>
@@ -128,48 +130,48 @@ export function CompanyKnowledgeDialog({ tenantId, companyName, onClose }: {
                         aria-pressed={selected === item.knowledgeId} disabled={Boolean(pending)}
                         onClick={() => { selectId(item.knowledgeId); setNotice(undefined); }}>
                         <span className="block break-words">{item.title}</span>
-                        <span className="text-xs">第 {item.publishedVersion} 版 · {item.audience === 'company' ? '公司可见' : '部门可见'}</span>
+                        <span className="text-xs">{t('knowledge.itemMeta', { version: item.publishedVersion, audience: t(item.audience === 'company' ? 'knowledge.audienceCompany' : 'knowledge.audienceDepartment') })}</span>
                       </button>
                     </li>
                   ))}
                 </ul>
               )}
             <div className="flex flex-wrap gap-2">
-              {cursor && <GlassButton variant="ghost" size="sm" onClick={() => setCursor(undefined)}>返回首页</GlassButton>}
+              {cursor && <GlassButton variant="ghost" size="sm" onClick={() => setCursor(undefined)}>{t('common.firstPage')}</GlassButton>}
               {list.isSuccess && list.data.nextCursor && (
-                <GlassButton variant="ghost" size="sm" onClick={() => setCursor(list.data.nextCursor!)}>下一页</GlassButton>
+                <GlassButton variant="ghost" size="sm" onClick={() => setCursor(list.data.nextCursor!)}>{t('common.nextPage')}</GlassButton>
               )}
             </div>
           </section>
-          <section aria-label="核对发布版本" className="min-w-0 space-y-2">
+          <section aria-label={t('knowledge.reviewAria')} className="min-w-0 space-y-2">
             {selected && preview.isError ?
-              <GlassButton variant="ghost" size="sm" onClick={() => void preview.refetch()}>此版本暂不可读，重新读取</GlassButton>
-              : selected && !detail ? <p role="status" className="text-sm">正在读取版本…</p> : null}
+              <GlassButton variant="ghost" size="sm" onClick={() => void preview.refetch()}>{t('knowledge.detailError')}</GlassButton>
+              : selected && !detail ? <p role="status" className="text-sm">{t('knowledge.loadingDetail')}</p> : null}
             {detail ? (
               <>
                 <h3 className="break-words font-semibold">{detail.title}</h3>
-                <p className="text-sm">第 {detail.publishedVersion} 版 · 当前{detail.audience === 'company' ? '公司可见' : '部门可见'}</p>
+                <p className="text-sm">{t('knowledge.detailMeta', { version: detail.publishedVersion, audience: t(detail.audience === 'company' ? 'knowledge.audienceCompany' : 'knowledge.audienceDepartment') })}</p>
                 <div className="whitespace-pre-wrap break-words rounded border border-current/15 p-3 text-sm">
                   {detail.body}
                 </div>
                 {detail.sourceTasks.length > 0 && (
-                  <ul aria-label="来源任务" className="space-y-1">
+                  <ul aria-label={t('knowledge.sourceTasksAria')} className="space-y-1">
                     {detail.sourceTasks.map(source => <li key={source.id}>
                       <GlassButton variant="ghost" size="sm" disabled={release.isPending} onClick={() => {
                         const task = source.id;
                         onClose();
                         openTaskDrawer(task);
-                      }}>查看来源任务 {source.id}</GlassButton>
+                      }}>{t('knowledge.viewSourceTask', { id: source.id })}</GlassButton>
                     </li>)}
                   </ul>
                 )}
                 {!pending && detail.audience === 'department' && (
                   <GlassButton variant="prominent" disabled={preview.isFetching || release.isPending} onClick={submit}>
-                    将此版本发布到本公司
+                    {t('knowledge.publishToCompany')}
                   </GlassButton>
                 )}
               </>
-            ) : !selected ? <p className="text-sm">请从列表打开一版，核对正文和来源后再发布。</p> : null}
+            ) : !selected ? <p className="text-sm">{t('knowledge.pickOneHint')}</p> : null}
           </section>
         </div>
       </GlassSurface>

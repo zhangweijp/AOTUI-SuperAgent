@@ -119,7 +119,7 @@ function acceptInternalTask(
   });
 }
 
-describe('M2-A: Personal app_requests, position apps/skills, cross-unit transfer LCA/anti-reuse & narrowing guard', () => {
+describe('M2-A: Personal app_requests, position apps, cross-unit transfer LCA/anti-reuse & narrowing guard', () => {
   it('A3/T6/13-08: enforces personal app_requests lifecycle, Owner-only-for-chief rule, unit handoff approver transfer & reconfirmation', async () => {
     const dir = makeTempDir('office-app-req-');
     const office = await openOfficeService({ dbPath: join(dir, 'office.sqlite'), spaceId, launchId: 'launch', hostEpoch: 1 });
@@ -222,21 +222,12 @@ describe('M2-A: Personal app_requests, position apps/skills, cross-unit transfer
       expect((await office.readEmployeeEffectiveApps(tenantId, 'lin')).entitledAppIds).toEqual(['memory', 'office']);
       expect((await office.readTrustedGuidance(binding('lin'))).source.approvedApps).toEqual(['memory', 'office']);
 
-      // Updating position skills & apps (removing 'memory' from a position retains approved personal 'memory'; cannot remove 'office')
+      // Updating position apps (removing 'memory' from a position retains approved personal 'memory'; cannot remove 'office')
       await expect(
         office.updatePositionApps(tenantId, 'pos-head', { operationKey: 'drop-office', expectedRevision: 1, apps: ['memory'] }),
       ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
       const chiefGuidanceBefore = await office.readTrustedGuidance(binding('chief'));
-      const updatedSkills = await office.updatePositionSkills(tenantId, 'pos-head', {
-        operationKey: 'set-head-skills',
-        expectedRevision: chiefGuidanceBefore.source.positionRevision,
-        skills: ['company-routing', 'org-oversight'],
-      });
-      expect(updatedSkills.skills).toEqual(['company-routing', 'org-oversight']);
-      expect(chiefGuidanceBefore.isCurrent()).toBe(false);
-      const chiefGuidanceAfter = await office.readTrustedGuidance(binding('chief'));
-      expect(chiefGuidanceAfter.source.positionSkills).toEqual(['company-routing', 'org-oversight']);
-      expect(chiefGuidanceAfter.source.myRoleRevision).toBeGreaterThan(chiefGuidanceBefore.source.myRoleRevision);
+      expect(chiefGuidanceBefore.source).not.toHaveProperty('positionSkills');
 
       // Update pos-head apps to ['office'] only, while Chief has personal approved 'db-client': overlapping personal stays entitled!
       const chiefReq = await office.submitAppRequest(
@@ -256,9 +247,12 @@ describe('M2-A: Personal app_requests, position apps/skills, cross-unit transfer
       expect(chiefApproved.decidedByKind).toBe('human');
       await office.updatePositionApps(tenantId, 'pos-head', {
         operationKey: 'head-office-only',
-        expectedRevision: updatedSkills.revision,
+        expectedRevision: chiefGuidanceBefore.source.positionRevision,
         apps: ['office'],
       });
+      expect(chiefGuidanceBefore.isCurrent()).toBe(false);
+      const chiefGuidanceAfter = await office.readTrustedGuidance(binding('chief'));
+      expect(chiefGuidanceAfter.source.myRoleRevision).toBeGreaterThan(chiefGuidanceBefore.source.myRoleRevision);
       const chiefApps = await office.readEmployeeEffectiveApps(tenantId, 'chief');
       expect(chiefApps.positionAppIds).toEqual(['office']);
       expect(chiefApps.approvedPersonalAppIds).toEqual(['db-client']);

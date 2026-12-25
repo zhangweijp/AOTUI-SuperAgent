@@ -18,40 +18,13 @@ export interface OfficeWorkerBinding {
   installationId: string;
   incarnationId: string;
   grantId: string;
+  bindingId?: string;
 }
 
 export interface OfficeWorkerLaunch {
   bindingId: string;
   config: { office: { endpoint: string; credential: string; calendarEnabled?: true; knowledgeEnabled?: true; channelsEnabled?: true;
-    skillsEnabled?: true; requestableAppIds?: readonly string[] } };
-}
-
-export interface OfficeSkillSummary {
-  id: string;
-  source: 'position' | 'project';
-  description: string;
-  revision: string;
-}
-
-export interface OfficeSkillSelection {
-  id: string;
-  revision: string;
-  path?: string;
-  fileRevision?: string;
-}
-
-export interface OfficeSkillAccess {
-  binding: OfficeWorkerBinding;
-  registrationId: string;
-  positionId: string;
-  positionRevision: number;
-  positionSkills: readonly string[];
-  isCurrent(): boolean;
-}
-
-export interface OfficeSkillActions {
-  list(access: OfficeSkillAccess): Promise<OfficeSkillSummary[]>;
-  select(access: OfficeSkillAccess, selection: OfficeSkillSelection | null): Promise<OfficeSkillSelection | null>;
+    requestableAppIds?: readonly string[] } };
 }
 
 export interface OfficeAttention extends OfficeWorkerBinding {
@@ -84,6 +57,8 @@ export interface PrivilegeNarrowingSettledEvent extends PrivilegeNarrowingScope 
 }
 
 export interface OfficeServiceOptions {
+  /** Host-side notification after an operation capable of committing a DM. */
+  onConversationCommit?: (tenantId: string) => void;
   dbPath: string;
   spaceId: string;
   launchId: string;
@@ -117,7 +92,6 @@ export interface ProvisionPositionSeed {
   name?: string;
   brief?: string;
   apps?: readonly string[];
-  skills?: readonly string[];
 }
 
 export interface ProvisionEmployeeSeed {
@@ -186,7 +160,6 @@ export interface OfficePosition {
   briefVersion: number;
   brief: string;
   apps: string[];
-  skills: string[];
   active: boolean;
   revision: number;
 }
@@ -255,7 +228,6 @@ export interface TrustedEmployeeGuidance {
   myRoleRevision: number;
   homeProjectionSeq: number;
   approvedApps: string[];
-  positionSkills: string[];
 }
 
 export interface DelegationCandidate {
@@ -337,7 +309,6 @@ export interface CreateUnitWithStaffInput {
   positionBrief: string;
   roleKindId?: string;
   apps?: readonly string[];
-  skills?: readonly string[];
   employee: ProvisionEmployeeSeed;
   binding?: OfficeWorkerBinding;
 }
@@ -350,7 +321,6 @@ export interface AddPositionWithStaffInput {
   brief: string;
   roleKindId?: string;
   apps?: readonly string[];
-  skills?: readonly string[];
   employee: ProvisionEmployeeSeed;
   binding?: OfficeWorkerBinding;
   expectedUnitRevision?: number;
@@ -487,19 +457,6 @@ export interface UpdatePositionAppsResult {
   positionId: string;
   unitId: string;
   apps: string[];
-  revision: number;
-}
-
-export interface UpdatePositionSkillsInput {
-  operationKey: string;
-  expectedRevision: number;
-  skills: readonly string[];
-}
-
-export interface UpdatePositionSkillsResult {
-  positionId: string;
-  unitId: string;
-  skills: string[];
   revision: number;
 }
 

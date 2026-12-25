@@ -1,10 +1,7 @@
 import type { AppLaunchConfig } from '@aotui/sdk';
-import type { OfficeSkillSelection, OfficeSkillSummary } from '../contracts.js';
 import type { OfficeOperations, workerMethods } from '../service/operations.js';
 
 type WorkerOperations = Pick<OfficeOperations, typeof workerMethods[number]> & {
-  list_skills(credential: string, registrationId: string): OfficeSkillSummary[];
-  select_skill(credential: string, registrationId: string, selection: OfficeSkillSelection | null): OfficeSkillSelection | null;
 };
 type WorkerMethod = keyof WorkerOperations;
 type NoCredential<Args> = Args extends [string, ...infer Rest] ? Rest : never;

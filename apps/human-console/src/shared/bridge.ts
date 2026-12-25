@@ -1,3 +1,6 @@
+import type { LocalePreference, SupportedLocale } from './i18n/locales';
+
+export type { LocalePreference, SupportedLocale };
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
 export type GlassCapability =
@@ -19,6 +22,9 @@ export interface ConsoleRuntimeConfig {
   glassCapability: GlassCapability;
   resolvedTheme: ResolvedTheme;
   reducedTransparency: boolean;
+  localePreference?: LocalePreference;
+  resolvedLocale?: SupportedLocale;
+  systemLocale?: string;
   descriptorError?: string | null;
   legacyProfilePreserved?: boolean;
 }
@@ -26,6 +32,7 @@ export interface ConsoleRuntimeConfig {
 export interface HumanConsoleBridge {
   getRuntimeConfig(): Promise<ConsoleRuntimeConfig>;
   setThemePreference(theme: ThemePreference): Promise<ResolvedTheme>;
+  setLocalePreference(locale: LocalePreference): Promise<SupportedLocale>;
   onSystemAppearanceChange(cb: (state: SystemAppearanceState) => void): () => void;
   openExternal(url: string): Promise<boolean>;
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
@@ -34,6 +41,7 @@ export interface HumanConsoleBridge {
 export const IPC_CHANNELS = {
   GET_RUNTIME_CONFIG: 'human-console:get-runtime-config',
   SET_THEME_PREFERENCE: 'human-console:set-theme-preference',
+  SET_LOCALE_PREFERENCE: 'human-console:set-locale-preference',
   APPEARANCE_CHANGED: 'human-console:appearance-changed',
   OPEN_EXTERNAL: 'human-console:open-external',
   WINDOW_CONTROL: 'human-console:window-control',

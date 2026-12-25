@@ -1,0 +1,1574 @@
+diff --git a/dist/core/agent-driver.js b/dist/core/agent-driver.js
+index ccca849..d63fc97 100644
+--- a/dist/core/agent-driver.js
++++ b/dist/core/agent-driver.js
+@@ -246,7 +246,8 @@ export class AgentDriver {
+             validateContextMessage(message);
+         const normalizedTimedMessages = allMessages.filter(message => message.role !== 'assistant' ||
+             (typeof message.content === 'string' ? message.content.trim().length > 0 : message.content.length > 0));
+-        const result = assembleContextRegions(normalizedTimedMessages, management ? [] : this.stableOrder, warning => this.logger.warn(warning), Boolean(this.config.managed));
++        const result = assembleContextRegions(normalizedTimedMessages, management ? [] : this.stableOrder, warning => this.logger.warn(warning), Boolean(this.config.managed),
++            Boolean(this.config.managed && !management && this.config.llm.businessToolUpdates));
+         const contributions = [];
+         const settled = new Set();
+         const protectedIndices = new Set();
+@@ -304,7 +305,7 @@ export class AgentDriver {
+         }
+     }
+     async captureSource(source, signal) {
+-        const policy = await this.llmClient.toolSchemaPolicy();
++        const policy = await this.llmClient.toolSchemaPolicy(!!this.config.managed);
+         signal?.throwIfAborted();
+         return source.getContext(policy, signal);
+     }
+@@ -312,11 +313,14 @@ export class AgentDriver {
+         const management = captured.find(({ context }) => context.managementOnly);
+         const selected = management ? [management] : captured;
+         const { tools, routes, owners, preserveTools } = this.collectTools(selected);
+-        const policy = await this.llmClient.toolSchemaPolicy();
++        const policy = await this.llmClient.toolSchemaPolicy(!!this.config.managed);
+         const notices = [];
+         const aiTools = Object.create(null);
+         // Convert once and check only the final tool winners, never a context borrowed solely for history.
+-        for (const [name, tool] of Object.entries(tools)) {
++        const entries = Object.entries(tools);
++        const compare = this.config.managed && this.config.llm.compareTools;
++        if (compare) entries.sort(([a], [b]) => compare(a, b));
++        for (const [name, tool] of entries) {
+             let converted;
+             try {
+                 converted = toAiSdkTool(name, tool, policy.label);
+@@ -389,8 +393,8 @@ export class AgentDriver {
+         return { tools, routes, owners, preserveTools: selected.some(({ context }) => context.preserveTools) };
+     }
+     async measureContexts(measure, captured, batch, feedback, budgetOptions) {
+-        const { messages, tools, preserveTools } = await this.prepareRequest(captured, batch, feedback, budgetOptions);
+-        return measure(messages, tools, preserveTools);
++        const { messages, tools, preserveTools, managementOnly } = await this.prepareRequest(captured, batch, feedback, budgetOptions);
++        return measure(messages, tools, preserveTools, managementOnly);
+     }
+     async fitContexts(measure, captured, batch, sealedFeedback, budgetOptions) {
+         const owner = captured.find(item => item.context.fitModelBudget && (!batch?.feedbackSource || batch.feedbackSource === item.source));
+@@ -950,11 +954,11 @@ export class AgentDriver {
+             let accepted;
+             let signatureToCommit;
+             let stableOrderToCommit;
+-            let recoveryUsed = false;
++            const recoveries = new Set();
+             const recover = async (reason, normalAttempt, allowManagement = false) => {
+-                if (!managed || recoveryUsed)
++                if (!managed || recoveries.has(reason))
+                     return false;
+-                recoveryUsed = true;
++                recoveries.add(reason);
+                 managed.check(signal);
+                 const candidateEvidence = retained.flatMap(({ context }) => context.sidecar?.messages.map(entry => entry.proof) ?? []);
+                 const recovery = managed.config.recovery;
+@@ -1029,9 +1033,19 @@ export class AgentDriver {
+                     }
+                     let measurement;
+                     let flippedOmit = false;
++                    // Switch on the complete history before degrading tool results.
++                    if (managed && allowCompaction && !compacted && this.config.llm.switchPending?.()) {
++                        measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools, prepared.managementOnly);
++                        if (measurement.estimated > measurement.inputLimit &&
++                            await recover('pre-send-budget', measurement, true)) {
++                            compacted = true;
++                            await this.captureContexts(retained, signal);
++                            continue;
++                        }
++                    }
+                     // Step 2: If tool results are present and full request exceeds budget, faithfully omit all tool result payloads first.
+                     if (hasToolResults && !omitAllToolPayloads) {
+-                        measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools);
++                        measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools, prepared.managementOnly);
+                         signal.throwIfAborted();
+                         if (measurement.estimated > measurement.inputLimit) {
+                             omitAllToolPayloads = true;
+@@ -1039,7 +1053,7 @@ export class AgentDriver {
+                             if (!hasWindowPlanner) {
+                                 prepared = await this.prepareRequest(retained, undefined, undefined, { omitAllToolPayloads: true });
+                                 signal.throwIfAborted();
+-                                measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools);
++                                measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools, prepared.managementOnly);
+                                 signal.throwIfAborted();
+                             }
+                         }
+@@ -1068,12 +1082,12 @@ export class AgentDriver {
+                         else if (flippedOmit) {
+                             prepared = await this.prepareRequest(retained, undefined, undefined, { omitAllToolPayloads });
+                             signal.throwIfAborted();
+-                            measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools);
++                            measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools, prepared.managementOnly);
+                             signal.throwIfAborted();
+                         }
+                     }
+                     else if (!measurement) {
+-                        measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools);
++                        measurement = await measure(prepared.messages, prepared.tools, prepared.preserveTools, prepared.managementOnly);
+                         signal.throwIfAborted();
+                     }
+                     if (!measurement || measurement.estimated <= measurement.inputLimit) {
+@@ -1436,19 +1450,26 @@ export class AgentDriver {
+             const sources = input.sourceEvidence.map(proof => ({ captureRef, proof, messageIndex: 0 }));
+             const request = owner.request('normal', 'compaction', sources, undefined, () => { });
+             const messages = [{ role: 'user', content: input.excerpt }];
+-            const measure = this.config.llm.inputBudget ? await this.llmClient.createInputMeasurement('compaction') : undefined;
++            // A route change may need the last answering model for the summary.
++            // Keep the same owner, permit, transport gate and response verifier.
++            const client = input.summaryConfig ? new LLMClient(input.summaryConfig) : this.llmClient;
++            const measure = (input.summaryConfig ?? this.config.llm).inputBudget ? await client.createInputMeasurement('compaction') : undefined;
+             if (measure) {
+                 const measurement = await measure(messages, {}, true);
+                 if (measurement.estimated > measurement.inputLimit)
+                     throw inputBudgetExceeded(measurement);
+             }
+-            const response = await this.llmClient.call(messages, {}, { managed: request, signal, preserveTools: true });
++            const response = await client.call(messages, {}, { managed: request, signal, preserveTools: true });
++            // Harness summarizer.summaryText: project the completed, verified stream
++            // to text before acceptance. Never persist provider reasoning or metadata.
+             const content = response.assistantMessage?.content;
+-            const text = typeof content === 'string' ? content : Array.isArray(content) && content.every(p => p.type === 'text')
+-                ? content.map(p => p.type === 'text' ? p.text : '').join('') : '';
+-            if (!text.trim() || Buffer.byteLength(text) > 32 * 1024)
+-                response.protocolIssue ??= { code: 'E_SUMMARY_OUTPUT', message: 'The response is not a bounded text summary.' };
+-            await request.accept(response, signal);
++            const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
++            const valid = Array.isArray(blocks) && blocks.every(p => p?.type === 'reasoning' ||
++                (p?.type === 'text' && typeof p.text === 'string'));
++            const text = valid ? blocks.filter(p => p.type === 'text').map(p => p.text).join('') : '';
++            if (!text.trim() || response.finish.finishReason !== 'stop' || response.toolCalls.length || response.toolMessages?.length)
++                response.protocolIssue ??= { code: 'E_SUMMARY_OUTPUT', message: 'Expected a complete text summary without tools.' };
++            await request.accept({ ...response, assistantMessage: { role: 'assistant', content: [{ type: 'text', text }] } }, signal);
+             owner.check(signal);
+             return { status: 'ready', attempt: request.attempt, text };
+         }
+diff --git a/dist/core/context-regions.js b/dist/core/context-regions.js
+index 35e51b0..469b676 100644
+--- a/dist/core/context-regions.js
++++ b/dist/core/context-regions.js
+@@ -179,7 +179,7 @@ function groupContiguousToolUnits(messages, strip) {
+     }
+     return units;
+ }
+-export function assembleContextRegions(messages, previous = [], onWarn, withOrigins = false) {
++export function assembleContextRegions(messages, previous = [], onWarn, withOrigins = false, projectionAfterResults = false) {
+     const original = new Map();
+     const strip = (message) => {
+         const model = stripTiming(message);
+@@ -247,10 +247,13 @@ export function assembleContextRegions(messages, previous = [], onWarn, withOrig
+         : [...entries.keys()];
+     const prefix = [...instructions, ...order.flatMap(key => entries.get(key))];
+     const currentSession = activeTailMessages.map(strip);
+-    const activeTailStart = prefix.length + (turnTail ? 0 : projectionMessages.length);
+-    const projectionIndex = prefix.length + (turnTail ? currentSession.length : 0);
+-    const result = turnTail
+-        ? [...prefix, ...currentSession, ...projectionMessages, strip(turnTail)]
++    // Native tool updates belong after complete call/result pairs and before
++    // the refreshed desktop. Preserve current-turn tail priority on all routes.
++    const tailFirst = turnTail || (projectionAfterResults && currentSession.at(-1)?.role === 'tool');
++    const activeTailStart = prefix.length + (tailFirst ? 0 : projectionMessages.length);
++    const projectionIndex = prefix.length + (tailFirst ? currentSession.length : 0);
++    const result = tailFirst
++        ? [...prefix, ...currentSession, ...projectionMessages, ...(turnTail ? [strip(turnTail)] : [])]
+         : [...prefix, ...projectionMessages, ...currentSession];
+     const positions = [];
+     if (withOrigins) {
+diff --git a/dist/core/interfaces.d.ts b/dist/core/interfaces.d.ts
+index 82ed73b..4082cf6 100644
+--- a/dist/core/interfaces.d.ts
++++ b/dist/core/interfaces.d.ts
+@@ -76,6 +76,8 @@ export interface AgentDriverConfig {
+     onModelRequest?: ((request: AdoptedModelRequest) => void) | undefined;
+ }
+ export interface ProviderConfig {
++    /** The key is supplied through credentialMode=explicit. Only for named gateways. */
++    apiKeyHeader?: 'api-key' | 'cf-aig-authorization';
+     /** Restrict every OpenRouter request to this exact :free text model with zero-priced routing. */
+     openRouterFreeOnly?: boolean;
+     /** The selected Provider identifier. */
+@@ -90,12 +92,23 @@ export interface ProviderConfig {
+     headers?: Record<string, string> | undefined;
+ }
+ export interface ModelInputLimits {
++    /** Optional Host estimate for business requests. Undefined retains the UTF-8 upper bound. */
++    readonly estimateInputTokens?: (encodedRequest: string) => number | undefined;
+     readonly contextWindow: number;
+     readonly maxInputTokens?: number | undefined;
+     readonly maxOutputTokens: number;
+     readonly capabilities?: LLMConfig['modelCapabilities'] | undefined;
+ }
+ export interface LLMConfig {
++    compareTools?: (left: string, right: string) => number;
++    /** Only verified normal business Messages requests. No executable tool registration. */
++    businessToolUpdates?: (tools: unknown[], assistantCount: number) => {
++        tools: unknown[];
++        updates: { after: number; content: unknown[] }[];
++    } | undefined;
++    unsupportedToolUpdates?: () => void;
++    /** Frozen for the admitted business run. Never applied to summaries. */
++    businessReasoning?: () => Readonly<Partial<Record<"thinking" | "reasoning" | "output_config" | "reasoning_effort" | "thinkingConfig" | "enable_thinking" | "chat_template_args" | "chat_template_kwargs" | "thinking_token_budget" | "thinking_budget_tokens", unknown>>> | undefined;
+     /** Require the caller's key and endpoint. No environment credential or endpoint discovery. */
+     credentialMode?: 'explicit';
+     /** Nonempty model ID sent to the selected Provider verbatim. */
+diff --git a/dist/core/llm-client.d.ts b/dist/core/llm-client.d.ts
+index d87e16f..b9529e8 100644
+--- a/dist/core/llm-client.d.ts
++++ b/dist/core/llm-client.d.ts
+@@ -36,7 +36,7 @@ export declare class LLMClient {
+      */
+     private requestTemperature;
+     private createProvider;
+-    toolSchemaPolicy(): Promise<ProviderToolSchemaPolicy>;
++    toolSchemaPolicy(managed?: boolean): Promise<ProviderToolSchemaPolicy>;
+     private prepareInput;
+     /** Run the real Provider encoder with a local fetch that cannot send. */
+     createInputMeasurement(managed?: 'business' | 'compaction'): Promise<((messages: ModelMessage[], tools: Record<string, Tool | AiTool>, preserveTools: boolean) => Promise<ModelInputMeasurement>) | undefined>;
+diff --git a/dist/core/llm-client.js b/dist/core/llm-client.js
+index 284f4e8..69eca11 100644
+--- a/dist/core/llm-client.js
++++ b/dist/core/llm-client.js
+@@ -16,8 +16,9 @@ import { APICallError, asSchema, streamText, wrapLanguageModel } from 'ai';
+ import { fromAiSdkMessages, fromAiSdkToolMessages, fromAiSdkUsage, toAiSdkMessages, toAiSdkTool } from './ai-sdk-bridge.js';
+ import { isConfirmedContextOverflowError } from './context-overflow.js';
+ import { Logger } from '../utils/logger.js';
++import { googleReplay } from './managed-native-input.js';
+ import { createLanguageModelWithChatFetch, observeChatStreamEnd, verifyOpenRouterFreeRequest } from './provider-factory.js';
+-import { validateModelConfig } from './provider-endpoint.js';
++import { isOpenAIResponsesEndpoint, resolveProviderEndpoint, supportsManagedNativeProvider, validateModelConfig } from './provider-endpoint.js';
+ import { createProviderToolSchemaPolicy, ProviderToolSchemaError } from './provider-tool-schema.js';
+ import { captureAnthropicSearchError, includeAnthropicHistoryTools, isAnthropicSearchTool, prepareAnthropicSearchErrorReplay, recordAnthropicSearchTools, withoutAnthropicSearchHistory } from './anthropic-tool-history.js';
+ import { ManagedFailure, fail } from './managed-execution.js';
+@@ -59,7 +60,72 @@ function parseEncodedRequest(request) {
+         throw new ModelInputError('MODEL_INPUT_UNMEASURABLE', 'The Provider did not encode a JSON model request.');
+     return encoded;
+ }
+-function measureInput(limits, request, params, encoded = parseEncodedRequest(request)) {
++// Only change generation controls after checking the SDK's original envelope.
++// Both the local measurement and transport price the resulting exact bytes.
++function withBusinessReasoning(body, logical, config, purpose) {
++    const choice = purpose === 'business' && config.businessReasoning?.();
++    if (!choice) return body;
++    // The Host supplies the selected model's generated controls. No field
++    // outside the protocol's generation settings can be changed here.
++    const provider = config.provider.id;
++    const allowed = provider === 'google' ? ['thinkingConfig']
++        : provider === 'anthropic' ? ['thinking', 'output_config']
++        : ['openai', 'responses-compatible', 'xai'].includes(provider) ? ['reasoning']
++        : ['thinking', 'reasoning', 'reasoning_effort', 'enable_thinking', 'chat_template_args',
++            'chat_template_kwargs', 'thinking_token_budget', 'thinking_budget_tokens'];
++    for (const [key, value] of Object.entries(choice)) {
++        if (!allowed.includes(key)) throw new Error('Unsupported managed reasoning control.');
++        if (key === 'thinkingConfig') (logical.generationConfig ??= {}).thinkingConfig = value;
++        else logical[key] = value;
++    }
++    if (logical.thinking?.budget_tokens !== undefined && !(logical.thinking.budget_tokens < logical.max_tokens))
++        throw new Error('Insufficient output budget.');
++    if (logical.thinking && logical.thinking.type !== 'disabled') delete logical.temperature;
++    return JSON.stringify(logical);
++}
++// Original SDK tools, messages and results must already have passed both
++// checkTools and verifyManagedInput. Insert only at complete user boundaries.
++// Keep the exact source block positions for the managed transport gate.
++function withToolUpdates(body, logical, config, purpose, managementOnly, verified) {
++    if (purpose !== 'business' || managementOnly || config.provider.id !== 'anthropic' || !config.businessToolUpdates)
++        return body;
++    const count = logical.messages.filter(m => m.role === 'assistant').length;
++    const plan = config.businessToolUpdates(structuredClone(logical.tools ?? []), count);
++    if (!plan) return body;
++    const updates = new Map(plan.updates.map(update => [update.after, update.content]));
++    let cursor = logical.system?.length ?? 0, completed = 0;
++    const shifted = [];
++    logical.messages = logical.messages.flatMap(turn => {
++        cursor += turn.content.length;
++        if (turn.role === 'assistant') {
++            completed++;
++            return [turn];
++        }
++        const content = updates.get(completed);
++        if (!content) return [turn];
++        updates.delete(completed);
++        // Never split a parallel result batch. Keep the current desktop and
++        // attention after its tool update, just like the upstream serializer.
++        const last = turn.content.findLastIndex(part => part.type === 'tool_result');
++        const split = last < 0 ? turn.content.length : last + 1;
++        const at = cursor - turn.content.length + split;
++        shifted.push({ at, count: content.length });
++        return [{role:'user', content:turn.content.slice(0, split)}, {role:'system', content},
++            ...(split < turn.content.length ? [{role:'user', content:turn.content.slice(split)}] : [])];
++    });
++    if (updates.size || !isDeepStrictEqual(logical.tools, plan.tools) && !plan.updates.length)
++        fail('E_WIRE_UNVERIFIED', 'Tool declarations require complete history.');
++    for (const entry of verified ?? []) {
++        const index = entry.index;
++        for (const shift of shifted) {
++            if (index >= shift.at) entry.index += shift.count;
++            else if (index + entry.count > shift.at) fail('E_WIRE_UNVERIFIED', 'Tool update splits a source message.');
++        }
++    }
++    logical.tools = plan.tools;
++    return JSON.stringify(logical);
++}
++function measureInput(limits, request, params, encoded = parseEncodedRequest(request), purpose) {
+     const inputBytes = Buffer.byteLength(request, 'utf8');
+     const generation = decodedObject(encoded.generationConfig);
+     const outputLimits = [encoded.max_tokens, encoded.max_completion_tokens, encoded.max_output_tokens, generation?.maxOutputTokens]
+@@ -69,8 +135,12 @@ function measureInput(limits, request, params, encoded = parseEncodedRequest(req
+     const messages = encoded.messages ?? encoded.input ?? encoded.contents;
+     const messageCount = Array.isArray(messages) ? messages.length : params.prompt.length;
+     const toolCount = Array.isArray(encoded.tools) ? encoded.tools.length : params.tools?.length ?? 0;
+-    const safety = Math.max(256, Math.ceil(inputBytes * 0.05)) + 8 * (messageCount + toolCount);
+-    return { method: 'utf8-bytes', inputBytes, safety, estimated: inputBytes + safety,
++    // The same Host estimate must govern both the dry run and the final encoder.
++    const tokens = purpose === 'business' ? limits.estimateInputTokens?.(request) : undefined;
++    const calibrated = Number.isSafeInteger(tokens) && tokens > 0;
++    const cost = calibrated ? tokens : inputBytes;
++    const safety = Math.max(256, Math.ceil(cost * 0.05)) + 8 * (messageCount + toolCount);
++    return { method: calibrated ? 'usage-delta' : 'utf8-bytes', inputBytes, safety, estimated: cost + safety,
+         inputLimit: Math.min(limits.maxInputTokens ?? Infinity, limits.contextWindow - limits.maxOutputTokens),
+         outputReserved: limits.maxOutputTokens };
+ }
+@@ -163,7 +233,11 @@ export class LLMClient {
+     createProvider(chatFetch, httpFetch) {
+         return createLanguageModelWithChatFetch(this.config, chatFetch, httpFetch);
+     }
+-    toolSchemaPolicy() {
++    toolSchemaPolicy(managed = false) {
++        // Managed Gemini transmits the original JSON Schema in parametersJsonSchema.
++        const { id, toolSchemaMode } = this.config.provider;
++        if (managed && id === 'google' && (toolSchemaMode === undefined || toolSchemaMode === 'non-strict'))
++            return Promise.resolve(Object.freeze({ label: 'Google JSON Schema' }));
+         return this.providerToolPolicy ??= createProviderToolSchemaPolicy(this.config);
+     }
+     async prepareInput(messages, tools, budget, preserveTools, managed) {
+@@ -187,7 +261,7 @@ export class LLMClient {
+         if (budget && hasUnmeasurableParts(aiMessages)) {
+             throw new ModelInputError('MODEL_INPUT_UNMEASURABLE', 'This Host cannot count media inputs, including media in tool history.');
+         }
+-        const policy = await this.toolSchemaPolicy();
++        const policy = await this.toolSchemaPolicy(!!managed);
+         let activeTools = Object.create(null);
+         for (const [name, tool] of Object.entries(tools)) {
+             activeTools[name] = toAiSdkTool(name, tool, policy.label);
+@@ -214,6 +288,37 @@ export class LLMClient {
+             definitions.push([name, { ...definition, ...(policy.strict === undefined ? {} : { strict: policy.strict }) }]);
+         }
+         const input = await prepareOpenAIResponsesInput(this.config, aiMessages, Object.fromEntries(definitions));
++        // Managed history must be replayable from the local journal, without remote item references.
++        const { id, baseURL } = this.config.provider;
++        if (managed && (id === 'responses-compatible' || id === 'xai' ||
++            (id === 'openai' && isOpenAIResponsesEndpoint(resolveProviderEndpoint(id, baseURL).baseURL)))) {
++            return { ...input, sourceTools, providerOptions: { openai: { store: false,
++                ...(id === 'openai' && { include: ['reasoning.encrypted_content'] }) } } };
++        }
++        if (managed && this.config.provider.id === 'google') {
++            const schemas = new Map();
++            for (const [name, tool] of definitions)
++                schemas.set(name, await asSchema(tool.inputSchema).jsonSchema);
++            const replay = googleReplay(messages, schemas);
++            const system = messages.filter(m => m.role === 'system').map(m => ({ text: m.content }));
++            if (!this.config.model.toLowerCase().startsWith('gemma-') || !system.length)
++                return { ...input, rewriteRequestBody: replay, sourceTools };
++            // Undo the Google SDK's Gemma system-to-user fold before managed verification.
++            return { ...input, sourceTools, rewriteRequestBody: encoded => {
++                const body = JSON.parse(replay?.(encoded) ?? encoded);
++                if (body.systemInstruction === undefined) {
++                    const first = body.contents?.[0];
++                    if (first?.role === 'user') {
++                        const text = system.map(p => p.text).join('\n\n') + '\n\n';
++                        if (!isDeepStrictEqual(first.parts?.[0], { text }))
++                            fail('E_WIRE_UNVERIFIED', 'Unexpected Gemma system instruction encoding.');
++                        first.parts.shift();
++                    }
++                    body.systemInstruction = { parts: system };
++                }
++                return JSON.stringify(body);
++            } };
++        }
+         const replay = anthropic ? prepareAnthropicSearchErrorReplay(input.messages) : undefined;
+         return { ...input, ...replay, sourceTools };
+     }
+@@ -222,7 +327,7 @@ export class LLMClient {
+         const budget = await this.inputLimits();
+         if (!budget)
+             return;
+-        return async (messages, tools, preserveTools) => {
++        return async (messages, tools, preserveTools, managementOnly) => {
+             const input = await this.prepareInput(messages, tools, budget, preserveTools, managed);
+             let params;
+             let checkTools;
+@@ -238,8 +343,10 @@ export class LLMClient {
+                     checkTools(logical);
+                     verifyOpenRouterFreeRequest(this.config, logical);
+                     if (managed)
+-                        verifyManagedInput(this.managedFormat(logical), logical, messages, managed === 'compaction');
+-                    measurement = measureInput(budget, body, params, logical);
++                        verifyManagedInput(this.managedFormat(logical, url), logical, messages, managed === 'compaction');
++                    const adjusted = withBusinessReasoning(body, logical, this.config, managed);
++                    const priced = withToolUpdates(adjusted, logical, this.config, managed, managementOnly);
++                    measurement = measureInput(budget, priced, params, logical, managed);
+                 }
+                 catch (error) {
+                     failure = error;
+@@ -247,7 +354,7 @@ export class LLMClient {
+                 throw new Error('Local model input measurement completed');
+             };
+             const provider = this.createProvider(capture, capture);
+-            checkTools = await createRequestToolCheck(input, provider.provider, this.config.model, (await this.toolSchemaPolicy()).label);
++            checkTools = await createRequestToolCheck(input, provider.provider, this.config.model, (await this.toolSchemaPolicy(!!managed)).label);
+             const model = wrapLanguageModel({ model: provider, middleware: {
+                     specificationVersion: 'v3',
+                     wrapStream: ({ params: value, doStream }) => {
+@@ -287,7 +394,7 @@ export class LLMClient {
+         const managed = callbacks?.managed;
+         const capturedMessages = messages;
+         let wire;
+-        let requestFailure;
++        let requestFailure, firstRequest;
+         let rejectedBeforeTransport = false;
+         let admitted;
+         const signal = callbacks?.signal;
+@@ -311,7 +418,6 @@ export class LLMClient {
+             const recordSearchHistory = this.config.provider.id === 'anthropic' && Object.values(effectiveTools).some(isAnthropicSearchTool);
+             let paramsForFetch;
+             let checkTools;
+-            let firstRequest;
+             let requestTools;
+             const admit = (body, output) => {
+                 if (!callbacks?.beforeRequest)
+@@ -339,13 +445,15 @@ export class LLMClient {
+                     checkTools(logical);
+                     verifyOpenRouterFreeRequest(this.config, logical);
+                     if (managed) {
+-                        format = this.managedFormat(logical);
++                        format = this.managedFormat(logical, url);
+                         verified = verifyManagedInput(format, logical, capturedMessages, managed.ref.purpose === 'compaction');
++                        body = withBusinessReasoning(body, logical, this.config, managed.ref.purpose);
++                        body = withToolUpdates(body, logical, this.config, managed.ref.purpose, managed.ref.mode !== 'normal', verified);
+                     }
+                     const endpoint = url instanceof Request ? url.url : String(url);
+                     if (firstRequest) {
+                         if (firstRequest.url !== endpoint || !isDeepStrictEqual(firstRequest.logical, logical))
+-                            throw new ProviderToolSchemaError((await this.toolSchemaPolicy()).label, 'request', '$', 'The actual model request changed during a transport retry.');
++                            throw new ProviderToolSchemaError((await this.toolSchemaPolicy(!!managed)).label, 'request', '$', 'The actual model request changed during a transport retry.');
+                         // Preserve the first verified bytes, including across harmless key-order changes.
+                         body = firstRequest.body;
+                     }
+@@ -354,7 +462,7 @@ export class LLMClient {
+                         throw new ModelInputError('MODEL_INPUT_BUDGET_EXCEEDED', `Rebuilt model request (${encodedBytes} B) did not shrink below the previous overflowing request (${callbacks.maxEncodedBytesExclusive} B).`, { previousBytes: callbacks.maxEncodedBytesExclusive, rebuiltBytes: encodedBytes });
+                     }
+                     if (budget) {
+-                        const cost = measureInput(budget, body, paramsForFetch, logical);
++                        const cost = measureInput(budget, body, paramsForFetch, logical, managed?.ref.purpose);
+                         if (cost.estimated > cost.inputLimit)
+                             throw inputBudgetExceeded(cost);
+                     }
+@@ -378,12 +486,12 @@ export class LLMClient {
+                     wire = undefined;
+                 }
+                 return managed.send(body, verified, signal, () => send(url, { ...init, body, redirect: 'error' }), (response, reportUsage) => {
+-                    wire = new ManagedResponseWire(format, openRouter, reportUsage);
++                    wire = new ManagedResponseWire(format, openRouter, reportUsage, firstRequest?.logical.tools);
+                     return wire.wrap(response, signal);
+                 });
+             };
+             const provider = this.createProvider(guard(streamEnd?.fetch ?? globalThis.fetch), guard(globalThis.fetch));
+-            checkTools = await createRequestToolCheck(input, provider.provider, this.config.model, (await this.toolSchemaPolicy()).label);
++            checkTools = await createRequestToolCheck(input, provider.provider, this.config.model, (await this.toolSchemaPolicy(!!managed)).label);
+             signal?.throwIfAborted();
+             const model = wrapLanguageModel({ model: provider, middleware: {
+                     specificationVersion: 'v3',
+@@ -545,6 +653,14 @@ export class LLMClient {
+             const failure = requestFailure === undefined ? error : requestFailure;
+             if (managed && !rejectedBeforeTransport && managed.transportIssue && !signal?.aborted) {
+                 const issue = managed.transportIssue;
++                if (issue.code === 'E_PROVIDER_HTTP' && [400, 422].includes(issue.httpStatus) &&
++                    firstRequest?.logical.messages?.some(m => m.role === 'system' && Array.isArray(m.content)) &&
++                    this.config.unsupportedToolUpdates && APICallError.isInstance(failure)) {
++                    const reason = failure.data?.error?.message ?? failure.message;
++                    if (/(?:tool_addition|tool_reference|defer_loading|tool_removal)/i.test(reason) &&
++                        /(?:unsupported|not supported|unknown|not allowed|unrecognized|not permitted)/i.test(reason))
++                        this.config.unsupportedToolUpdates();
++                }
+                 if (issue.code === 'E_PROVIDER_HTTP' && issue.httpStatus === 400 && isConfirmedContextOverflowError(failure))
+                     throw new ManagedFailure({ code: 'E_PROVIDER_CONTEXT_OVERFLOW', httpStatus: 400, message: 'The Provider confirmed that the input exceeded its context window.' });
+                 throw new ManagedFailure(issue);
+@@ -566,10 +682,22 @@ export class LLMClient {
+             await admitted?.catch(() => { });
+         }
+     }
+-    managedFormat(request) {
+-        if (Array.isArray(request.messages) && !['google', 'anthropic'].includes(this.config.provider.id))
++    managedFormat(request, url) {
++        const { provider, model } = this.config;
++        if (supportsManagedNativeProvider(provider.id)) {
++            const base = resolveProviderEndpoint(provider.id, provider.baseURL).baseURL?.replace(/\/$/, '');
++            const actual = url instanceof Request ? url.url : String(url);
++            if (provider.id === 'google' && /^[\w.-]+$/.test(model) && Array.isArray(request.contents) &&
++                actual === base + '/models/' + model + ':streamGenerateContent?alt=sse')
++                return 'google';
++            if (provider.id === 'anthropic' && Array.isArray(request.messages) && request.model === model &&
++                actual === base + '/messages')
++                return 'anthropic';
++            return fail('E_MANAGED_PROFILE', 'The native request does not match the selected endpoint and model.');
++        }
++        if (Array.isArray(request.messages))
+             return 'chat';
+-        if (Array.isArray(request.input) && ['openai', 'xai'].includes(this.config.provider.id))
++        if (Array.isArray(request.input) && ['openai', 'xai', 'responses-compatible'].includes(this.config.provider.id))
+             return 'responses';
+         return fail('E_MANAGED_PROFILE', 'This Provider wire format has no verified managed request/response binding.');
+     }
+diff --git a/dist/core/managed-contracts.d.ts b/dist/core/managed-contracts.d.ts
+index a10f866..f772d7d 100644
+--- a/dist/core/managed-contracts.d.ts
++++ b/dist/core/managed-contracts.d.ts
+@@ -237,6 +237,8 @@ export interface SourceContribution {
+     readonly proof: object;
+     readonly messageIndex: number;
+     readonly contentIndex?: number;
++    /** Zero-based. For Anthropic and Google count system blocks first, then
++     * flatten messages[].content or contents[].parts in wire order. */
+     readonly wireMessageIndex?: number;
+     readonly wireMessageCount?: number;
+     readonly textRange?: Readonly<{
+diff --git a/dist/core/managed-native-input.d.ts b/dist/core/managed-native-input.d.ts
+new file mode 100644
+index 0000000..0bc1917
+--- /dev/null
++++ b/dist/core/managed-native-input.d.ts
+@@ -0,0 +1,9 @@
++import type { ModelMessage } from './model-execution-types.js';
++import type { VerifiedWireMessage } from './managed-contracts.js';
++export type NativeFormat = 'anthropic' | 'google';
++type ObjectValue = Record<string, unknown>;
++export declare function googleReplay(messages: readonly ModelMessage[], schemas: ReadonlyMap<string, unknown>): ((encoded: string) => string) | undefined;
++/** Native positions count individual blocks, starting with the system blocks.
++ * Anthropic merges adjacent user turns (including results) into one envelope. */
++export declare function verifyNativeInput(format: NativeFormat, body: ObjectValue, messages: readonly ModelMessage[], summary: boolean): VerifiedWireMessage[];
++export {};
+diff --git a/dist/core/managed-native-input.js b/dist/core/managed-native-input.js
+new file mode 100644
+index 0000000..de7cb5a
+--- /dev/null
++++ b/dist/core/managed-native-input.js
+@@ -0,0 +1,212 @@
++import { isDeepStrictEqual } from 'node:util';
++import { fail } from './managed-execution.js';
++const mismatch = () => fail('E_WIRE_UNVERIFIED', 'The native input does not match the captured message roles, order and content.');
++function object(value) {
++    if (!value || typeof value !== 'object' || Array.isArray(value))
++        return mismatch();
++    return value;
++}
++function only(value, keys) {
++    if (Object.keys(value).some(key => !keys.includes(key)))
++        mismatch();
++}
++function checkTools(body, google, summary) {
++    if (body.tools === undefined)
++        return;
++    if (!Array.isArray(body.tools) || (summary && body.tools.length))
++        return mismatch();
++    for (const tool of body.tools) {
++        const entry = object(tool);
++        if (google) {
++            only(entry, ['functionDeclarations']);
++            if (!Array.isArray(entry.functionDeclarations) || !entry.functionDeclarations.length)
++                return mismatch();
++            for (const fn of entry.functionDeclarations) {
++                if (typeof object(fn).name !== 'string')
++                    return mismatch();
++            }
++        }
++        else if (entry.type !== undefined || typeof entry.name !== 'string' || entry.defer_loading || entry.allowed_callers) {
++            return mismatch();
++        }
++    }
++}
++// The Google adapter omits optional server IDs. Restore them on both sides of
++// the exchange before measurement and transport. The final body is checked below.
++export function googleReplay(messages, schemas) {
++    const calls = messages.flatMap(message => message.role === 'assistant' && Array.isArray(message.content)
++        ? message.content.filter(part => part.type === 'tool-call') : []);
++    const ids = calls.map(call => call.providerOptions?.google?.functionCallId);
++    if (!schemas.size && !ids.some(id => id !== undefined))
++        return;
++    return (encoded) => {
++        const request = JSON.parse(encoded);
++        // Preserve the full declaration, including closed objects and empty schemas.
++        // createRequestToolCheck validates every resulting name and JSON Schema.
++        for (const group of request.tools ?? [])
++            for (const fn of group.functionDeclarations ?? []) {
++                if (!schemas.has(fn.name) || fn.parametersJsonSchema !== undefined)
++                    return mismatch();
++                delete fn.parameters;
++                fn.parametersJsonSchema = schemas.get(fn.name);
++            }
++        let call = 0, result = 0;
++        for (const entry of request.contents)
++            for (const part of entry.parts) {
++                const target = part.functionCall ?? part.functionResponse;
++                if (!target)
++                    continue;
++                const id = ids[part.functionCall ? call++ : result++];
++                if (id !== undefined) {
++                    if (target.id !== undefined || typeof id !== 'string' || !id)
++                        return mismatch();
++                    target.id = id;
++                }
++            }
++        return JSON.stringify(request);
++    };
++}
++/** Native positions count individual blocks, starting with the system blocks.
++ * Anthropic merges adjacent user turns (including results) into one envelope. */
++export function verifyNativeInput(format, body, messages, summary) {
++    const google = format === 'google';
++    if (google) {
++        only(body, ['systemInstruction', 'contents', 'generationConfig', 'tools', 'toolConfig']);
++        if (body.systemInstruction !== undefined)
++            only(object(body.systemInstruction), ['parts']);
++        if (body.generationConfig !== undefined)
++            only(object(body.generationConfig), ['temperature', 'maxOutputTokens']);
++        if (body.toolConfig !== undefined && !isDeepStrictEqual(body.toolConfig, { functionCallingConfig: { mode: 'AUTO' } }))
++            mismatch();
++    }
++    else {
++        only(body, ['system', 'messages', 'stream', 'model', 'max_tokens', 'temperature', 'tools', 'tool_choice']);
++        if (body.stream !== true || (body.tool_choice !== undefined && !isDeepStrictEqual(body.tool_choice, { type: 'auto' })))
++            mismatch();
++    }
++    checkTools(body, google, summary);
++    const system = google ? (body.systemInstruction === undefined ? [] : object(body.systemInstruction).parts) :
++        body.system === undefined ? [] : body.system;
++    const turns = google ? body.contents : body.messages;
++    if (!Array.isArray(system) || !Array.isArray(turns))
++        return mismatch();
++    let cursor = 0, turn = 0, offset = 0;
++    let blocks = system;
++    let previous;
++    const pending = [];
++    const nativeIds = new Set();
++    let resultIndex = 0;
++    function check(expected) {
++        const actual = object(blocks[offset++]);
++        if (!google && actual.cache_control !== undefined) {
++            const annotation = object(actual.cache_control);
++            only(annotation, ['type', 'ttl']);
++            if (annotation.type !== 'ephemeral')
++                mismatch();
++            expected.cache_control = annotation;
++        }
++        if (!isDeepStrictEqual(actual, expected))
++            mismatch();
++        cursor++;
++    }
++    const verified = messages.map(message => {
++        const index = cursor;
++        const { role, content } = message;
++        if (role === 'system') {
++            if (turn)
++                return mismatch();
++            check(google ? { text: content } : { type: 'text', text: content });
++            return { index, count: 1, text: content };
++        }
++        if (role !== 'tool' && pending.length)
++            return mismatch();
++        const sameGroup = google ? role === 'tool' && previous === 'tool' :
++            previous !== undefined && (role === 'assistant') === (previous === 'assistant');
++        if (!sameGroup) {
++            if (offset !== blocks.length)
++                return mismatch();
++            const entry = object(turns[turn++]);
++            only(entry, ['role', google ? 'parts' : 'content']);
++            if (entry.role !== (role === 'assistant' ? google ? 'model' : 'assistant' : 'user'))
++                return mismatch();
++            const parts = google ? entry.parts : entry.content;
++            if (!Array.isArray(parts))
++                return mismatch();
++            blocks = parts;
++            offset = 0;
++        }
++        previous = role;
++        let text = '';
++        const parts = typeof content === 'string' ? [{ type: 'text', text: content, providerOptions: undefined }] : content;
++        for (const part of parts) {
++            const signature = 'providerOptions' in part ? part.providerOptions?.google?.thoughtSignature : undefined;
++            const signed = google && role === 'assistant' && typeof signature === 'string' ? { thoughtSignature: signature } : {};
++            if (part.type === 'text' && role !== 'tool') {
++                check(google ? { text: part.text, ...signed } : { type: 'text', text: part.text });
++                text += part.text;
++            }
++            else if (part.type === 'reasoning' && role === 'assistant') {
++                const metadata = part.providerOptions?.anthropic;
++                if (google)
++                    check({ text: part.text, thought: true, ...signed });
++                else if (typeof metadata?.signature === 'string')
++                    check({ type: 'thinking', thinking: part.text, signature: metadata.signature });
++                else if (typeof metadata?.redactedData === 'string' && !part.text)
++                    check({ type: 'redacted_thinking', data: metadata.redactedData });
++                else
++                    return mismatch();
++            }
++            else if (part.type === 'tool-call' && role === 'assistant' && !part.providerExecuted) {
++                if (!part.toolCallId || pending.some(call => call.toolCallId === part.toolCallId))
++                    return mismatch();
++                pending.push(part);
++                const id = part.providerOptions?.google?.functionCallId;
++                if (google && id !== undefined) {
++                    if (typeof id !== 'string' || !id.trim() || nativeIds.has(id))
++                        return mismatch();
++                    nativeIds.add(id);
++                }
++                const input = object(part.input);
++                if (google)
++                    check({ functionCall: { name: part.toolName, args: input, ...(id !== undefined && { id }) }, ...signed });
++                else
++                    check({ type: 'tool_use', name: part.toolName, id: part.toolCallId, input,
++                        ...(part.providerOptions?.anthropic?.caller && { caller: { type: 'direct' } }) });
++            }
++            else if (part.type === 'tool-result' && role === 'tool') {
++                const call = pending[resultIndex++];
++                if (!call || call.toolCallId !== part.toolCallId || call.toolName !== part.toolName)
++                    return mismatch();
++                if (resultIndex === pending.length) {
++                    pending.length = 0;
++                    resultIndex = 0;
++                    nativeIds.clear();
++                }
++                const { output, toolName: name } = part;
++                const id = call.providerOptions?.google?.functionCallId;
++                const value = output.type === 'execution-denied' ? output.reason ?? 'Tool execution denied.' : output.value;
++                if (google) {
++                    // A single native call has a single response, even with a server ID.
++                    if (output.type === 'content' && (output.value.length !== 1 || output.value[0]?.type !== 'text'))
++                        return mismatch();
++                    const content = output.type === 'content' && output.value[0]?.type === 'text' ? output.value[0].text : value;
++                    check({ functionResponse: { name, response: { name, content }, ...(id !== undefined && { id }) } });
++                }
++                else {
++                    const content = output.type === 'content' ? output.value.map(item => item.type === 'text' ? { type: 'text', text: item.text } : mismatch()) :
++                        output.type === 'json' || output.type === 'error-json' ? JSON.stringify(value) : value;
++                    check({ type: 'tool_result', tool_use_id: part.toolCallId, content,
++                        ...((output.type === 'error-text' || output.type === 'error-json') && { is_error: true }) });
++                }
++            }
++            else
++                return mismatch();
++        }
++        if (index === cursor)
++            return mismatch();
++        return { index, count: cursor - index, ...(role === 'user' && { text }) };
++    });
++    if (pending.length || turn !== turns.length || offset !== blocks.length)
++        return mismatch();
++    return verified;
++}
+diff --git a/dist/core/managed-native-response.d.ts b/dist/core/managed-native-response.d.ts
+new file mode 100644
+index 0000000..425ea01
+--- /dev/null
++++ b/dist/core/managed-native-response.d.ts
+@@ -0,0 +1,31 @@
++import type { LLMResponse } from './interfaces.js';
++import type { NativeFormat } from './managed-native-input.js';
++import type { ModelAttemptUsage } from './managed-contracts.js';
++import type { ModelResponseValidationReason as Issue } from './model-validation.js';
++type Obj = Record<string, unknown>;
++export declare function parseNativeJson(data: string): unknown;
++export declare class NativeResponse {
++    private readonly format;
++    private started;
++    private stopped;
++    private finish?;
++    private block?;
++    private index;
++    private responseId?;
++    private text;
++    private thoughts;
++    private readonly calls;
++    private readonly ids;
++    private readonly eventIds;
++    private readonly anonymous;
++    private initialUsage?;
++    private usageTail;
++    usage?: ModelAttemptUsage;
++    private readonly noArgs;
++    constructor(format: NativeFormat, verifiedTools?: unknown);
++    frame(value: Obj, event?: string, id?: string): Issue | undefined;
++    private google;
++    termination(): Issue | undefined;
++    verify(response: LLMResponse, summary: boolean): Issue | undefined;
++}
++export {};
+diff --git a/dist/core/managed-native-response.js b/dist/core/managed-native-response.js
+new file mode 100644
+index 0000000..251c2fe
+--- /dev/null
++++ b/dist/core/managed-native-response.js
+@@ -0,0 +1,330 @@
++import { isDeepStrictEqual } from 'node:util';
++const object = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
++const nonempty = (v) => typeof v === 'string' && !!v.trim();
++const count = (v) => Number.isSafeInteger(v) && Number(v) >= 0;
++const only = (obj, ...keys) => Object.keys(obj).every(key => keys.includes(key));
++// JSON.parse silently keeps the last duplicate key. Scan already valid JSON
++// tokens so neither an escaped duplicate nor a repeated argument can disappear.
++export function parseNativeJson(data) {
++    const parsed = JSON.parse(data, (_, value) => {
++        if (typeof value === 'number' && !Number.isFinite(value))
++            throw new Error('Invalid number');
++        return value;
++    });
++    const stack = [];
++    for (const [token, key] of data.matchAll(/("(?:[^"\\]|\\.)*")\s*:?|[{}]/g)) {
++        if (token === '{')
++            stack.push(new Set());
++        else if (token === '}')
++            stack.pop();
++        else if (token.endsWith(':')) {
++            const keys = stack.at(-1), name = JSON.parse(key);
++            if (keys.has(name))
++                throw new Error('Duplicate key');
++            keys.add(name);
++        }
++    }
++    return parsed;
++}
++export class NativeResponse {
++    format;
++    started = false;
++    stopped = false;
++    finish;
++    block;
++    index = 0;
++    responseId;
++    text = '';
++    thoughts = '';
++    thinkingBlocks = [];
++    calls = [];
++    ids = new Set();
++    eventIds = new Set();
++    anonymous = new Set();
++    initialUsage;
++    usageTail = false;
++    usage;
++    noArgs = new Set();
++    constructor(format, verifiedTools) {
++        this.format = format;
++        if (format !== 'anthropic' || !Array.isArray(verifiedTools))
++            return;
++        for (const tool of verifiedTools) {
++            const schema = tool.input_schema;
++            if (object(schema) && schema.type === 'object' && schema.additionalProperties === false &&
++                (schema.properties === undefined || isDeepStrictEqual(schema.properties, {})) &&
++                (schema.required === undefined || isDeepStrictEqual(schema.required, [])) &&
++                only(schema, 'type', 'properties', 'additionalProperties', 'required', 'title', 'description', '$schema'))
++                this.noArgs.add(tool.name);
++        }
++    }
++    frame(value, event, id) {
++        if (id) {
++            if (this.eventIds.has(id))
++                return 'response_item_duplicate';
++            this.eventIds.add(id);
++        }
++        if (value.error != null || value.type === 'error')
++            return 'provider_error_frame';
++        if (event && event !== 'message' && (this.format === 'google' || event !== value.type))
++            return 'response_event_unbound';
++        if (this.format === 'google')
++            return this.google(value);
++        if (this.stopped)
++            return 'post_finish_output';
++        if (value.type === 'ping')
++            return;
++        if (value.type === 'message_start') {
++            const m = value.message;
++            if (this.started || !object(m) || !nonempty(m.id) || m.role !== 'assistant' || m.type !== 'message' ||
++                !Array.isArray(m.content) || m.content.length || m.stop_reason != null || !object(m.usage) ||
++                !count(m.usage.input_tokens))
++                return 'invalid_assistant_role';
++            this.started = true;
++            this.initialUsage = m.usage;
++            return;
++        }
++        if (!this.started)
++            return 'missing_assistant_header';
++        if (value.type === 'message_stop') {
++            if (this.block || !this.finish)
++                return 'missing_finish_reason';
++            this.stopped = true;
++            return;
++        }
++        if (this.finish)
++            return 'post_finish_output';
++        if (value.type === 'message_delta') {
++            if (this.block || !object(value.delta) || !nonempty(value.delta.stop_reason))
++                return 'missing_finish_reason';
++            this.finish = value.delta.stop_reason;
++            if (!object(value.usage) || !count(value.usage.output_tokens))
++                return 'invalid_native_usage';
++            const raw = { ...this.initialUsage, ...value.usage };
++            const input = raw.input_tokens, read = raw.cache_read_input_tokens ?? 0, write = raw.cache_creation_input_tokens ?? 0;
++            if (!count(input) || !count(read) || !count(write) || !count(input + read + write) || raw.iterations != null)
++                return 'invalid_native_usage';
++            this.usage = { inputTokens: input + read + write, outputTokens: value.usage.output_tokens };
++            return;
++        }
++        if (value.index !== this.index)
++            return 'invalid_tool_position';
++        if (value.type === 'content_block_start') {
++            const b = value.content_block;
++            if (this.block || !object(b))
++                return 'response_item_duplicate';
++            if (b.type === 'text' && b.text === '' && only(b, 'type', 'text', 'citations'))
++                this.block = { type: 'text' };
++            else if (b.type === 'thinking' && b.thinking === '' && only(b, 'type', 'thinking', 'signature') &&
++                (b.signature === undefined || b.signature === ''))
++                this.block = { type: 'thinking', text: '', signature: undefined };
++            else if (b.type === 'redacted_thinking' && only(b, 'type', 'data') && nonempty(b.data))
++                this.block = { type: 'redacted_thinking', data: b.data };
++            else if (b.type === 'tool_use' && only(b, 'type', 'name', 'id', 'input', 'caller') && nonempty(b.id) && nonempty(b.name) && object(b.input) &&
++                (b.caller === undefined || isDeepStrictEqual(b.caller, { type: 'direct' }))) {
++                if (this.ids.has(b.id))
++                    return 'duplicate_tool_id';
++                this.ids.add(b.id);
++                this.block = { type: 'tool_use', id: b.id, name: b.name, json: Object.keys(b.input).length ? JSON.stringify(b.input) : '' };
++            }
++            else
++                return 'response_item_invalid';
++            return;
++        }
++        if (!this.block)
++            return 'response_event_unbound';
++        if (value.type === 'content_block_delta') {
++            const d = value.delta;
++            if (!object(d))
++                return 'invalid_tool_fragments';
++            if (this.block.type === 'text' && d.type === 'text_delta' && typeof d.text === 'string')
++                this.text += d.text;
++            else if (this.block.type === 'thinking' && !this.block.signature &&
++                d.type === 'thinking_delta' && only(d, 'type', 'thinking') && typeof d.thinking === 'string')
++                this.block.text += d.thinking;
++            else if (this.block.type === 'thinking' && !this.block.signature &&
++                d.type === 'signature_delta' && only(d, 'type', 'signature') && nonempty(d.signature))
++                this.block.signature = d.signature;
++            else if (this.block.type === 'tool_use' && d.type === 'input_json_delta' && only(d, 'type', 'partial_json') && typeof d.partial_json === 'string')
++                this.block.json += d.partial_json;
++            else
++                return 'invalid_tool_fragments';
++            return;
++        }
++        if (value.type !== 'content_block_stop')
++            return 'response_event_unsupported';
++        if (this.block.type === 'thinking') {
++            if (!this.block.signature) return 'response_item_invalid';
++            this.thoughts += this.block.text;
++            this.thinkingBlocks.push({ text: this.block.text, signature: this.block.signature });
++        } else if (this.block.type === 'redacted_thinking') {
++            this.thinkingBlocks.push({ text: '', redactedData: this.block.data });
++        }
++        if (this.block.type === 'tool_use') {
++            const { id, name, json } = this.block;
++            try {
++                // Only a verified zero-parameter tool can omit all argument deltas.
++                const args = !json && this.noArgs.has(name) ? {} : parseNativeJson(json);
++                if (!object(args))
++                    return 'invalid_tool_arguments';
++                this.calls.push({ id, name, args });
++            }
++            catch {
++                return 'invalid_tool_arguments';
++            }
++        }
++        this.block = undefined;
++        this.index++;
++    }
++    google(value) {
++        if (value.responseId !== undefined) {
++            if (!nonempty(value.responseId) || (this.responseId && value.responseId !== this.responseId))
++                return 'response_id_mismatch';
++            this.responseId = value.responseId;
++        }
++        if (object(value.promptFeedback) && value.promptFeedback.blockReason)
++            return 'content_filter';
++        if (value.usageMetadata != null) {
++            const usage = value.usageMetadata;
++            if (!object(usage))
++                return 'invalid_native_usage';
++            const { promptTokenCount: input, candidatesTokenCount: output, thoughtsTokenCount: thoughts, totalTokenCount: total } = usage;
++            if ([input, output, thoughts, total].some(n => n != null && !count(n)))
++                return 'invalid_native_usage';
++            const generated = Number(output ?? 0) + Number(thoughts ?? 0);
++            if (!count(generated))
++                return 'invalid_native_usage';
++            const counters = { ...(count(input) && { inputTokens: input }), ...(count(total) && { totalTokens: total }),
++                ...((count(output) || count(thoughts)) && { outputTokens: generated }) };
++            if (this.stopped && this.usage && Object.entries(counters).some(([key, value]) => {
++                const prior = this.usage?.[key];
++                return prior !== undefined && prior !== value;
++            }))
++                return 'invalid_native_usage';
++            if (Object.keys(counters).length)
++                this.usage = { ...this.usage, ...counters };
++        }
++        if (value.candidates === undefined || (Array.isArray(value.candidates) && !value.candidates.length)) {
++            if (!object(value.usageMetadata) || this.usageTail)
++                return 'empty_choice';
++            if (this.stopped) {
++                if (!only(value, 'usageMetadata', 'responseId', 'modelVersion', 'candidates', 'createTime'))
++                    return 'post_finish_output';
++                this.usageTail = true;
++            }
++            return;
++        }
++        if (this.stopped)
++            return 'post_finish_output';
++        if (!Array.isArray(value.candidates) || value.candidates.length !== 1)
++            return 'invalid_choices';
++        const c = value.candidates[0];
++        if (!object(c) || (c.index !== undefined && c.index !== 0))
++            return 'invalid_choice';
++        if (c.content !== undefined) {
++            if (!object(c.content) || c.content.role !== 'model' || !only(c.content, 'role', 'parts'))
++                return 'invalid_assistant_role';
++            const parts = c.content.parts === undefined && c.finishReason ? [] : c.content.parts;
++            if (!Array.isArray(parts))
++                return 'response_item_invalid';
++            this.started = true;
++            for (const part of parts) {
++                if (!object(part) || (part.thoughtSignature != null && !nonempty(part.thoughtSignature)))
++                    return 'response_item_invalid';
++                if (typeof part.text === 'string' && only(part, 'text', 'thought', 'thoughtSignature')) {
++                    if (part.thought === true)
++                        this.thoughts += part.text;
++                    else if (part.thought == null || part.thought === false)
++                        this.text += part.text;
++                    else
++                        return 'response_item_invalid';
++                    continue;
++                }
++                const call = part.functionCall;
++                if (!only(part, 'functionCall', 'thoughtSignature') || !object(call) || !only(call, 'id', 'name', 'args') ||
++                    !nonempty(call.name) || !object(call.args))
++                    return 'invalid_tool_arguments';
++                const { name, args, id } = call;
++                if (id !== undefined) {
++                    if (!nonempty(id) || this.ids.has(id))
++                        return 'duplicate_tool_id';
++                    this.ids.add(id);
++                }
++                else {
++                    // No native ID: indistinguishable repeated calls cannot be dispatched safely.
++                    const key = JSON.stringify([name, args], (_, v) => object(v)
++                        ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
++                    if (this.anonymous.has(key))
++                        return 'response_item_duplicate';
++                    this.anonymous.add(key);
++                }
++                this.calls.push({ name, args, id, signature: part.thoughtSignature ?? undefined });
++            }
++        }
++        else if (!c.finishReason)
++            return 'empty_choice';
++        if (c.finishReason != null) {
++            if (!nonempty(c.finishReason))
++                return 'missing_finish_reason';
++            this.finish = c.finishReason;
++            this.stopped = true;
++        }
++    }
++    termination() {
++        if (!this.started)
++            return 'missing_assistant_header';
++        if (!this.finish)
++            return 'missing_finish_reason';
++        if (!this.stopped)
++            return 'missing_done';
++    }
++    verify(response, summary) {
++        const assistant = response.assistantMessage;
++        const google = this.format === 'google';
++        if (this.finish === 'MAX_TOKENS' || this.finish === 'max_tokens' || this.finish === 'model_context_window_exceeded')
++            return 'length_limit';
++        if (response.finish.finishReason === 'content-filter')
++            return 'content_filter';
++        if (response.finish.rawFinishReason !== undefined && response.finish.rawFinishReason !== this.finish)
++            return 'response_completion_invalid';
++        if (this.calls.length) {
++            if (summary)
++                return 'summary_contains_tool';
++            if (this.finish !== (google ? 'STOP' : 'tool_use') || response.finish.finishReason !== 'tool-calls')
++                return 'invalid_tool_finish';
++        }
++        else if (!this.text.trim())
++            return 'empty_final_text';
++        else if (this.finish !== (google ? 'STOP' : 'end_turn') || response.finish.finishReason !== 'stop')
++            return 'invalid_final_finish';
++        if (response.toolMessages?.length || assistant?.role !== 'assistant' || response.toolCalls.length !== this.calls.length)
++            return 'normalized_calls_mismatch';
++        const parts = typeof assistant.content === 'string' ? [{ type: 'text', text: assistant.content }] : assistant.content;
++        const normalized = parts.filter((part) => part.type === 'tool-call');
++        if (normalized.length !== this.calls.length || parts.some(part => !['text', 'reasoning', 'tool-call'].includes(part.type)))
++            return 'normalized_calls_mismatch';
++        if (parts.map(p => p.type === 'text' ? p.text : '').join('') !== this.text ||
++            parts.map(p => p.type === 'reasoning' ? p.text : '').join('') !== this.thoughts)
++            return 'normalized_text_mismatch';
++        if (!google) {
++            const thinking = parts.filter(p => p.type === 'reasoning')
++                .map(p => ({ text: p.text, ...p.providerOptions?.anthropic }));
++            if (!isDeepStrictEqual(thinking, this.thinkingBlocks)) return 'normalized_text_mismatch';
++        }
++        const seen = new Set();
++        for (const [index, raw] of this.calls.entries()) {
++            // Gemini's SDK generates local IDs. Bind by ordered name, exact args and
++            // signature, then retain any native ID separately for request replay.
++            const call = response.toolCalls[index], part = normalized[index];
++            if (!nonempty(call.toolCallId) || seen.has(call.toolCallId) || (!google && raw.id !== call.toolCallId) ||
++                call.toolName !== raw.name || !isDeepStrictEqual(call.args, raw.args) || part.providerExecuted ||
++                part.toolCallId !== call.toolCallId || part.toolName !== raw.name || !isDeepStrictEqual(part.input, raw.args) ||
++                (google && raw.signature !== part.providerOptions?.google?.thoughtSignature))
++                return 'normalized_calls_mismatch';
++            seen.add(call.toolCallId);
++            if (google && raw.id)
++                part.providerOptions = { ...part.providerOptions,
++                    google: { ...part.providerOptions?.google, functionCallId: raw.id } };
++        }
++    }
++}
+diff --git a/dist/core/managed-wire.d.ts b/dist/core/managed-wire.d.ts
+index 8c2cecd..247d30b 100644
+--- a/dist/core/managed-wire.d.ts
++++ b/dist/core/managed-wire.d.ts
+@@ -1,7 +1,8 @@
+ import type { ModelMessage } from './model-execution-types.js';
+ import type { LLMResponse } from './interfaces.js';
+ import type { ModelAttemptUsage, VerifiedWireMessage } from './managed-contracts.js';
+-export type ManagedWireFormat = 'chat' | 'responses';
++import { type NativeFormat } from './managed-native-input.js';
++export type ManagedWireFormat = 'chat' | 'responses' | NativeFormat;
+ type ObjectValue = Record<string, unknown>;
+ /** The verified Native profile supports text and original client function-call/result history only. */
+ export declare function verifyManagedInput(format: ManagedWireFormat, body: ObjectValue, messages: readonly ModelMessage[], summary: boolean): readonly VerifiedWireMessage[];
+@@ -9,6 +10,8 @@ export declare class ManagedResponseWire {
+     readonly format: ManagedWireFormat;
+     private readonly openRouter;
+     private readonly reportUsage;
++    private readonly native?;
++    private nativeComplete;
+     private invalid?;
+     private terminalUsage;
+     private usage?;
+@@ -24,7 +27,7 @@ export declare class ManagedResponseWire {
+     private totalBytes;
+     private closed;
+     private cancel?;
+-    constructor(format: ManagedWireFormat, openRouter: boolean, reportUsage: (usage: ModelAttemptUsage) => void);
++    constructor(format: ManagedWireFormat, openRouter: boolean, reportUsage: (usage: ModelAttemptUsage) => void, verifiedTools?: unknown);
+     private bad;
+     private captureTerminalUsage;
+     wrap(response: Response, signal: AbortSignal): Response;
+@@ -34,8 +37,8 @@ export declare class ManagedResponseWire {
+     private checkTermination;
+     unreadable(): {
+         readonly code: 'E_MODEL_RESPONSE_INVALID';
+-        readonly validationReason: "conflicting_tool_declaration" | "content_filter" | "duplicate_done" | "duplicate_tool_id" | "empty_choice" | "empty_final_text" | "frame_out_of_order" | "invalid_assistant_role" | "invalid_choice" | "invalid_choices" | "invalid_final_finish" | "invalid_tool_arguments" | "invalid_tool_finish" | "invalid_tool_fragments" | "invalid_tool_position" | "legacy_tool_call" | "length_limit" | "malformed_sse_json" | "missing_assistant_header" | "missing_done" | "missing_finish_reason" | "missing_tool_declaration" | "normalized_calls_mismatch" | "normalized_text_mismatch" | "post_finish_output" | "provider_error_frame" | "response_completion_invalid" | "response_creation_invalid" | "response_creation_missing" | "response_event_unbound" | "response_event_unsupported" | "response_function_incomplete" | "response_id_mismatch" | "response_item_duplicate" | "response_item_invalid" | "response_item_mismatch" | "response_progress_mismatch" | "sdk_normalization_failed" | "sdk_step_mismatch" | "stream_read_failed" | "stream_size_limit" | "summary_contains_tool";
+-        readonly message: "A final response requires nonempty text." | "A summary cannot include tool calls." | "Duplicate output item." | "Duplicate stream termination." | "Duplicate tool call ID in one response." | "Empty response choice." | "Incomplete function-call item." | "Incomplete or mismatched Responses termination." | "Invalid Responses creation frame." | "Invalid assistant response header." | "Invalid final termination." | "Invalid function-call termination." | "Invalid response choice." | "Invalid tool-call fragments." | "Invalid tool-call position." | "Legacy or unverified tool declaration." | "Malformed Provider response frame." | "Malformed frame or data after termination." | "Malformed original tool arguments." | "Mismatched in-progress response." | "Mismatched output item." | "Missing Responses creation frame." | "Missing assistant header." | "Missing native finish reason." | "Missing or mismatched response ID." | "Missing original function declaration." | "Missing stream termination." | "Multiple or malformed response choices." | "Repeated tool-call declaration." | "The Provider emitted an error in an HTTP-success stream." | "The Provider response could not be normalized." | "The Provider sent an unverified frame after the original finish." | "The Provider stopped the response for a content filter." | "The SDK-normalized calls differ from the original ordered response." | "The normalized assistant text differs from the original response." | "The original response body stopped unexpectedly." | "The response ended at an output limit." | "The response exceeded the verified stream limit." | "The response has no uniquely bound single model step." | "Unverified Responses output item." | "Unverified or unbound response event." | "Unverified response protocol.";
++        readonly validationReason: "conflicting_tool_declaration" | "content_filter" | "duplicate_done" | "duplicate_tool_id" | "empty_choice" | "empty_final_text" | "frame_out_of_order" | "invalid_assistant_role" | "invalid_choice" | "invalid_choices" | "invalid_final_finish" | "invalid_native_usage" | "invalid_tool_arguments" | "invalid_tool_finish" | "invalid_tool_fragments" | "invalid_tool_position" | "legacy_tool_call" | "length_limit" | "malformed_sse_json" | "missing_assistant_header" | "missing_done" | "missing_finish_reason" | "missing_tool_declaration" | "normalized_calls_mismatch" | "normalized_text_mismatch" | "post_finish_output" | "provider_error_frame" | "response_completion_invalid" | "response_creation_invalid" | "response_creation_missing" | "response_event_unbound" | "response_event_unsupported" | "response_function_incomplete" | "response_id_mismatch" | "response_item_duplicate" | "response_item_invalid" | "response_item_mismatch" | "response_progress_mismatch" | "sdk_normalization_failed" | "sdk_step_mismatch" | "stream_read_failed" | "stream_size_limit" | "summary_contains_tool";
++        readonly message: "A final response requires nonempty text." | "A summary cannot include tool calls." | "Duplicate output item." | "Duplicate stream termination." | "Duplicate tool call ID in one response." | "Empty response choice." | "Incomplete function-call item." | "Incomplete or mismatched Responses termination." | "Invalid Responses creation frame." | "Invalid assistant response header." | "Invalid final termination." | "Invalid function-call termination." | "Invalid response choice." | "Invalid tool-call fragments." | "Invalid tool-call position." | "Legacy or unverified tool declaration." | "Malformed Provider response frame." | "Malformed frame or data after termination." | "Malformed native token counters." | "Malformed original tool arguments." | "Mismatched in-progress response." | "Mismatched output item." | "Missing Responses creation frame." | "Missing assistant header." | "Missing native finish reason." | "Missing or mismatched response ID." | "Missing original function declaration." | "Missing stream termination." | "Multiple or malformed response choices." | "Repeated tool-call declaration." | "The Provider emitted an error in an HTTP-success stream." | "The Provider response could not be normalized." | "The Provider sent an unverified frame after the original finish." | "The Provider stopped the response for a content filter." | "The SDK-normalized calls differ from the original ordered response." | "The normalized assistant text differs from the original response." | "The original response body stopped unexpectedly." | "The response ended at an output limit." | "The response exceeded the verified stream limit." | "The response has no uniquely bound single model step." | "Unverified Responses output item." | "Unverified or unbound response event." | "Unverified response protocol.";
+     };
+     classify(response: LLMResponse, summary: boolean): LLMResponse;
+ }
+diff --git a/dist/core/managed-wire.js b/dist/core/managed-wire.js
+index 314c803..d268b77 100644
+--- a/dist/core/managed-wire.js
++++ b/dist/core/managed-wire.js
+@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
+ import { createParser } from 'eventsource-parser';
+ import { modelResponseIssue } from './model-validation.js';
+ import { fail } from './managed-execution.js';
++import { NativeResponse, parseNativeJson } from './managed-native-response.js';
++import { verifyNativeInput } from './managed-native-input.js';
+ const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+ const wireMismatch = () => fail('E_WIRE_UNVERIFIED', 'The encoded input does not match the captured message roles, order and content.');
+ function matchesToolInput(encoded, input) {
+@@ -30,8 +32,31 @@ function resultText(output) {
+         default: return JSON.stringify(output.output.value);
+     }
+ }
+-/** The verified Native profile supports text and original client function-call/result history only. */
++// Responses combines adjacent summary fragments for one encrypted reasoning item.
++// Compare the entire serialized item against the local journal, including empty summaries.
++function verifyReasoning(parts, start, actual) {
++    const id = parts[start].providerOptions?.openai?.itemId;
++    const summary = [];
++    let encrypted, index = start;
++    do {
++        const part = parts[index++];
++        const content = part.providerOptions?.openai?.reasoningEncryptedContent;
++        if (content != null) {
++            if (encrypted !== undefined && encrypted !== content)
++                return wireMismatch();
++            encrypted = content;
++        }
++        if (part.text.length)
++            summary.push({ type: 'summary_text', text: part.text });
++    } while (id != null && parts[index]?.type === 'reasoning' && parts[index].providerOptions?.openai?.itemId === id);
++    if (typeof encrypted !== 'string' || !encrypted || (id != null && (typeof id !== 'string' || !id)) ||
++        !isDeepStrictEqual(actual, { type: 'reasoning', ...(id != null && { id }), encrypted_content: encrypted, summary }))
++        return wireMismatch();
++    return index;
++}
+ export function verifyManagedInput(format, body, messages, summary) {
++    if (format === 'anthropic' || format === 'google')
++        return verifyNativeInput(format, body, messages, summary);
+     const encoded = format === 'chat' ? body.messages : body.input;
+     if (!Array.isArray(encoded))
+         return wireMismatch();
+@@ -80,9 +105,14 @@ export function verifyManagedInput(format, body, messages, summary) {
+                 }
+             }
+             else {
+-                // Responses can group text into message items and serialize each tool separately.
+-                for (const part of message.content) {
++                for (let index = 0; index < message.content.length;) {
++                    const part = message.content[index];
+                     const actual = next();
++                    if (part.type === 'reasoning') {
++                        index = verifyReasoning(message.content, index, actual);
++                        continue;
++                    }
++                    index++;
+                     if (part.type === 'text' && actual.role === 'assistant' && responsesText(actual.content) === part.text)
+                         continue;
+                     if (part.type === 'tool-call' && actual.type === 'function_call' && actual.call_id === part.toolCallId &&
+@@ -121,6 +151,8 @@ export class ManagedResponseWire {
+     format;
+     openRouter;
+     reportUsage;
++    native;
++    nativeComplete = false;
+     invalid;
+     terminalUsage = false;
+     usage;
+@@ -136,10 +168,12 @@ export class ManagedResponseWire {
+     totalBytes = 0;
+     closed = Promise.resolve();
+     cancel;
+-    constructor(format, openRouter, reportUsage) {
++    constructor(format, openRouter, reportUsage, verifiedTools) {
+         this.format = format;
+         this.openRouter = openRouter;
+         this.reportUsage = reportUsage;
++        if (format === 'anthropic' || format === 'google')
++            this.native = new NativeResponse(format, verifiedTools);
+     }
+     bad(reason) { this.invalid ??= reason; }
+     captureTerminalUsage(raw) {
+@@ -166,10 +200,30 @@ export class ManagedResponseWire {
+     wrap(response, signal) {
+         if (!response.ok || !response.body)
+             return response;
+-        const reader = response.body.getReader(), decoder = new TextDecoder();
+-        const parser = createParser({ onEvent: ({ data }) => {
++        const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', { fatal: !!this.native });
++        let atEof = false;
++        const parser = createParser({ onError: () => {
++                if (this.native)
++                    this.bad('frame_out_of_order');
++            }, onEvent: ({ data, event, id }) => {
+                 if (this.invalid)
+                     return;
++                if (this.native) {
++                    if (atEof)
++                        return this.bad('frame_out_of_order');
++                    try {
++                        const value = record(parseNativeJson(data));
++                        if (!value)
++                            return this.bad('malformed_sse_json');
++                        const issue = this.native.frame(value, event, id);
++                        if (issue)
++                            this.bad(issue);
++                    }
++                    catch {
++                        this.bad('malformed_sse_json');
++                    }
++                    return;
++                }
+                 if (data === '[DONE]') {
+                     if (this.done && this.format === 'chat')
+                         this.bad('duplicate_done');
+@@ -226,6 +280,14 @@ export class ManagedResponseWire {
+                     const chunk = await reader.read();
+                     if (chunk.done) {
+                         parser.feed(decoder.decode() + (lastCR ? '\n' : ''));
++                        if (this.native) {
++                            // Expose any incomplete trailing data event without accepting it.
++                            atEof = true;
++                            parser.feed('\n\n');
++                            this.nativeComplete = !cancelled && !signal.aborted;
++                            if (this.nativeComplete && !this.invalid && !this.native.termination() && this.native.usage)
++                                this.reportUsage(Object.freeze(this.native.usage));
++                        }
+                         if (!cancelled && !signal.aborted && this.header && this.finish && this.done && !this.invalid && this.usage)
+                             this.reportUsage(Object.freeze(this.usage));
+                         controller.close();
+@@ -388,6 +450,14 @@ export class ManagedResponseWire {
+             this.bad('response_event_unsupported');
+     }
+     checkTermination() {
++        if (this.native) {
++            const issue = this.native.termination();
++            if (issue)
++                this.bad(issue);
++            else if (!this.nativeComplete)
++                this.bad('missing_done');
++            return;
++        }
+         if (!this.header)
+             this.bad('missing_assistant_header');
+         else if (!this.done)
+@@ -400,6 +470,11 @@ export class ManagedResponseWire {
+         return modelResponseIssue(this.invalid ?? 'sdk_normalization_failed');
+     }
+     classify(response, summary) {
++        if (this.native) {
++            this.checkTermination();
++            const issue = this.invalid ?? this.native.verify(response, summary);
++            return issue ? { ...response, toolCalls: [], protocolIssue: modelResponseIssue(issue) } : response;
++        }
+         const ids = new Set();
+         const calls = [...this.calls.values()].map(call => {
+             if (ids.has(call.id))
+diff --git a/dist/core/model-execution-types.d.ts b/dist/core/model-execution-types.d.ts
+index 5aff49a..fc2efcb 100644
+--- a/dist/core/model-execution-types.d.ts
++++ b/dist/core/model-execution-types.d.ts
+@@ -225,17 +225,6 @@ export interface ToolSubcallFact {
+     readonly admitted?: boolean;
+     readonly code?: string;
+ }
+-export interface ToolInvocationFact {
+-    readonly installationId: string;
+-    readonly appId: string;
+-    readonly instanceId: string;
+-    readonly viewId: string;
+-    readonly viewInstanceId: string;
+-    readonly editableId: string;
+-    readonly turnId: string;
+-    readonly invocationId: string;
+-    readonly admitted: boolean;
+-}
+ export interface ToolResult {
+     /** Tool Call ID，用于匹配 ToolCall */
+     toolCallId: string;
+@@ -254,11 +243,9 @@ export interface ToolResult {
+     scope?: ToolConsoleScope;
+     /** Trusted child call execution facts recorded by `run_code` dispatch; never inferred from business JSON. */
+     subcalls?: readonly ToolSubcallFact[];
+-    /** Receiver identity captured from an actual editable-text receipt. */
+-    invocation?: ToolInvocationFact;
+ }
+ export interface ModelInputMeasurement {
+-    readonly method: 'utf8-bytes';
++    readonly method: 'utf8-bytes' | 'usage-delta';
+     readonly inputBytes: number;
+     readonly safety: number;
+     readonly estimated: number;
+diff --git a/dist/core/model-validation.d.ts b/dist/core/model-validation.d.ts
+index 0a97175..5909102 100644
+--- a/dist/core/model-validation.d.ts
++++ b/dist/core/model-validation.d.ts
+@@ -1,5 +1,6 @@
+ /** Driver-owned conditions only. No Provider payload or exception enters these reasons. */
+ declare const descriptions: {
++    readonly invalid_native_usage: 'Malformed native token counters.';
+     readonly duplicate_done: 'Duplicate stream termination.';
+     readonly frame_out_of_order: 'Malformed frame or data after termination.';
+     readonly malformed_sse_json: 'Malformed Provider response frame.';
+@@ -46,7 +47,7 @@ declare const descriptions: {
+ export type ModelResponseValidationReason = keyof typeof descriptions;
+ export declare function modelResponseIssue(validationReason: ModelResponseValidationReason): {
+     readonly code: 'E_MODEL_RESPONSE_INVALID';
+-    readonly validationReason: "conflicting_tool_declaration" | "content_filter" | "duplicate_done" | "duplicate_tool_id" | "empty_choice" | "empty_final_text" | "frame_out_of_order" | "invalid_assistant_role" | "invalid_choice" | "invalid_choices" | "invalid_final_finish" | "invalid_tool_arguments" | "invalid_tool_finish" | "invalid_tool_fragments" | "invalid_tool_position" | "legacy_tool_call" | "length_limit" | "malformed_sse_json" | "missing_assistant_header" | "missing_done" | "missing_finish_reason" | "missing_tool_declaration" | "normalized_calls_mismatch" | "normalized_text_mismatch" | "post_finish_output" | "provider_error_frame" | "response_completion_invalid" | "response_creation_invalid" | "response_creation_missing" | "response_event_unbound" | "response_event_unsupported" | "response_function_incomplete" | "response_id_mismatch" | "response_item_duplicate" | "response_item_invalid" | "response_item_mismatch" | "response_progress_mismatch" | "sdk_normalization_failed" | "sdk_step_mismatch" | "stream_read_failed" | "stream_size_limit" | "summary_contains_tool";
+-    readonly message: "A final response requires nonempty text." | "A summary cannot include tool calls." | "Duplicate output item." | "Duplicate stream termination." | "Duplicate tool call ID in one response." | "Empty response choice." | "Incomplete function-call item." | "Incomplete or mismatched Responses termination." | "Invalid Responses creation frame." | "Invalid assistant response header." | "Invalid final termination." | "Invalid function-call termination." | "Invalid response choice." | "Invalid tool-call fragments." | "Invalid tool-call position." | "Legacy or unverified tool declaration." | "Malformed Provider response frame." | "Malformed frame or data after termination." | "Malformed original tool arguments." | "Mismatched in-progress response." | "Mismatched output item." | "Missing Responses creation frame." | "Missing assistant header." | "Missing native finish reason." | "Missing or mismatched response ID." | "Missing original function declaration." | "Missing stream termination." | "Multiple or malformed response choices." | "Repeated tool-call declaration." | "The Provider emitted an error in an HTTP-success stream." | "The Provider response could not be normalized." | "The Provider sent an unverified frame after the original finish." | "The Provider stopped the response for a content filter." | "The SDK-normalized calls differ from the original ordered response." | "The normalized assistant text differs from the original response." | "The original response body stopped unexpectedly." | "The response ended at an output limit." | "The response exceeded the verified stream limit." | "The response has no uniquely bound single model step." | "Unverified Responses output item." | "Unverified or unbound response event." | "Unverified response protocol.";
++    readonly validationReason: "conflicting_tool_declaration" | "content_filter" | "duplicate_done" | "duplicate_tool_id" | "empty_choice" | "empty_final_text" | "frame_out_of_order" | "invalid_assistant_role" | "invalid_choice" | "invalid_choices" | "invalid_final_finish" | "invalid_native_usage" | "invalid_tool_arguments" | "invalid_tool_finish" | "invalid_tool_fragments" | "invalid_tool_position" | "legacy_tool_call" | "length_limit" | "malformed_sse_json" | "missing_assistant_header" | "missing_done" | "missing_finish_reason" | "missing_tool_declaration" | "normalized_calls_mismatch" | "normalized_text_mismatch" | "post_finish_output" | "provider_error_frame" | "response_completion_invalid" | "response_creation_invalid" | "response_creation_missing" | "response_event_unbound" | "response_event_unsupported" | "response_function_incomplete" | "response_id_mismatch" | "response_item_duplicate" | "response_item_invalid" | "response_item_mismatch" | "response_progress_mismatch" | "sdk_normalization_failed" | "sdk_step_mismatch" | "stream_read_failed" | "stream_size_limit" | "summary_contains_tool";
++    readonly message: "A final response requires nonempty text." | "A summary cannot include tool calls." | "Duplicate output item." | "Duplicate stream termination." | "Duplicate tool call ID in one response." | "Empty response choice." | "Incomplete function-call item." | "Incomplete or mismatched Responses termination." | "Invalid Responses creation frame." | "Invalid assistant response header." | "Invalid final termination." | "Invalid function-call termination." | "Invalid response choice." | "Invalid tool-call fragments." | "Invalid tool-call position." | "Legacy or unverified tool declaration." | "Malformed Provider response frame." | "Malformed frame or data after termination." | "Malformed native token counters." | "Malformed original tool arguments." | "Mismatched in-progress response." | "Mismatched output item." | "Missing Responses creation frame." | "Missing assistant header." | "Missing native finish reason." | "Missing or mismatched response ID." | "Missing original function declaration." | "Missing stream termination." | "Multiple or malformed response choices." | "Repeated tool-call declaration." | "The Provider emitted an error in an HTTP-success stream." | "The Provider response could not be normalized." | "The Provider sent an unverified frame after the original finish." | "The Provider stopped the response for a content filter." | "The SDK-normalized calls differ from the original ordered response." | "The normalized assistant text differs from the original response." | "The original response body stopped unexpectedly." | "The response ended at an output limit." | "The response exceeded the verified stream limit." | "The response has no uniquely bound single model step." | "Unverified Responses output item." | "Unverified or unbound response event." | "Unverified response protocol.";
+ };
+ export {};
+diff --git a/dist/core/model-validation.js b/dist/core/model-validation.js
+index 5d8e997..348a5a7 100644
+--- a/dist/core/model-validation.js
++++ b/dist/core/model-validation.js
+@@ -1,5 +1,6 @@
+ /** Driver-owned conditions only. No Provider payload or exception enters these reasons. */
+ const descriptions = {
++    invalid_native_usage: 'Malformed native token counters.',
+     duplicate_done: 'Duplicate stream termination.',
+     frame_out_of_order: 'Malformed frame or data after termination.',
+     malformed_sse_json: 'Malformed Provider response frame.',
+diff --git a/dist/core/provider-endpoint.d.ts b/dist/core/provider-endpoint.d.ts
+index ebd8575..56bb2ea 100644
+--- a/dist/core/provider-endpoint.d.ts
++++ b/dist/core/provider-endpoint.d.ts
+@@ -1,4 +1,6 @@
+ import type { LLMConfig } from './interfaces.js';
++/** Native adapters with a verified managed request, stream and history binding. */
++export declare function supportsManagedNativeProvider(providerId: string): boolean;
+ export declare function resolveProviderEndpoint(providerId: string, configuredBaseURL?: string): {
+     baseURL: string | undefined;
+     defaultBaseURL: string | undefined;
+diff --git a/dist/core/provider-endpoint.js b/dist/core/provider-endpoint.js
+index 369da71..ee1f229 100644
+--- a/dist/core/provider-endpoint.js
++++ b/dist/core/provider-endpoint.js
+@@ -1,3 +1,7 @@
++/** Native adapters with a verified managed request, stream and history binding. */
++export function supportsManagedNativeProvider(providerId) {
++    return providerId === 'anthropic' || providerId === 'google';
++}
+ const PROVIDER_BASE_URLS = new Map([
+     ['openai', 'https://api.openai.com/v1'],
+     ['anthropic', 'https://api.anthropic.com/v1'],
+diff --git a/dist/core/provider-factory.js b/dist/core/provider-factory.js
+index 3913360..af2b05e 100644
+--- a/dist/core/provider-factory.js
++++ b/dist/core/provider-factory.js
+@@ -20,7 +20,18 @@ export function createLanguageModelWithChatFetch(config, chatFetch, requestFetch
+         throw new Error(`API key not found for provider: ${providerId}. ` +
+             `Please set ${getEnvKeyName(providerId)} or provide apiKey in config.`);
+     }
+-    const checkedFetch = (next) => config.provider.openRouterFreeOnly
++    const keyHeader = config.provider.apiKeyHeader;
++    if (keyHeader && (config.credentialMode !== 'explicit' || !baseURL || config.provider.openRouterFreeOnly ||
++        !['api-key', 'cf-aig-authorization'].includes(keyHeader))) throw new Error('Invalid credential header configuration.');
++    const checkedFetch = (next) => keyHeader
++        ? async (url, init) => {
++            const endpoint = url instanceof Request ? url.url : String(url);
++            if (!endpoint.startsWith(baseURL.replace(/\/$/, '') + '/')) throw new Error('Unexpected credential destination.');
++            const headers = new Headers(init?.headers);
++            for (const name of ['authorization', 'x-api-key', 'x-goog-api-key']) headers.delete(name);
++            headers.set(keyHeader, keyHeader === 'api-key' ? apiKey : 'Bearer ' + apiKey);
++            return (next ?? globalThis.fetch)(url, { ...init, headers, redirect: 'error' });
++        } : config.provider.openRouterFreeOnly
+         ? async (url, init) => {
+             const endpoint = url instanceof Request ? url.url : String(url);
+             if (endpoint !== resolveProviderEndpoint('openrouter').defaultBaseURL + '/chat/completions')
+@@ -72,6 +83,8 @@ function buildProvider(providerId, apiKey, customBaseURL, headers, chatFetch, re
+             return createGoogleGenerativeAI({ apiKey, baseURL, headers, fetch: requestFetch });
+         case 'deepseek':
+             return createDeepSeek({ apiKey, baseURL, headers, fetch: chatFetch });
++        case 'responses-compatible':
++            if (!baseURL) throw new Error('Responses requires an explicit endpoint.');
+         case 'xai':
+             return createOpenAI({ apiKey, baseURL, headers, fetch: requestFetch });
+         case 'openai':
+diff --git a/dist/core/tool-result-budget.d.ts b/dist/core/tool-result-budget.d.ts
+index 97d5410..b5023af 100644
+--- a/dist/core/tool-result-budget.d.ts
++++ b/dist/core/tool-result-budget.d.ts
+@@ -1,4 +1,4 @@
+-import type { ModelMessage, ToolConsoleScope, ToolInvocationFact, ToolOutcomeStatus, ToolResult, ToolSubcallFact } from './interfaces.js';
++import type { ModelMessage, ToolConsoleScope, ToolOutcomeStatus, ToolResult, ToolSubcallFact } from './interfaces.js';
+ /** Fixed independent single-tool-result ceiling (32 KiB compact UTF-8), active even without model budget config. */
+ export declare const MAX_MODEL_TOOL_RESULT_BYTES: number;
+ /** Hard ceiling for a `REF_INSPECT_TOO_LARGE` guard reply including any attached `window_budget` reference (`< 2 KiB`). */
+@@ -10,7 +10,6 @@ export interface TrustedToolOutcome {
+     readonly retryable?: false;
+     readonly scope?: ToolConsoleScope;
+     readonly subcalls?: readonly ToolSubcallFact[];
+-    readonly invocation?: ToolInvocationFact;
+ }
+ export interface ToolResultPartLike {
+     readonly type: 'tool-result';
+diff --git a/dist/core/tool-result-budget.js b/dist/core/tool-result-budget.js
+index 53eb65b..458c18c 100644
+--- a/dist/core/tool-result-budget.js
++++ b/dist/core/tool-result-budget.js
+@@ -71,19 +71,6 @@ function normalizeSubcalls(value) {
+     }
+     return Object.freeze(normalized);
+ }
+-function normalizeInvocation(value) {
+-    if (!isPlainObject(value) || typeof value.admitted !== 'boolean')
+-        return;
+-    const identity = ['installationId', 'appId', 'instanceId', 'viewId', 'viewInstanceId', 'editableId', 'turnId', 'invocationId'];
+-    const result = { admitted: value.admitted };
+-    for (const key of identity) {
+-        const part = value[key];
+-        if (typeof part !== 'string' || part.length === 0 || part.length > 2048)
+-            return;
+-        result[key] = part;
+-    }
+-    return Object.freeze(result);
+-}
+ function deriveTrustedOutcome(result) {
+     const outcomeStatus = result.outcomeStatus ?? (result.error ? 'failed' : 'succeeded');
+     const uncertain = outcomeStatus === 'accepted' || outcomeStatus === 'unknown';
+@@ -92,14 +79,12 @@ function deriveTrustedOutcome(result) {
+         : undefined;
+     const scope = normalizeScope(result.scope);
+     const subcalls = normalizeSubcalls(result.subcalls);
+-    const invocation = normalizeInvocation(result.invocation);
+     return Object.freeze({
+         outcomeStatus,
+         ...(errorCode !== undefined ? { errorCode } : {}),
+         ...(uncertain ? { retryable: false } : {}),
+         ...(scope !== undefined ? { scope } : {}),
+         ...(subcalls !== undefined ? { subcalls } : {}),
+-        ...(invocation !== undefined ? { invocation } : {}),
+     });
+ }
+ /**
+@@ -167,14 +152,12 @@ export function readTrustedToolOutcome(part) {
+     const retryable = raw.retryable === false ? false : undefined;
+     const scope = normalizeScope(raw.scope);
+     const subcalls = normalizeSubcalls(raw.subcalls);
+-    const invocation = normalizeInvocation(raw.invocation);
+     return Object.freeze({
+         outcomeStatus: status,
+         ...(errorCode !== undefined ? { errorCode } : {}),
+         ...(retryable === false ? { retryable: false } : {}),
+         ...(scope !== undefined ? { scope } : {}),
+         ...(subcalls !== undefined ? { subcalls } : {}),
+-        ...(invocation !== undefined ? { invocation } : {}),
+     });
+ }
+ function stripTrustedOutcomeFromProviderOptions(providerOptions) {
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index f429bbb..24003d1 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -3,11 +3,12 @@
+  */
+ export { AgentDriver } from './core/agent-driver.js';
+ export { createCurrentTurnTail } from './core/context-regions.js';
++export declare const supportsManagedCatalogEndpoints: true;
+ export { ModelInputError } from './core/model-input-error.js';
+ export { isConfirmedContextOverflowError } from './core/context-overflow.js';
+ export { MAX_MODEL_TOOL_RESULT_BYTES, NEUTRAL_TOOL_RESULT_OMITTED, attachTrustedToolOutcomes, compactToolResultPartForHistory, readTrustedToolOutcome, type ToolResultPartLike, type TrustedToolOutcome, } from './core/tool-result-budget.js';
+-export { resolveProviderEndpoint } from './core/provider-endpoint.js';
++export { resolveProviderEndpoint, supportsManagedNativeProvider } from './core/provider-endpoint.js';
+ export { createProviderToolSchemaPolicy, ProviderToolSchemaError, type ProviderToolSchemaPolicy } from './core/provider-tool-schema.js';
+ export { DRIVER_JSON_SCHEMA_SYMBOL, isDriverJsonSchema, isValidToolModelMessage, jsonSchema, } from './core/interfaces.js';
+-export type { AgentDriverConfig, AgentState, AdoptedModelRequest, AssistantContent, AssistantModelMessage, ContextDrivenSource, ContextRegion, DataContent, DrivenSourceContext, DriverJsonSchema, DynamicTool, FilePart, FinishReason, FittedModelRequest, FunctionTool, ImagePart, JSONArray, JSONObject, JSONSchemaObject, JSONValue, LanguageModelUsage, LLMConfig, LLMResponse, MeasureModelRequest, MessageWithTimestamp, ModelFinish, ModelInputLimits, ModelInputMeasurement, ModelMessage, ProviderConfig, ProviderOptions, ProviderTool, ReasoningPart, SupportedProviderToolId, SystemModelMessage, TextPart, Tool, ToolApprovalRequestPart, ToolApprovalResponsePart, ToolCallPart, ToolConsoleScope, ToolContent, ToolInvocationFact, ToolModelMessage, ToolOutcomeStatus, ToolResult, ToolResultContentItem, ToolResultOutput, ToolResultPart, ToolSet, ToolSubcallFact, UserContent, UserModelMessage, } from './core/interfaces.js';
++export type { AgentDriverConfig, AgentState, AdoptedModelRequest, AssistantContent, AssistantModelMessage, ContextDrivenSource, ContextRegion, DataContent, DrivenSourceContext, DriverJsonSchema, DynamicTool, FilePart, FinishReason, FittedModelRequest, FunctionTool, ImagePart, JSONArray, JSONObject, JSONSchemaObject, JSONValue, LanguageModelUsage, LLMConfig, LLMResponse, MeasureModelRequest, MessageWithTimestamp, ModelFinish, ModelInputLimits, ModelInputMeasurement, ModelMessage, ProviderConfig, ProviderOptions, ProviderTool, ReasoningPart, SupportedProviderToolId, SystemModelMessage, TextPart, Tool, ToolApprovalRequestPart, ToolApprovalResponsePart, ToolCallPart, ToolConsoleScope, ToolContent, ToolModelMessage, ToolOutcomeStatus, ToolResult, ToolResultContentItem, ToolResultOutput, ToolResultPart, ToolSet, ToolSubcallFact, UserContent, UserModelMessage, } from './core/interfaces.js';
+ export type * from './core/managed-contracts.js';
+diff --git a/dist/index.js b/dist/index.js
+index 08e9b2c..757721c 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -3,9 +3,10 @@
+  */
+ export { AgentDriver } from './core/agent-driver.js';
+ export { createCurrentTurnTail } from './core/context-regions.js';
++export const supportsManagedCatalogEndpoints = true;
+ export { ModelInputError } from './core/model-input-error.js';
+ export { isConfirmedContextOverflowError } from './core/context-overflow.js';
+ export { MAX_MODEL_TOOL_RESULT_BYTES, NEUTRAL_TOOL_RESULT_OMITTED, attachTrustedToolOutcomes, compactToolResultPartForHistory, readTrustedToolOutcome, } from './core/tool-result-budget.js';
+-export { resolveProviderEndpoint } from './core/provider-endpoint.js';
++export { resolveProviderEndpoint, supportsManagedNativeProvider } from './core/provider-endpoint.js';
+ export { createProviderToolSchemaPolicy, ProviderToolSchemaError } from './core/provider-tool-schema.js';
+ export { DRIVER_JSON_SCHEMA_SYMBOL, isDriverJsonSchema, isValidToolModelMessage, jsonSchema, } from './core/interfaces.js';

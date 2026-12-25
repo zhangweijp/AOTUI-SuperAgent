@@ -1,0 +1,187 @@
+{
+  "units": "1.7/913 metres",
+  "reel": "idle_coffee",
+  "frames": "12 fps + loop closure",
+  "outfits": {
+    "tang": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.193,
+        "Finger 1": 0.36,
+        "Palm.001": 0.38
+      }
+    },
+    "uz-bukhara": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "ming": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.21,
+        "Finger 1": 0.361,
+        "Palm.001": 0.38
+      }
+    },
+    "han": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.21,
+        "Finger 1": 0.361,
+        "Palm.001": 0.38
+      }
+    },
+    "jin": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.21,
+        "Finger 1": 0.361,
+        "Palm.001": 0.38
+      }
+    },
+    "gr-peplos": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "ottoman-entari": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "eg-linen": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "sc-highland": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "in-nivi": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "mx-tehuana": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "ir-safavid": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "no-hardanger": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "rome-toga": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "ma-caftan": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "fr-court": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "ua-poltava": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "pe-uncu": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    },
+    "it-florence": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.253,
+        "Finger 1": 0.359,
+        "Palm.001": 0.395
+      }
+    },
+    "ng-agbada": {
+      "poses": 41,
+      "overlaps": 0,
+      "max_gap": {
+        "Thumb": 0.221,
+        "Finger 1": 0.359,
+        "Palm.001": 0.38
+      }
+    }
+  }
+}

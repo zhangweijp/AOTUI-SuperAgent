@@ -1,0 +1,605 @@
+{
+  "checks": [
+    {
+      "d": "tang",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "uz-bukhara",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "ming",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "han",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "jin",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "gr-peplos",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "ottoman-entari",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "eg-linen",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "sc-highland",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "in-nivi",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "mx-tehuana",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "ir-safavid",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "no-hardanger",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "rome-toga",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "ma-caftan",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "fr-court",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "ua-poltava",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "pe-uncu",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "it-florence",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    },
+    {
+      "d": "ng-agbada",
+      "portrait": 160,
+      "clips": {
+        "idle_breathe": [
+          16,
+          10
+        ],
+        "idle_stretch": [
+          16,
+          10
+        ],
+        "idle_coffee": [
+          16,
+          10
+        ],
+        "working_typing": [
+          16,
+          10
+        ],
+        "sleeping_nap": [
+          16,
+          1
+        ],
+        "error_panic": [
+          16,
+          10
+        ]
+      }
+    }
+  ],
+  "issues": []
+}

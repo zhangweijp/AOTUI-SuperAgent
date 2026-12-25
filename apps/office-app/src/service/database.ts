@@ -16,15 +16,29 @@ export const iso = (time: number) => new Date(time).toISOString();
 
 export type OutboxKind = 'task' | 'message' | 'reminder' | 'knowledge' | 'approval' | 'charter_proposal' | 'unit_published';
 
+export interface OfficeErrorOptions {
+  messageKey?: string | undefined;
+  messageParams?: Record<string, string | number> | undefined;
+}
+
 export class OfficeError extends Error {
-  constructor(readonly code: string, message: string) {
+  readonly messageKey?: string;
+  readonly messageParams?: Record<string, string | number>;
+  constructor(readonly code: string, message: string, options?: OfficeErrorOptions) {
     super(message);
     this.name = 'OfficeError';
+    if (options?.messageKey !== undefined) this.messageKey = options.messageKey;
+    if (options?.messageParams !== undefined) this.messageParams = options.messageParams;
   }
 }
 
-export function requireOffice(condition: unknown, code: string, message: string): asserts condition {
-  if (!condition) throw new OfficeError(code, message);
+export function requireOffice(
+  condition: unknown,
+  code: string,
+  message: string,
+  options?: OfficeErrorOptions,
+): asserts condition {
+  if (!condition) throw new OfficeError(code, message, options);
 }
 
 export function text(value: unknown, label: string, max = 256, allowEmpty = false): asserts value is string {
@@ -466,7 +480,21 @@ export class OfficeDb {
           this.database.pragma('user_version = ' + SCHEMA_VERSION);
         } else {
           verifyReadonlySchemaShape(this.database);
+          // Existing v21 spaces may still carry the retired position assignments.
+          // Remove them only in the verified writable startup transaction.
+          if (this.get("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='position_skills'")) {
+            const fields = this.all<{name: string}>("SELECT name FROM pragma_table_info('position_skills') ORDER BY cid");
+            requireOffice(fields.map(field => field.name).join(',') === 'tenant_id,position_id,skill_id,added_by,added_at',
+              'OFFICE_SCHEMA_VERSION', 'Unrecognized legacy position assignment table.');
+            this.database.exec('DROP TABLE position_skills');
+          }
         }
+        // Additive v21 index. Existing messages are desktop by default. No IM identities here.
+        this.database.exec(`CREATE TABLE IF NOT EXISTS chief_message_sources (
+          tenant_id TEXT NOT NULL, message_id TEXT NOT NULL, binding TEXT NOT NULL,
+          PRIMARY KEY(tenant_id, message_id),
+          FOREIGN KEY(tenant_id, message_id) REFERENCES messages(tenant_id, message_id)
+        ) STRICT`);
         init?.(this);
       });
     } catch (error) {

@@ -1,0 +1,245 @@
+{
+  "roles": {
+    "chief": "SuperAgent",
+    "department_router": "部门主管",
+    "executor": "执行专员"
+  },
+  "taskStatus": {
+    "held": "任务暂缓",
+    "assigned": "已分派",
+    "pending_review": "待验收",
+    "revision_requested": "需修订",
+    "accepted": "已验收",
+    "cancelled": "取消"
+  },
+  "host": {
+    "waitingPermit": {
+      "overview": "排队中",
+      "chiefBar": "Chief 已入队 · 正在等待调度许可",
+      "inspector": "常驻排队中 · 等待 Run Permit"
+    },
+    "running": {
+      "overview": "正在运行",
+      "chiefBar": "Chief 正在思考与处理…",
+      "inspector": "正在运行中"
+    },
+    "hotIdle": {
+      "overview": "在线",
+      "chiefBar": "Chief 在线",
+      "inspector": "在线（已归还运行许可，可快速响应）"
+    },
+    "dormant": {
+      "overview": "已休眠",
+      "overviewPending": "待唤醒",
+      "chiefBar": "Chief 已休眠 · 发消息后将自动唤醒",
+      "inspector": "已休眠（无常驻执行包）"
+    },
+    "activating": {
+      "overview": "启动中",
+      "chiefBar": "Chief 正在唤醒与装配运行环境…",
+      "inspector": "正在冷激活（加载 Desktop 与授权应用）"
+    },
+    "closing": {
+      "overview": "收尾中",
+      "chiefBar": "Chief 正在安全收尾与休眠…",
+      "inspector": "正在结束本轮工作"
+    },
+    "resourceBlocked": {
+      "overview": "收尾受阻",
+      "chiefBar": "上次运行尚未结束",
+      "inspector": "上次运行尚未安全结束"
+    },
+    "offlineUnknown": {
+      "overview": "后端离线",
+      "chiefBar": "本地守护进程未连接 · 无法获取 Chief 状态",
+      "inspector": "无法连接 Host · 当前运行状态未知"
+    }
+  },
+  "blocking": {
+    "none": {
+      "overview": "无阻塞",
+      "chiefBar": "",
+      "inspector": "当前无阻塞"
+    },
+    "waiting_permit": {
+      "overview": "排队中",
+      "chiefBar": "Chief 排队中：等待并发运行许可",
+      "inspector": "正在 FIFO 队列等待 Run Permit（受全局并发上限调度），通常自动推进，无需人工干预。"
+    },
+    "waiting_worker_capacity": {
+      "overview": "应用排队中",
+      "chiefBar": "Chief 等待应用工作槽位释放…",
+      "inspector": "当前活跃 Worker 已达上限，正等待热闲置回收或槽位释放；可前往治理页查看容量占用。"
+    },
+    "provider_retrying": {
+      "overview": "模型重试中",
+      "chiefBar": "Chief 模型请求暂态重试中…",
+      "inspector": "模型接口返回可重试错误，系统按有界退避重试中（不重复执行已派发工具）。"
+    },
+    "provider_auth_or_config_error": {
+      "overview": "配置错误",
+      "chiefBar": "Chief 模型配置或密钥失效 · 需修正后恢复",
+      "inspector": "当前绑定的 ModelProfile 密钥失效、被撤销或端点不可用（Host 不回退环境变量）；请更新有效模型配置。"
+    },
+    "app_unavailable_retrying": {
+      "overview": "应用重试中",
+      "chiefBar": "Chief 所需业务应用暂不可用，正在恢复…",
+      "inspector": "目标业务应用（如 Office）启动或就绪暂态失败，系统正按有界退避重试。"
+    },
+    "context_blocked": {
+      "overview": "上下文已满",
+      "chiefBar": "Chief 上下文窗口受阻 · 需查看并介入",
+      "inspector": "当前 Session 上下文超限或安全清理后仍无法纳入待办批次，系统已停止空转；请检查任务或治理状态。"
+    },
+    "recovery_blocked": {
+      "overview": "恢复受阻",
+      "chiefBar": "Chief 异常恢复受阻 · 需人工核查",
+      "inspector": "Host 检测到未决执行或恢复条件未满足，已暂停自动激活；请前往治理页核查并解除阻塞。"
+    },
+    "resource_blocked": {
+      "overview": "收尾受阻",
+      "chiefBar": "上次运行尚未结束，可在运行治理中恢复",
+      "inspector": "为避免重复执行，系统会先结束上次运行。点击「恢复」可重新尝试并继续之前的工作。"
+    },
+    "admin_paused": {
+      "overview": "已暂停",
+      "chiefBar": "Chief 已暂停 · 新消息将暂存队列",
+      "inspector": "待办和新消息会保留，点击「恢复」后继续处理。"
+    },
+    "revocation_converging": {
+      "overview": "撤权中",
+      "chiefBar": "Chief 权限变更收敛中，暂缓新派发…",
+      "inspector": "已生效撤权门禁并停止新工具派发，正等待在途调用收敛与旧应用关闭释放。"
+    },
+    "offline_unknown": {
+      "overview": "后端离线",
+      "chiefBar": "无法连接本地后端守护进程 · 状态未知",
+      "inspector": "127.0.0.1 本地守护进程不可达或主库存储不可用；请检查守护进程运行态，切勿误判为已休眠。"
+    },
+    "rateLimit": {
+      "overview": "模型限流",
+      "chiefBar": "Chief 模型服务限流 · 自动重试已停止，可稍后恢复",
+      "inspector": "上游模型服务连续返回 HTTP 429 限流，自动重试已停止；无需更换密钥，可稍后等待限流窗口恢复后再试。"
+    },
+    "serviceUnavailable": {
+      "overview": "模型不可用",
+      "chiefBar": "Chief 模型服务暂不可用 · 自动重试已停止，可稍后恢复",
+      "inspector": "上游模型服务连续返回网关异常（HTTP 502/503），自动重试已停止；通常为上游暂态波动，可稍后恢复后再试。"
+    },
+    "transportInterrupted": {
+      "overview": "传输中断",
+      "chiefBar": "Chief 模型请求中断 · 自动重试已停止，可在治理页恢复",
+      "inspector": "上游模型连接或流式传输连续中断，自动重试已停止；通常为网络或服务商波动，可在治理页恢复后重试。"
+    },
+    "summaryNotSmaller": "生成的摘要未能缩短历史。",
+    "summaryUnavailable": "未能生成可用的上下文摘要。",
+    "summaryIncomplete": {
+      "overview": "压缩未完成",
+      "chiefBar": "上下文压缩未完成 · 可在治理页恢复",
+      "inspector": "{{cause}}原会话和待处理消息已保留，自动重试已停止。可在治理页恢复运行。"
+    },
+    "wireUnverifiedRetrying": {
+      "overview": "校验重试中",
+      "chiefBar": "模型请求校验失败 · 正在重试"
+    },
+    "wireUnverifiedPaused": {
+      "overview": "校验失败",
+      "chiefBar": "模型请求校验失败 · 后续处理已暂停"
+    },
+    "wireUnverifiedDetail": "本地校验发现模型请求与会话记录不一致，已阻止本次请求。此前已发送的消息仍然有效。",
+    "modelResponse": {
+      "genericDetail": "响应格式或协议未通过校验",
+      "unknownCheck": "校验项 {{reason}}",
+      "retryingOverview": "响应重试中",
+      "stoppedOverview": "模型响应异常",
+      "retryingChiefBar": "Chief 模型响应异常（{{detail}}），正在自动重试…",
+      "stoppedChiefBar": "Chief 模型响应异常（{{detail}}）· 可在治理页恢复或切换模型",
+      "retryingInspector": "上游模型返回内容未通过校验（{{detail}}），Host 正按退避策略自动重试。",
+      "stoppedInspector": "上游模型连续返回未通过校验的响应（{{detail}}），自动重试已停止（非上下文窗口超限）；可在治理页点击「恢复」重试，或切换工具调用更稳定的模型。"
+    },
+    "nextRetrySuffix": "（下次尝试 {{time}}）",
+    "authFailed": "认证失败"
+  },
+  "modelResponseReasons": {
+    "normalized_calls_mismatch": "工具调用校验不一致或调用了未声明工具",
+    "invalid_tool_arguments": "模型输出的工具参数 JSON 格式损坏",
+    "empty_final_text": "模型返回空白正文",
+    "length_limit": "模型单次输出触发长度上限截断",
+    "content_filter": "上游触发内容安全拦截",
+    "missing_done": "响应流缺少结束标记",
+    "missing_finish_reason": "响应流缺少结束原因",
+    "stream_read_failed": "响应流读取中断",
+    "provider_error_frame": "上游在响应流中返回错误帧",
+    "post_finish_output": "响应结束后出现多余输出帧",
+    "conflicting_tool_declaration": "工具调用分片声明冲突",
+    "sdk_step_mismatch": "模型响应步骤异常"
+  },
+  "delivery": {
+    "in_execution": {
+      "overview": "推进中",
+      "chiefCard": "执行推进中",
+      "taskDetail": "任务推进中"
+    },
+    "cleanup_pending": {
+      "overview": "待清理",
+      "chiefCard": "任务已取消 · 等待外部效果核查与结算",
+      "taskDetail": "取消清理未结清（需停止报告与独立确认）"
+    },
+    "delivery_stopped": {
+      "overview": "停止交付",
+      "chiefCard": "你已批准停止交付原成果",
+      "taskDetail": "原成果已验收，后续方案明确停止交付，未发送。"
+    },
+    "accepted_awaiting_chief_delivery": {
+      "overview": "待交付",
+      "chiefCard": "内部已验收 · 等待 Chief 向你正式交付",
+      "taskDetail": "全部成果已验收，等待 Chief 组织最终交付消息（尚无交付回执）"
+    },
+    "cancelled_awaiting_chief_delivery": {
+      "overview": "待汇报",
+      "chiefCard": "取消清理已结清 · 等待 Chief 向你汇报最终结果",
+      "taskDetail": "取消清理已全部结算，等待 Chief 发送最终取消交付汇报（尚无交付回执）"
+    },
+    "delivery_pending": {
+      "overview": "交付中",
+      "chiefCard": "Chief 正在发送最终交付回执…",
+      "taskDetail": "已创建交付回执（pending），等待送达确认"
+    },
+    "delivery_unknown": {
+      "overview": "交付待核实",
+      "chiefCard": "最终交付回执状态未知 · 请核对下方消息",
+      "taskDetail": "交付回执处于 unknown 状态（未能确认是否成功送达），请人工核查 Chief 会话，严禁当作已完成"
+    },
+    "delivered": {
+      "overview": "已交付",
+      "chiefCard": "已正式交付",
+      "taskDetail": "已正式交付给老板"
+    }
+  },
+  "agentPanel": {
+    "error": "遇到错误",
+    "stopped": "已停止",
+    "loading": "加载中",
+    "closing": "正在停止",
+    "restarting": "正在重启",
+    "starting": "正在启动",
+    "queued": "排队中",
+    "working": "工作中",
+    "verificationNeeded": "有操作结果待核实",
+    "envNeedsAttention": "运行环境需要处理",
+    "closeIncomplete": "运行环境需要处理",
+    "standbyPending": "在线待命",
+    "standby": "在线",
+    "start": "启动",
+    "resume": "恢复",
+    "stop": "停止",
+    "fetchingStatus": "正在获取运行状态",
+    "cutoverPending": "隔离换模尚未完成，请前往团队档案操作",
+    "revocationConverging": "权限变更收敛中，请稍候",
+    "closingEnv": "正在停止运行环境，请稍候",
+    "inactiveCannotStart": "已停用员工不能启动",
+    "inactiveCannotResume": "已停用员工不能恢复",
+    "inactiveCannotRestart": "已停用员工不能重启",
+    "recoveryBlocked": "存在恢复阻塞，请先在运行治理中核查"
+  }
+}

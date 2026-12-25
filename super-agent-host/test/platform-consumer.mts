@@ -1,10 +1,12 @@
 import type { SnapshotEvidence } from '@aotui/core';
-import type { AgentDriver, SourceContribution } from '@aotui/agent-driver';
+import { supportsManagedNativeProvider, type AgentDriver, type SourceContribution } from '@aotui/agent-driver';
 import type { SemanticAOTUIDrivenSource } from '@aotui/agent-driver-adapter';
 import { createRuntime } from '@aotui/runtime';
 import type { OfficeService, OfficeWorkerBinding, AppReleaseProof } from '@aotui/office-app/service';
 
 // Compile a Host consumer through the public package names with every declaration checked.
+export const nativeCapability: (providerId: string) => boolean = supportsManagedNativeProvider;
+
 export async function inspectOfficeInput(source: SemanticAOTUIDrivenSource, evidence: SourceContribution, office: OfficeService,
   bindingId: string, requestIds: readonly string[]) {
   const captured = source.inspectContribution(evidence);

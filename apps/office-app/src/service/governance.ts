@@ -14,7 +14,6 @@ type Establish = {
   positionBrief: string;
   roleKindId: string;
   apps: string[];
-  skills: string[];
 };
 export type Placement = {
   employeeId: string;
@@ -67,7 +66,7 @@ export function proposal(db: OfficeDb, t: TaskRow, raw: string): Establish | Ret
       'positionBrief',
       'roleKindId',
     ] as const;
-    requireOffice(Object.keys(body).length === fields.length + 3, 'INVALID_INPUT', 'Unexpected creation parameters.');
+    requireOffice(Object.keys(body).length === fields.length + 2, 'INVALID_INPUT', 'Unexpected creation parameters.');
     for (const key of fields)
       text(
         body[key],
@@ -79,14 +78,7 @@ export function proposal(db: OfficeDb, t: TaskRow, raw: string): Establish | Ret
       'INVALID_INPUT',
       'Only supported staffing applications can be approved.',
     );
-    for (const list of [body.apps, body.skills]) {
-      requireOffice(
-        Array.isArray(list) && list.length === new Set(list).size,
-        'INVALID_INPUT',
-        'List approved equipment.',
-      );
-      for (const value of list) text(value, 'equipment', 120);
-    }
+    requireOffice(body.apps.length === new Set(body.apps).size, 'INVALID_INPUT', 'List each application once.');
     requireOffice(
       body.apps.includes('office') &&
         db.get(

@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { Worker } from 'node:worker_threads';
-import type { PrivateChannelSeed, AppReleaseProof, ChiefMessagesQuery, DecideAppRequestInput, EditCompanyInput, EditOrganizationTextInput, HoldStaffingRegistrationInput, HumanTaskReviewInput, ListAppRequestsQuery, PublishStaffingRegistrationInput, ReadStaffingRegistrationInput, RenameOrganizationInput, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
-  OfficeSkillActions, OfficeSkillSelection, OfficeWorkerLaunch, PrivilegeNarrowingScope, ProvisionTenantInput, ReconfirmAppRequestInput, SendChiefMessageInput, SubmitAppRequestInput, UpdatePositionAppsInput, UpdatePositionSkillsInput } from '../contracts.js';
+import type { PrivateChannelSeed, AppReleaseProof, ChiefMessagesQuery, EditCompanyInput, EditOrganizationTextInput, HoldStaffingRegistrationInput, HumanTaskReviewInput, ListAppRequestsQuery, PublishStaffingRegistrationInput, ReadStaffingRegistrationInput, RenameOrganizationInput, OfficeAttentionCursor, OfficeServiceOptions, OfficeWorkerBinding,
+  OfficeWorkerLaunch, PrivilegeNarrowingScope, ProvisionTenantInput, SendChiefMessageInput } from '../contracts.js';
 import { OfficeError, requireOffice } from './database.js';
+import { getOfficeLocale, runWithOfficeLocale, setDefaultOfficeLocale, tOffice, type OfficeLocale } from '../i18n/index.js';
 import { type OfficeMethod, type OfficeOperations, type Reply, type Request, workerMethods } from './operations.js';
 import type { CompanyKnowledgeReleaseInput } from './knowledge.js';
 import type { PublishedAttentionFilter } from './workers.js';
@@ -16,20 +17,20 @@ export type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
 export type { CharterCommand } from './charters.js';
 export { OfficeError };
 export { assertCompatibleDatabaseFile } from './database.js';
+export { getOfficeLocale, runWithOfficeLocale, setDefaultOfficeLocale, tOffice, type OfficeLocale };
 
 const MAX_WORKER_BODY = 128 * 1024;
-const skillMethods = ['list_skills', 'select_skill'] as const;
-type WorkerRequestMethod = typeof workerMethods[number] | typeof skillMethods[number];
-const methods = new Set<string>([...workerMethods, ...skillMethods]);
+type WorkerRequestMethod = typeof workerMethods[number];
+const methods = new Set<string>(workerMethods);
 // Inspector reads, worker polls and reminder or delivery bookkeeping leave the
 // employee, installation and task sources intact. Unknown operations invalidate the read.
 const handoffPolls = new Set<OfficeMethod>([
-  'readOrganization', 'getEmployeeWork', 'readTrustedGuidance', 'readStaffingAuthority', 'readStaffingRegistration', 'readCompany', 'readModelHandoffSource', 'readUnitHandoff', 'listUnitHandoffs',
+  'readOrganization', 'getEmployeeWork', 'listEmployeeSchedule', 'readTrustedGuidance', 'readStaffingAuthority', 'readStaffingRegistration', 'readCompany', 'readModelHandoffSource', 'readUnitHandoff', 'listUnitHandoffs',
   'readUnitCharter',
-  'listTasks', 'readTask', 'overviewTasks', 'listChiefMessages', 'listPendingAttentions', 'listAuditConversations', 'readAuditMessages',
+  'listTasks', 'readTask', 'overviewTasks', 'chiefFeed', 'listChiefMessages', 'listPendingAttentions', 'listAuditConversations', 'readAuditMessages',
   'listOwnerPublishedKnowledge', 'readOwnerPublishedKnowledge',
   'canForwardAttention', 'readPublishedAttention', 'readAttentionSummaries', 'readWorkerPublication', 'acknowledgeAttention', 'acknowledgeHandoff',
-  'snapshot', 'open_detail', 'conversation_window', 'renew', 'projection', 'expireReminders', 'readWorkerSkillScope',
+  'snapshot', 'open_detail', 'conversation_window', 'renew', 'projection', 'expireReminders',
   'readAppRequest', 'listAppRequests', 'readEmployeeEffectiveApps', 'listTenantEffectiveApps',
 ]);
 
@@ -37,7 +38,7 @@ const handoffPolls = new Set<OfficeMethod>([
 // guidance or the Office installation used to read it.
 const guidanceIndependentMethods = new Set<OfficeMethod>([
   ...handoffPolls,
-  'prepareWorker', 'setAttentionBatch', 'bindWorkerInstance', 'discardUnstartedWorker', 'register', 'onAppInstanceReleased',
+  'prepareWorker', 'setAttentionBatch', 'bindWorkerInstance', 'discardUnstartedWorker', 'reconcileUnstartedWorker', 'register', 'onAppInstanceReleased',
   'sendChiefMessage', 'reviewHumanTask', 'grantCleanupRole', 'revokeCleanupRole', 'recordHumanVerification',
   'submitAuthorizedCleanupAction', 'initiateUnitHandoff', 'cancelUnitHandoff', 'publishCompanyKnowledge', 'configurePrivateChannels',
   'submitAppRequest', 'reconfirmAppRequest',
@@ -136,8 +137,8 @@ type PendingEntry = {
   reconciliationFailed?: boolean;
 };
 
-export async function openOfficeService(options: OfficeServiceOptions, skills?: OfficeSkillActions) {
-  const { onPrivilegeNarrowingStart, onPrivilegeNarrowingSettled, onEntitlementChanged, requestableAppIds, ...workerOptions } = options;
+export async function openOfficeService(options: OfficeServiceOptions) {
+  const { onConversationCommit, onPrivilegeNarrowingStart, onPrivilegeNarrowingSettled, onEntitlementChanged, requestableAppIds, ...workerOptions } = options;
   const supportsOrganizationChanges = Boolean(onPrivilegeNarrowingStart && onPrivilegeNarrowingSettled && onEntitlementChanged);
   const approvalCatalog = supportsOrganizationChanges ? requestableAppIds : undefined;
   const thread = new Worker(new URL('./executor.js', import.meta.url), {
@@ -198,7 +199,6 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
       case 'changePositionRoleKind':
       case 'publishPositionBrief':
       case 'updatePositionApps':
-      case 'updatePositionSkills':
       case 'decideAppRequest':
       case 'applyUnitHandoff':
       case 'changeUnitCharter':
@@ -242,7 +242,6 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
         requireNonEmptyId(args[1], 'handoff ID');
         return { tenantId: requireNonEmptyId(args[0], 'company ID'), method };
       case 'updatePositionApps':
-      case 'updatePositionSkills':
         requireNonEmptyId(args[1], 'position ID');
         return { tenantId: requireNonEmptyId(args[0], 'company ID'), method };
       case 'decideAppRequest': {
@@ -339,7 +338,10 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
         return;
       }
       if (reply.ok) entry.resolve(reply.result);
-      else entry.reject(new OfficeError(reply.code, reply.message));
+      else entry.reject(new OfficeError(reply.code, reply.message, {
+        messageKey: reply.messageKey,
+        messageParams: reply.messageParams,
+      }));
       return;
     }
     const narrowing = entry.narrowing;
@@ -356,7 +358,10 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
           confirmRestrictionReplay(reply.id, entry.replayKey, reply.result);
           entry.resolve(reply.result);
         }
-        else entry.reject(new OfficeError(reply.code, reply.message));
+        else entry.reject(new OfficeError(reply.code, reply.message, {
+          messageKey: reply.messageKey,
+          messageParams: reply.messageParams,
+        }));
       } catch {
         // Keep this entry in pending so hasPendingRestriction holds until explicit recovery or close.
         if (!pending.has(reply.id)) return;
@@ -397,7 +402,15 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
     }
     return new Promise((resolve, reject) => {
       pending.set(id, {
-        resolve,
+        resolve(value) {
+          resolve(value);
+          if (!onConversationCommit) return;
+          const tenantId = method === 'execute' ? credentialScopes.get(String(args[0]))?.tenantId :
+            method === 'sendChiefMessage' || method === 'reviewHumanTask' ? String(args[0]) : undefined;
+          if (tenantId) {
+            try { onConversationCommit(tenantId); } catch { /* Observers cannot invalidate a committed receipt. */ }
+          }
+        },
         reject,
         method,
         ...(narrowing ? { narrowing } : {}),
@@ -410,7 +423,7 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
           onPrivilegeNarrowingStart?.({ requestId: id, ...narrowing });
           startedNarrowing = true;
         }
-        thread.postMessage({ id, method, args } satisfies Request);
+        thread.postMessage({ id, method, args, locale: getOfficeLocale() } satisfies Request);
       } catch {
         pending.delete(id);
         if (startedNarrowing && narrowing) {
@@ -427,37 +440,6 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
   ): Promise<ReturnType<OfficeOperations[Key]>> {
     return invoke(name, args) as Promise<ReturnType<OfficeOperations[Key]>>;
   }
-  async function useSkills(method: typeof skillMethods[number], credential: string, args: unknown[]) {
-    const [registrationId, rawSelection] = args;
-    requireOffice(skills && typeof registrationId === 'string' && args.length === (method === 'list_skills' ? 1 : 2),
-      'INVALID_OPERATION', 'A current Office registration is required to use Skills.');
-    if (method === 'select_skill' && rawSelection !== null) {
-      const selection = rawSelection as Partial<OfficeSkillSelection> | undefined;
-      requireOffice(selection && typeof selection === 'object' && typeof selection.id === 'string' &&
-        typeof selection.revision === 'string' && /^[0-9a-f]{64}$/.test(selection.revision) &&
-        (selection.path === undefined || typeof selection.path === 'string') &&
-        (selection.fileRevision === undefined || typeof selection.fileRevision === 'string' && /^[0-9a-f]{64}$/.test(selection.fileRevision)),
-        'INVALID_INPUT', 'Choose a current Skill reference.');
-    }
-    const sourceId = nextId;
-    const scope = await call('readWorkerSkillScope', credential, registrationId);
-    const access = {
-      ...scope,
-      isCurrent: () =>
-        !fatal &&
-        !closeRequested &&
-        !hasPendingRestriction({ tenantId: scope.binding.tenantId, employeeId: scope.binding.employeeId }) &&
-        isBeforeWatermark(guidanceWrites, sourceId, scope.binding.tenantId, scope.binding.employeeId),
-    };
-    try {
-      return await (method === 'list_skills' ? skills.list(access) : skills.select(access, rawSelection as OfficeSkillSelection | null));
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && ['SKILL_UNAVAILABLE', 'SKILL_REFERENCE_STALE'].some(code => code === error.code)) {
-        throw new OfficeError(String(error.code), error.message);
-      }
-      throw error;
-    }
-  }
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 5_000 }, async (request, response) => {
     response.setHeader('content-type', 'application/json; charset=utf-8');
     response.setHeader('cache-control', 'no-store');
@@ -468,8 +450,7 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
         'OFFICE_WORKER_UNAUTHORIZED', 'The Office Worker request was not authorized.');
       const { method, args } = await decodeRequest(request);
       const credential = auth.slice(7);
-      const result = await (method === 'list_skills' || method === 'select_skill' ? useSkills(method, credential, args) :
-        invoke(method, [credential, ...args]));
+      const result = await invoke(method, [credential, ...args]);
       response.end(JSON.stringify({ ok: true, result }));
     } catch (error) {
       const fault = error instanceof OfficeError ? error : new OfficeError('INVALID_INPUT', 'The Office Worker request was invalid.');
@@ -532,7 +513,6 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
     changePositionRoleKind: (...args: Parameters<OfficeOperations['changePositionRoleKind']>) => call('changePositionRoleKind', ...args),
     publishPositionBrief: (...args: Parameters<OfficeOperations['publishPositionBrief']>) => call('publishPositionBrief', ...args),
     updatePositionApps: (...args: Parameters<OfficeOperations['updatePositionApps']>) => call('updatePositionApps', ...args),
-    updatePositionSkills: (...args: Parameters<OfficeOperations['updatePositionSkills']>) => call('updatePositionSkills', ...args),
     submitAppRequest: (...args: Parameters<OfficeOperations['submitAppRequest']>) => call('submitAppRequest', ...args),
     reconfirmAppRequest: (...args: Parameters<OfficeOperations['reconfirmAppRequest']>) => call('reconfirmAppRequest', ...args),
     decideAppRequest: (...args: Parameters<OfficeOperations['decideAppRequest']>) => call('decideAppRequest', ...args),
@@ -604,7 +584,8 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
     configureInstallation: (input: OfficeWorkerBinding) => call('configureInstallation', input),
     revokeInstallation: (input: OfficeWorkerBinding) => call('revokeInstallation', input),
     restoreInstallation: (input: OfficeWorkerBinding, previousGrantId: string) => call('restoreInstallation', input, previousGrantId),
-    sendChiefMessage: (tenantId: string, input: SendChiefMessageInput) => call('sendChiefMessage', tenantId, input),
+    chiefFeed: (tenantId: string, after?: number) => call('chiefFeed', tenantId, after),
+    sendChiefMessage: (tenantId: string, input: SendChiefMessageInput, binding?: string) => call('sendChiefMessage', tenantId, input, binding),
     listChiefMessages: (tenantId: string, query?: ChiefMessagesQuery) => call('listChiefMessages', tenantId, query),
     listTasks: (tenantId: string, query?: TaskListQuery) => call('listTasks', tenantId, query),
     readTask: (tenantId: string, taskId: string) => call('readTask', tenantId, taskId),
@@ -617,6 +598,7 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
     },
     overviewTasks: (tenantId: string) => call('overviewTasks', tenantId),
     getEmployeeWork: (tenantId: string, employeeId: string) => call('getEmployeeWork', tenantId, employeeId),
+    listEmployeeSchedule: (tenantId: string, employeeId: string) => call('listEmployeeSchedule', tenantId, employeeId),
     listAuditConversations: (tenantId: string, query?: AuditConversationsQuery) => call('listAuditConversations', tenantId, query),
     readAuditMessages: (tenantId: string, conversationId: string, query?: AuditMessagesQuery) =>
       call('readAuditMessages', tenantId, conversationId, query),
@@ -653,7 +635,7 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
         agentId: input.agentId,
         incarnationId: input.incarnationId,
       });
-      return { bindingId, config: { office: { endpoint, credential, ...(skills && { skillsEnabled: true as const }),
+      return { bindingId, config: { office: { endpoint, credential,
         ...(options.calendarEnabled === true ? { calendarEnabled: true as const } : {}),
         ...(options.knowledgeEnabled === true ? { knowledgeEnabled: true as const } : {}),
         ...(approvalCatalog?.length ? { requestableAppIds: approvalCatalog } : {}),
@@ -665,6 +647,15 @@ export async function openOfficeService(options: OfficeServiceOptions, skills?: 
       for (const [credential, scope] of credentialScopes.entries()) {
         if (scope.bindingId === bindingId) credentialScopes.delete(credential);
       }
+    },
+    async reconcileUnstartedWorker(bindingId: string): Promise<{ unstarted: boolean }> {
+      const outcome = await call('reconcileUnstartedWorker', bindingId);
+      if (outcome.unstarted) {
+        for (const [credential, scope] of credentialScopes.entries()) {
+          if (scope.bindingId === bindingId) credentialScopes.delete(credential);
+        }
+      }
+      return outcome;
     },
     async onAppInstanceReleased(proof: AppReleaseProof): Promise<void> {
       const releasedBindingIds = await call('onAppInstanceReleased', proof);

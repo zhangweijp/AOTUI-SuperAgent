@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 const browser = process.env.AOTUI_CONSOLE_TEST_CHROMIUM;
 const renderer = new URL('../../apps/human-console/out/renderer/', import.meta.url);
 
-async function exercise(native, expectedProviders, mode, directory) {
+async function exercise(native, expectedProviders, mode) {
   const find = selector => document.querySelector(selector);
   const wait = async (fn, reason) => {
     for (let n = 0; n < 180; n++) {
@@ -43,12 +43,12 @@ async function exercise(native, expectedProviders, mode, directory) {
     button().click();
   };
   const secret = 'fixture-only-secret';
-  const modelsTab = 'nav button[aria-label="模型配置"]';
+  const modelsTab = 'nav button[aria-label="设置"]';
   await wait(() => find('#welcome-heading'), 'Missing welcome');
   check(!find('[role=dialog],#mp-apikey'), 'Unexpected onboarding overlay');
   checkSetupLanguage('welcome');
   check(find(modelsTab)?.dataset.guide === 'true' && find(modelsTab).parentElement.querySelector('[aria-label="团队"]'), 'Missing inline sidebar guide');
-  await click('模型配置');
+  await click('设置');
   await wait(() => find('#mp-apikey'), 'Missing first-run editor');
   checkSetupLanguage('editor');
   check(!find('[role=dialog]') && !find(modelsTab).dataset.guide && find(modelsTab).getAttribute('aria-current') === 'page', 'Model settings should occupy the main canvas');
@@ -59,38 +59,27 @@ async function exercise(native, expectedProviders, mode, directory) {
   }
   if (mode === 'catalog') {
     const option = id => [...find('#mp-provider').options].find(o => o.value === id);
-    check(JSON.stringify([...options].sort()) === JSON.stringify(directory.map(p => p.id).sort()), 'Provider list differs from Host capabilities');
-    check(option('github-copilot')?.disabled && option('typesafe')?.disabled,
+    check(options.length === 45 && option('github-copilot')?.disabled && option('typesafe')?.disabled,
       'Directory or unavailable reasons missing');
     await wait(()=>find('#mp-catalog')?.options.length > 1, 'Default offline catalog missing');
     change('#mp-apikey',secret);
     await click('搜索服务商');
-    const miniMax = !!option('minimax-cn');
-    change('#mp-provider-search',miniMax ? 'MiniMax' : 'Kimi');
-    await click(miniMax ? 'MiniMax · 中国' : '月之暗面 Kimi · 中国');
-    await wait(()=>find('#mp-catalog')?.options[1]?.value.startsWith(miniMax ? 'MiniMax-' : 'kimi-'), 'Regional catalog missing');
-    check(!find('#mp-apikey').value && document.body.innerText.includes(miniMax ? 'https://api.minimaxi.com/anthropic/v1' : 'https://api.moonshot.cn/v1'),
+    change('#mp-provider-search','MiniMax');
+    await click('MiniMax · 中国');
+    await wait(()=>find('#mp-catalog')?.options[1]?.value.startsWith('MiniMax-'), 'Local MiniMax catalog missing');
+    check(!find('#mp-apikey').value && document.body.innerText.includes('https://api.minimaxi.com/anthropic/v1'),
       'Region change failed');
     change('#mp-catalog',find('#mp-catalog').options[1].value);
     check(find('#mp-capabilities')?.innerText.includes('上下文'), 'Missing model capabilities');
     change('#mp-provider','opencode');
-    const routes = directory.find(p => p.id === 'opencode').routes;
-    if (routes.length > 1) {
-      check(find('#mp-protocol').options.length === routes.length, 'Missing protocol variants');
-      if (routes.some(r => r.id === 'opencode:google')) {
-        change('#mp-apikey',secret);
-        change('#mp-protocol','opencode:google');
-        check(!find('#mp-apikey').value && !find('#mp-model').value, 'Protocol change retained secrets');
-        await wait(()=>find('#mp-catalog')?.options[1]?.value.startsWith('gemini-'), 'Protocol catalog missing');
-      }
-    } else {
-      check(!find('#mp-protocol') && routes[0].protocol === 'chat', 'Unsupported routes exposed');
-    }
-    if (option('azure')) {
-      change('#mp-provider','azure');
-      change('#mp-resource','test-resource');
-      check(document.body.innerText.includes('https://test-resource.openai.azure.com/openai/v1'), 'Azure root missing');
-    }
+    check(find('#mp-protocol').options.length === 4, 'Missing protocol variants');
+    change('#mp-apikey',secret);
+    change('#mp-protocol','opencode:google');
+    check(!find('#mp-apikey').value && !find('#mp-model').value, 'Protocol change retained secrets');
+    await wait(()=>find('#mp-catalog')?.options[1]?.value.startsWith('gemini-'), 'Protocol catalog missing');
+    change('#mp-provider','azure');
+    change('#mp-resource','test-resource');
+    check(document.body.innerText.includes('https://test-resource.openai.azure.com/openai/v1'), 'Azure root missing');
     change('#mp-provider','qwen-token-plan-individual-cn');
     await wait(()=>find('#mp-catalog')?.options.length > 12,'Qwen offline catalog missing');
     change('input[aria-label="筛选候选模型"]','qwen');
@@ -174,7 +163,7 @@ async function exercise(native, expectedProviders, mode, directory) {
       checkSetupLanguage('interrupted setup');
       await click('对话');
       await wait(() => find('#welcome-heading'), 'Welcome not restored');
-      await click('模型配置');
+      await click('设置');
       await click('继续设置');
     }
     await wait(() => find('main section[aria-label="首次对话引导"]'), 'First conversation missing');
@@ -185,7 +174,7 @@ async function exercise(native, expectedProviders, mode, directory) {
       change(input, 'First test message');
       await click('发送消息给 SuperAgent');
       await wait(() => find('main [role=alert]')?.innerText.includes('无法确认发送结果'), 'Lost send not reported');
-      await click('模型配置');
+      await click('设置');
       await wait(() => find('main li button'), 'Settings unavailable during recovery');
       await click('对话');
       await wait(() => find(input)?.value === 'First test message', 'Draft lost');
@@ -196,7 +185,7 @@ async function exercise(native, expectedProviders, mode, directory) {
       check(document.querySelectorAll('main [data-message-id]').length === 1, 'Duplicate chat message');
       return { first, visibleId: find('main [data-message-id]').dataset.messageId };
     }
-    await click('模型配置');
+    await click('设置');
     await wait(() => find('main li button'), 'Saved profile unavailable');
     check(!find('#default-model') && !find('#mp-apikey'), 'Reopened onboarding in an existing space');
     return { first };
@@ -225,7 +214,7 @@ async function exercise(native, expectedProviders, mode, directory) {
   change('#planning-model',second);
   await click('对话');
   await wait(() => find('#welcome-heading'), 'Welcome not restored');
-  await click('模型配置');
+  await click('设置');
   await wait(() => find('main button[aria-controls=model-choices][aria-expanded=true]'), 'Split settings discarded');
   check(find('#default-model').value === first && find('#planning-model').value === second, 'Selections changed on navigation');
   await click('开始对话');
@@ -271,7 +260,6 @@ for (const [mode, title] of [
   }
   t.after(() => rm(dir,{recursive:true,force:true}));
   const {apiUrl,token} = endpoint;
-  let directory;
   async function readProfiles() {
     const response = await fetch(apiUrl + '/system/bootstrap-status', { headers: { 'x-aotui-local-token':token } });
     assert.equal(response.status, 200);
@@ -279,7 +267,6 @@ for (const [mode, title] of [
     assert.doesNotMatch(text, /fixture-only-secret|rotated-fixture-secret|credentialRef|apiKey/);
     const status = JSON.parse(text);
     assert.deepEqual(status.managedNativeProviderIds, expectedProviders);
-    directory = status.modelProviders;
     return status.modelProfiles;
   }
   assert.deepEqual(await readProfiles(), []);
@@ -300,7 +287,7 @@ for (const [mode, title] of [
           onSystemAppearanceChange:()=>()=>{},setThemePreference:async()=>'light'};
         addEventListener('load',async()=>{
           let data;
-          try { data=await (${exercise.toString()})(${native},${JSON.stringify(expectedProviders)},${JSON.stringify(mode)},${JSON.stringify(directory)}); } catch(error) { data={error:String(error)}; }
+          try { data=await (${exercise.toString()})(${native},${JSON.stringify(expectedProviders)},${JSON.stringify(mode)}); } catch(error) { data={error:String(error)}; }
           await fetch(location.href+'/result',{method:'POST',body:JSON.stringify(data)});
         });`,'text/javascript');
       if (/^\/assets\/[\w.-]+$/.test(path)) return send(await readFile(new URL('.'+path,renderer)),

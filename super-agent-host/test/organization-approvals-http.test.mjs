@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { openOfficeService } from '@aotui/office-app/service';
 import { listenHumanApi } from '../src/human-api/http.mjs';
 import { createHumanService } from '../src/human-api/service.mjs';
@@ -27,6 +28,42 @@ async function provision(office) {
   };
   return { chief: await submit('chief'), executor: await submit('executor') };
 }
+
+test('opening a v21 space drops old position skill assignments and preserves position apps and approvals', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'aotui-retire-position-skills-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const dbPath = join(directory, 'office.sqlite');
+  const open = hostEpoch => openOfficeService({ dbPath, spaceId: 'space', hostEpoch, launchId: 'launch-' + hostEpoch,
+    onPrivilegeNarrowingStart() {}, onPrivilegeNarrowingSettled() {}, onEntitlementChanged() {} });
+  let office = await open(1);
+  let before, requests;
+  try {
+    requests = await provision(office);
+    before = (await office.readOrganization(tenantId)).positions;
+  } finally { await office.close(); }
+  const legacy = new DatabaseSync(dbPath);
+  try {
+    assert.equal(legacy.prepare("SELECT 1 FROM sqlite_schema WHERE name='position_skills'").get(), undefined);
+    legacy.exec(`CREATE TABLE position_skills (
+      tenant_id TEXT NOT NULL, position_id TEXT NOT NULL, skill_id TEXT NOT NULL, added_by TEXT NOT NULL, added_at INTEGER NOT NULL,
+      PRIMARY KEY (tenant_id,position_id,skill_id), FOREIGN KEY(tenant_id,position_id) REFERENCES positions(tenant_id,position_id)
+    ) STRICT;`);
+    legacy.prepare("INSERT INTO position_skills VALUES(?, 'executor-position','retired-skill','owner',1)").run(tenantId);
+  } finally { legacy.close(); }
+  for (const epoch of [2,3]) {
+    office = await open(epoch);
+    try {
+      assert.equal(office.updatePositionSkills, undefined);
+      assert.deepEqual((await office.readOrganization(tenantId)).positions, before);
+      assert.equal((await office.readAppRequest(tenantId, requests.chief.requestId)).state, requests.chief.state);
+    } finally { await office.close(); }
+  }
+  const db = new DatabaseSync(dbPath, {readOnly:true});
+  try {
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='position_skills'").get(), undefined);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally { db.close(); }
+});
 
 test('the local Owner can decide the company head app request and can audit a subordinate request', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'aotui-owner-app-approvals-'));
@@ -89,18 +126,18 @@ test('a verified original Office receipt clears its unconfirmed restriction with
     });
     await provision(office);
     const positionId = 'executor-position';
-    const original = { operationKey: 'original-skill-change', expectedRevision: 1, skills: ['first-pack'] };
-    await assert.rejects(office.updatePositionSkills(tenantId, positionId, original), { code: 'HOST_RESTRICTION_UNVERIFIED' });
+    const original = { operationKey: 'original-app-change', expectedRevision: 1, apps: ['memory', 'office'] };
+    await assert.rejects(office.updatePositionApps(tenantId, positionId, original), { code: 'HOST_RESTRICTION_UNVERIFIED' });
     assert.equal(office.hasPendingRestriction({ tenantId }), true);
-    await assert.rejects(office.updatePositionSkills(tenantId, positionId, { ...original, skills: ['wrong-pack'] }),
+    await assert.rejects(office.updatePositionApps(tenantId, positionId, { ...original, apps: ['office'] }),
       { code: 'OPERATION_KEY_CONFLICT' });
     assert.equal(office.hasPendingRestriction({ tenantId }), true);
-    await office.updatePositionSkills(tenantId, positionId, { operationKey: 'second-skill-change', expectedRevision: 2, skills: ['next-pack'] });
+    await office.updatePositionApps(tenantId, positionId, { operationKey: 'second-app-change', expectedRevision: 2, apps: ['office'] });
     assert.equal(office.hasPendingRestriction({ tenantId }), true);
-    const receipt = await office.updatePositionSkills(tenantId, positionId, original);
-    assert.deepEqual(receipt, { positionId, unitId: 'rapid', skills: ['first-pack'], revision: 2 });
+    const receipt = await office.updatePositionApps(tenantId, positionId, original);
+    assert.deepEqual(receipt, { positionId, unitId: 'rapid', apps: ['memory', 'office'], revision: 2 });
     assert.equal(office.hasPendingRestriction({ tenantId }), false);
-    assert.deepEqual((await office.readOrganization(tenantId)).positions.find(row => row.positionId === positionId).skills, ['next-pack']);
+    assert.deepEqual((await office.readOrganization(tenantId)).positions.find(row => row.positionId === positionId).apps, ['office']);
   } finally {
     try { await office?.close(); }
     finally { await rm(directory, { recursive: true, force: true }); }
@@ -125,12 +162,12 @@ test('a concurrent verified replay settles the same restriction while the first 
       onEntitlementChanged() {},
     });
     await provision(office);
-    const intent = { operationKey: 'concurrent-retry', expectedRevision: 1, skills: ['verified-pack'] };
-    first = office.updatePositionSkills(tenantId, 'executor-position', intent);
+    const intent = { operationKey: 'concurrent-retry', expectedRevision: 1, apps: ['memory', 'office'] };
+    first = office.updatePositionApps(tenantId, 'executor-position', intent);
     first.catch(() => {});
     await entered.promise;
     assert.equal(office.hasPendingRestriction({ tenantId }), true);
-    const verified = await office.updatePositionSkills(tenantId, 'executor-position', intent);
+    const verified = await office.updatePositionApps(tenantId, 'executor-position', intent);
     assert.equal(office.hasPendingRestriction({ tenantId }), false);
     assert.deepEqual(await first, verified);
     release.resolve();

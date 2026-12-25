@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { conflict, id, unavailable } from './validation.mjs';
 import { predecessorExit, wasRegistered } from '../launcher/protocol.mjs';
 import { fail } from './files.mjs';
-import { recoverUnpublishedResponses, releaseCandidateAttempts } from './journal.mjs';
+import { publish, recoverUnpublishedResponses, refundPausedCandidateAttempts, releaseCandidateAttempts } from './journal.mjs';
 import { releaseResource } from './resources.mjs';
+import { historicalTransportIds } from './registry.mjs';
 
 // Run under both locks before exposing admission. The parent proof only settles
 // resources covered by its trusted process boundary, never remote tool effects.
@@ -37,9 +38,9 @@ export function recoverPredecessors(db, space, bound, observe) {
       }
     }
     for (const req of db
-      .prepare("SELECT requestId FROM modelRequests WHERE hostEpoch=? AND status='send_armed'")
+      .prepare("SELECT * FROM modelRequests WHERE hostEpoch=? AND status='send_armed'")
       .all(run.hostEpoch)) {
-      releaseCandidateAttempts(db, req.requestId);
+      if (!refundPausedCandidateAttempts(db, req)) releaseCandidateAttempts(db, req.requestId);
     }
     db.prepare("UPDATE modelRequests SET status='interrupted' WHERE hostEpoch=? AND status='send_armed'").run(
       run.hostEpoch,
@@ -88,6 +89,7 @@ export function recoverPredecessors(db, space, bound, observe) {
 // execution package. Losing the child after that commit consumes the chance.
 const oldResponsibilities = `
   SELECT 'attention' AS kind,attentionId AS ref FROM attention WHERE agentId=@agent AND status='Pending' AND coalesce(acceptedHostEpoch,0)<@epoch
+    AND attentionId NOT IN (SELECT value FROM json_each(@historical))
     AND (providerAttempts=0 OR coalesce(blockedReason,'') NOT IN ('provider_retrying','provider_auth_or_config_error'))
   UNION ALL SELECT 'operation',o.operationId FROM activeRecoveryItems o JOIN modelRequests q USING(requestId)
     JOIN sessions s ON s.sessionId=q.sessionId
@@ -107,7 +109,7 @@ export function recoveryMethods({ write, hostEpoch, observe }) {
         if (!agent) unavailable();
         if (!agent.enabled || agent.paused || agent.recoveryBlocked)
           return { permitted: false, attempts: 0, reason: agent.recoveryBlockReason ?? 'control_blocked' };
-        const scope = { agent: agentId, epoch: hostEpoch };
+        const scope = { agent: agentId, epoch: hostEpoch, historical: JSON.stringify(historicalTransportIds(db,agentId)) };
         let prior = db.prepare('SELECT * FROM recoveryEpisodes WHERE agentId=? AND completed=0').get(agentId);
         if (prior) {
           const carries = db
@@ -184,6 +186,29 @@ export function recoveryMethods({ write, hostEpoch, observe }) {
             Date.now(),
           );
         observe?.(db, current, 'recovery', 'closed_uncertain', undefined);
+        const session = db.prepare('SELECT * FROM sessions WHERE agentId=? AND archivedAtMs IS NULL').get(current.agentId);
+        if (session && session.continuation === 'recovery_required' && session.sourceRequestId &&
+            !db.prepare('SELECT 1 FROM activeRecoveryItems WHERE agentId=? LIMIT 1').get(current.agentId) &&
+            !db.prepare('SELECT 1 FROM runtimeReceiptIssues WHERE agentId=? AND resolvedAtMs IS NULL LIMIT 1').get(current.agentId)) {
+          const req = db.prepare('SELECT * FROM modelRequests WHERE requestId=?').get(session.sourceRequestId);
+          if (req) {
+            if (db.prepare('SELECT 1 FROM interactionUnits WHERE requestId=?').get(req.requestId)) {
+              db.prepare('UPDATE sessions SET continuation=? WHERE sessionId=?').run(
+                req.finishReason === 'tool-calls' ? 'followup_pending' : 'idle',
+                session.sessionId,
+              );
+            } else if (req.status === 'accepted' && req.finishReason === 'tool-calls') {
+              const ops = db.prepare('SELECT operationId FROM operations WHERE requestId=? ORDER BY ordinal').all(req.requestId);
+              const delivered = ops.map(op => db.prepare('SELECT part FROM toolDeliveries WHERE operationId=?').get(op.operationId));
+              if (ops.length && delivered.every(Boolean)) {
+                publish(db, req, [
+                  { role: 'assistant', content: JSON.parse(req.parts) },
+                  { role: 'tool', content: delivered.map(row => JSON.parse(row.part)) },
+                ]);
+              }
+            }
+          }
+        }
         return { operationId, factVersion: Number(result.lastInsertRowid) };
       });
     },

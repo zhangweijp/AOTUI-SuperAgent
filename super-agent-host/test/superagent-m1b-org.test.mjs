@@ -623,7 +623,7 @@ if (process.argv[2] === childMode) {
     );
   }
 
-  function createOfficeLikeSource(covers) {
+  function createOfficeLikeSource(onCapture) {
     const candidates = new WeakSet();
     const sidecarProof = {};
     return {
@@ -633,6 +633,7 @@ if (process.argv[2] === childMode) {
         return candidates.has(entry.captureRef) && entry.proof === sidecarProof;
       },
       async getContext() {
+        onCapture?.();
         const captureRef = {};
         candidates.add(captureRef);
         return {
@@ -647,8 +648,8 @@ if (process.argv[2] === childMode) {
     };
   }
 
-  function createTestDriver(store, binding, { readTrustedGuidance, captureSkill, onRunFailure }) {
-    const source = createOfficeLikeSource();
+  function createTestDriver(store, binding, { readTrustedGuidance, onCapture, onRunFailure }) {
+    const source = createOfficeLikeSource(onCapture);
     const agent = store.getAgent(binding.agentId);
     const model = store.getModelProfile(agent.modelProfileId);
     const driver = createManagedDriver({
@@ -663,7 +664,6 @@ if (process.argv[2] === childMode) {
       },
       maxWaitMs: 2,
       readTrustedGuidance,
-      captureSkill,
       acquireRunPermit: async () => ({
         status: 'granted',
         permit: { permitId: 'permit-' + randomUUID(), isCurrent: () => true, release: () => {} },
@@ -743,7 +743,7 @@ if (process.argv[2] === childMode) {
           isCurrent: () => (currentGuidance === g1 ? g1Current : true),
           hasCurrentAccess: () => true,
         }),
-        captureSkill: async () => {
+        onCapture: () => {
           if (currentGuidance === g1) g1Current = false;
         },
         onRunFailure: row => failures.push(row),

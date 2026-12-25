@@ -15,7 +15,6 @@ export const REQUIRED_V20_TABLES = [
   'positions',
   'position_brief_versions',
   'position_apps',
-  'position_skills',
   'employees',
   'app_requests',
   'installations',
@@ -222,16 +221,6 @@ CREATE TABLE position_apps (
   added_by TEXT NOT NULL,
   added_at INTEGER NOT NULL,
   PRIMARY KEY (tenant_id, position_id, app_id),
-  FOREIGN KEY (tenant_id, position_id) REFERENCES positions(tenant_id, position_id)
-) STRICT;
-
-CREATE TABLE position_skills (
-  tenant_id TEXT NOT NULL,
-  position_id TEXT NOT NULL,
-  skill_id TEXT NOT NULL,
-  added_by TEXT NOT NULL,
-  added_at INTEGER NOT NULL,
-  PRIMARY KEY (tenant_id, position_id, skill_id),
   FOREIGN KEY (tenant_id, position_id) REFERENCES positions(tenant_id, position_id)
 ) STRICT;
 

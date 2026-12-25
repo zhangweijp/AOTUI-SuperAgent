@@ -5,6 +5,8 @@ export interface SegmentedOption<T extends string> {
   label: string;
   icon?: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   ariaLabel?: string;
+  disabled?: boolean;
+  title?: string;
 }
 
 export interface SegmentedControlProps<T extends string> {
@@ -14,6 +16,7 @@ export interface SegmentedControlProps<T extends string> {
   ariaLabel: string;
   size?: 'sm' | 'md';
   iconOnly?: boolean;
+  disabled?: boolean;
   className?: string;
 }
 
@@ -27,6 +30,7 @@ export function SegmentedControl<T extends string>({
   ariaLabel,
   size = 'md',
   iconOnly = false,
+  disabled = false,
   className = '',
 }: SegmentedControlProps<T>): React.ReactElement {
   return (
@@ -37,6 +41,7 @@ export function SegmentedControl<T extends string>({
     >
       {options.map((opt) => {
         const active = value === opt.id;
+        const isDisabled = disabled || opt.disabled === true;
         const Icon = opt.icon;
         return (
           <button
@@ -45,9 +50,12 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             aria-label={opt.ariaLabel ?? opt.label}
-            title={opt.ariaLabel ?? opt.label}
-            onClick={() => onChange(opt.id)}
-            className={`apple-segmented-item inline-flex items-center justify-center font-medium cursor-pointer select-none ${
+            title={opt.title ?? opt.ariaLabel ?? opt.label}
+            disabled={isDisabled}
+            onClick={() => {
+              if (!isDisabled) onChange(opt.id);
+            }}
+            className={`apple-segmented-item inline-flex items-center justify-center font-medium cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed ${
               iconOnly
                 ? size === 'sm'
                   ? 'h-[24px] w-[28px]'

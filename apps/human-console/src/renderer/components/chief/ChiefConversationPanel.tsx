@@ -2,47 +2,48 @@ import React, { useEffect, useId, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
-  SlidersHorizontal,
   ArrowUp,
   CheckCircle2,
   ChevronRight,
-  ClipboardList,
-  MessageCircleQuestion,
   PanelRight,
   Maximize2,
   Minimize2,
   Pin,
   PinOff,
   Quote,
-  Network, PanelRightClose,
-  ListChecks,
+  PanelRightClose,
   X,
 } from 'lucide-react';
 import type {
   AgentActivitySummary,
   ChiefMessageDispatchState,
   ChiefMessageItem,
+  CursorPage,
   SendChiefMessageInput,
 } from '../../contracts/api';
 import {
-  describeBlockingReason,
-  describeHostStatus,
+  deriveAgentPanelStatus,
   formatUtcTime,
 } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
+import { tNs } from '../../i18n';
+import { useTranslation } from '../../i18n/react';
+import { formatApiError } from '../../i18n/errors';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import { useUiStore } from '../../stores/ui-preferences';
 import { TaskReviewControls } from '../../features/tasks/TaskReviewControls';
-import { AgentFace, WelcomeFaces } from '../status/AgentFace';
-import { AgentProfile, ProgressCard, Stage, useWorkspaceTeam } from './Collaboration';
+import { AgentFace } from '../status/AgentFace';
+import { AddFiles, ComposerFiles } from './ComposerFiles';
+import { ComposerModel } from './ComposerModel';
+import { ConversationRightRail, ProgressCard, useWorkspaceTeam } from './Collaboration';
+import { AgentProfileModal, type AgentProfileTab } from '../agent/AgentProfileModal';
 import { GlassButton, GlassSurface, GlassToolbar } from '../glass';
 import {
 
   DeliveryStageBadge,
   FailClosedBanner,
   SafeMarkdown,
-  StatusPill,
-  TaskStatusBadge,
+  AgentStatusPill,
 } from '../status/StatusBadges';
 
 interface ChiefConversationPanelProps {
@@ -50,7 +51,7 @@ interface ChiefConversationPanelProps {
   variant: 'full' | 'floating';
   agentName?: string;
   chiefActivity?: AgentActivitySummary | null;
-  modelLabel?: string;
+  modelId?: string;
   pulse?: AgentActivitySummary[];
   jump?: { messageId: string };
   onJumpComplete?: () => void;
@@ -61,22 +62,16 @@ interface ChiefConversationPanelProps {
   dragHandleProps?: React.HTMLAttributes<HTMLDivElement>;
 }
 
-const conversationStarters = [
-  { icon: ListChecks, label: '整理本周工作', text: '帮我把这周的工作整理成一份优先级清单。' },
-  { icon: MessageCircleQuestion, label: '梳理项目思路', text: '我有个新项目的想法。请先问我三个问题，帮我理清需求。' },
-  { icon: ClipboardList, label: '准备访谈提纲', text: '帮我拟一份 30 分钟的访谈提纲，了解新用户上手时的困难。' },
-];
-
 function dispatchLabel(state?: ChiefMessageDispatchState | null): string | null {
   switch (state) {
     case 'saved':
-      return '已保存';
+      return tNs('chief', 'dispatch.saved');
     case 'host_accepted':
-      return '已受理';
+      return tNs('chief', 'dispatch.host_accepted');
     case 'handoff_completed':
-      return '已送达';
+      return tNs('chief', 'dispatch.handoff_completed');
     case 'unknown':
-      return '投递状态未知，请刷新确认';
+      return tNs('chief', 'dispatch.unknown');
     default:
       return null;
   }
@@ -87,13 +82,14 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
   variant,
   agentName,
   chiefActivity,
-  modelLabel, pulse = [], jump, onJumpComplete,
+  modelId, pulse = [], jump, onJumpComplete,
   onExpandToFull,
   onMinimizeToOrb,
   isPinned,
   onTogglePin,
   dragHandleProps,
 }) => {
+  const { t } = useTranslation('chief');
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
 
@@ -102,6 +98,9 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
 
+  const files = useUiStore(s => s.chiefDraftFiles[tenantId]);
+  const setFiles = useUiStore(s => s.setChiefFiles);
+  const overLimit = (files?.reduce((sum, file) => sum + file.size, 0) ?? 0) > 32 * 1024 * 1024;
   const send = useUiStore(s => s.chiefSends[tenantId]);
   const beginSend = useUiStore(s => s.beginChiefSend);
   const settleSend = useUiStore(s => s.settleChiefSend);
@@ -112,26 +111,41 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
   const detailsDialog = useRef<HTMLDialogElement>(null);
   const detailsId = useId();
   const [railHidden, setRailHidden] = React.useState(false);
+  const [profileModal, setProfileModal] = React.useState<{ open: boolean; tab: AgentProfileTab }>({
+    open: false,
+    tab: 'activity',
+  });
 
-  const sendError = send?.input.content === draftText.trim() && !send.input.quotedContext ? send.error : undefined;
+  const sendError = send?.input.content === draftText.trim() && send.input.files === files && !send.input.quotedContext ? send.error : undefined;
   const fixCredential = chiefActivity?.blockingReason === 'provider_auth_or_config_error' &&
     ['CREDENTIAL_UNAVAILABLE', 'PROVIDER_HTTP_401', 'PROVIDER_HTTP_403'].includes(chiefActivity.blockingDetail ?? '');
   const interrupted = chiefActivity?.blockingReason === 'provider_auth_or_config_error' &&
     chiefActivity.blockingDetail === 'E_TRANSPORT_UNCERTAIN' && !chiefActivity.nextRetryAt;
-  const messagesQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, 'chief_messages'),
+  const [history,setHistory] = React.useState({tenantId,pages:1});
+  const pages = history.tenantId===tenantId ? history.pages : 1;
+  const anchor = useRef<{tenant:string;height:number;top:number}|null>(null);
+  const messagesQuery = useQuery<CursorPage<ChiefMessageItem>>({
+    queryKey: tenantQueryKey(tenantId, 'chief_messages', ...(pages>1?[pages]:[])),
     enabled: Boolean(client && tenantId),
-    queryFn: ({ signal }) =>
-      client!.listChiefMessages(tenantId, { limit: 100 }, { signal: signal ?? getTenantSignal() }),
+    placeholderData: (prev, query) => query?.queryKey[1]===tenantId ? prev : undefined,
+    queryFn: async ({ signal }) => {
+      let page = await client!.listChiefMessages(tenantId,{limit:100},{signal});
+      for (let i=1; i<pages && page.nextCursor; i++) {
+        const older = await client!.listChiefMessages(tenantId,{cursor:page.nextCursor,limit:100},{signal});
+        page = {...older,items:[...older.items,...page.items]};
+      }
+      return page;
+    },
   });
 
   const sendMutation = useMutation({
     mutationKey: tenantQueryKey(tenantId, 'chief_messages'),
     mutationFn: async ({ tenant, input, signal }: { tenant: string; input: SendChiefMessageInput; signal: AbortSignal }) => {
-      if (!client) throw new Error('本地服务未连接');
+      if (!client) throw new Error(t('panel.backendDisconnected'));
       const receipt = await client.sendChiefMessage(tenant, input, { signal });
       if (!receipt?.message?.messageId || receipt.message.content !== input.content ||
-          receipt.message.sender.kind !== 'human_owner') throw new Error('消息回执不完整');
+          (receipt.message.attachments?.length ?? 0) !== (input.files?.length ?? 0) ||
+          receipt.message.sender.kind !== 'human_owner') throw new Error(t('panel.incompleteReceipt'));
     },
     onSuccess: (_, { tenant, input }) => {
       settleSend(tenant, input.operationKey);
@@ -140,8 +154,7 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
     },
     onError: (err, { tenant, input }) => {
       const rejected = err instanceof ApiClientError && err.status >= 400 && err.status < 500;
-      settleSend(tenant, input.operationKey, rejected ? err.message :
-        '暂时无法确认发送结果。可直接重试，相同内容不会重复发送。');
+      settleSend(tenant, input.operationKey, rejected ? formatApiError(err) : t('panel.sendUnknown'));
     },
   });
 
@@ -155,16 +168,16 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
     !messages[0].linkedRootTasks.length;
   const isFirstConversation =
     messagesQuery.isSuccess && !messagesQuery.data.hasMore && (messages.length === 0 || welcomeOnly);
-  const showStarters = isFirstConversation && !sendMutation.isSuccess;
-  const centered = variant === 'full' && showStarters && messages.length === 0;
-  const hasCustomDraft = Boolean(draftText) && !conversationStarters.some(({ text }) => text === draftText);
+  const centered = variant === 'full' && isFirstConversation && messages.length === 0;
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el) {
-      el.scrollTop = isFirstConversation ? 0 : el.scrollHeight;
-    }
-  }, [messages.length, tenantId, isFirstConversation]);
+    if (!el || messagesQuery.isPlaceholderData) return;
+    const saved = anchor.current;
+    anchor.current = null;
+    el.scrollTop = saved?.tenant===tenantId ? saved.top + el.scrollHeight - saved.height :
+      isFirstConversation ? 0 : el.scrollHeight;
+  }, [messages.at(-1)?.messageId, messagesQuery.isPlaceholderData, tenantId, isFirstConversation, pages]);
 
   useEffect(() => {
     if (!jump || !messagesQuery.isSuccess) return;
@@ -180,112 +193,84 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     const content = draftText.trim();
-    if (!client || !content || sending) return;
-    const input = beginSend(tenantId, { content, operationKey: createOperationKey() });
+    if (!client || (!content && !files?.length) || overLimit || sending) return;
+    const input = beginSend(tenantId, { content, files, operationKey: createOperationKey() });
     if (input) sendMutation.mutate({ tenant: tenantId, input, signal: getTenantSignal() });
   };
 
-  const chiefStatusInfo = chiefActivity
-    ? describeHostStatus(chiefActivity.hostStatus, chiefActivity.pendingAttentionCount)
-    : null;
-  const chiefBlockingInfo =
-    chiefActivity && chiefActivity.blockingReason !== 'none'
-      ? describeBlockingReason(chiefActivity.blockingReason, chiefActivity.blockingDetail)
-      : null;
-
-  const chiefStatusText =
-    chiefBlockingInfo?.chiefBarLabel || chiefStatusInfo?.chiefBarLabel || '状态加载中…';
-  const chiefStatusTone = chiefBlockingInfo?.tone ?? chiefStatusInfo?.tone ?? 'neutral';
-  const chiefRunning =
-    chiefActivity?.hostStatus.primary === 'Resident' &&
-    chiefActivity.hostStatus.substate === 'Running';
+  const team = useWorkspaceTeam(tenantId, messagesQuery.isSuccess);
+  const status = deriveAgentPanelStatus(chiefActivity, team.control?.paused, team.control);
 
   const allLinkedRootTasks = Array.from(new Map(messages.flatMap(message =>
     message.linkedRootTasks.map(anchor => [anchor.rootTaskId, anchor] as const))).values());
 
-  const intro = variant === 'full' && (!messagesQuery.data || isFirstConversation ||
-    (!messagesQuery.data.hasMore && !allLinkedRootTasks.length &&
-      !messages.some(m => m.draftReview || m.deliveredForRootTaskId) &&
-      messages.filter(m => m.sender.kind === 'human_owner').length <= 1));
-  const showDetails = variant === 'full' && messagesQuery.isSuccess && !intro;
-  const team = useWorkspaceTeam(tenantId, variant === 'full' && messagesQuery.isSuccess);
-  const model = modelLabel || team.model?.label || team.model?.modelId;
-  const modelId = team.model?.modelId;
+  const chiefBusy = status.kind !== 'standby' && status.kind !== 'loading';
+  const intro = variant === 'full' && (!messagesQuery.data || (isFirstConversation && !chiefBusy));
+  const showDetails = variant === 'full' && messagesQuery.isSuccess;
+  const model = team.model?.modelId || modelId;
+  const profileEmployeeId = chiefActivity?.employeeId ?? team.employeeId;
   const activeRoots = allLinkedRootTasks.filter(anchor => anchor.deliveryStage === 'in_execution');
   const tasks = useQuery({
     queryKey: tenantQueryKey(tenantId, 'tasks', 'collaboration'),
     enabled: !!client && showDetails && activeRoots.length > 0,
     queryFn: ({ signal }) => client!.listTaskTree(tenantId, { rootOnly: true, limit: 100 }, { signal }),
   });
-  const showTeam = () => {
+  const openProfile = (tab: AgentProfileTab = 'activity') => {
     detailsDialog.current?.close();
-    setActiveTab('organization');
+    openTaskDrawer(null);
+    setProfileModal({ open: true, tab });
   };
   const title = intro && agentName ? agentName : 'SuperAgent';
-  const headerTitle = centered ? (
-    <h1 className="truncate text-[16px] font-semibold">{title === 'SuperAgent' ? '新对话' : '与' + title + '对话'}</h1>
-  ) : (
+  const headingContent = (
     <div className="agent-heading">
-      <AgentFace role="chief" size={26} />
+      <AgentFace
+        tenantId={tenantId}
+        role="chief"
+        employeeId={chiefActivity?.employeeId}
+        activity={chiefActivity}
+        presence={status}
+        size={26}
+      />
       <div className="min-w-0">
         <div className="flex items-center gap-2.5">
           <span className="font-display truncate text-[14.5px] font-semibold tracking-[-0.02em]">
             {title}
           </span>
-          {(!intro || chiefBlockingInfo) && <StatusPill
-            tone={chiefStatusTone === 'success' ? 'info' : chiefStatusTone}
-            label={chiefStatusText.replace(/^Chief /, '').replaceAll('Chief', 'SuperAgent')}
-            pulse={chiefRunning}
-            emphasis="tinted"
-          />}
+          {chiefActivity && <AgentStatusPill status={status} />}
         </div>
-        {!intro && chiefActivity?.blockingDetail && chiefActivity.blockingReason !== 'none' && (
-          <p className="mt-0.5 truncate text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-            {chiefActivity.blockingDetail}
-          </p>
-        )}
+        {status.warning && <p className="mt-0.5 text-[11.5px] text-[var(--state-warning-dot)]">{status.warning}</p>}
       </div>
     </div>
   );
-
-  const starters = showStarters && <section aria-label="首次对话引导" className="prompt-suggestions">
-    {!centered && <h2 className="w-full text-center font-semibold">你想先完成什么？</h2>}
-    {conversationStarters.map(({ icon: Icon, label, text }) =>
-      <button type="button" key={text} disabled={hasCustomDraft || sending} title={text}
-        onClick={() => { setDraftText(tenantId, text); composerRef.current?.focus(); }}>
-        <Icon size={14} aria-hidden="true" />{label}
-      </button>)}
-  </section>;
+  const headerTitle = centered ? (
+    <h1 className="truncate text-[16px] font-semibold">{title === 'SuperAgent' ? t('panel.newConversation') : t('panel.chatWith', { name: title })}</h1>
+  ) : profileEmployeeId ? (
+    <button
+      type="button"
+      onClick={() => openProfile('activity')}
+      className="cursor-pointer rounded-[20px] text-left focus-visible:outline-2 focus-visible:outline-[var(--accent-ring)]"
+      title={t('panel.viewProfile')}
+    >
+      {headingContent}
+    </button>
+  ) : (
+    headingContent
+  );
 
   const details = (id?: string) => (
-    <>
-      <AgentProfile team={team} chief={chiefActivity} model={model} pulse={pulse} onTeam={showTeam} />
-      <section className="conversation-detail-group linked-goals">
-        <div className="flex items-center justify-between">
-          <h3 id={id} className="text-[13px] font-semibold">关联目标与交付</h3>
-          <button type="button" className="text-link inline-flex items-center text-[12px]"
-            onClick={() => { detailsDialog.current?.close(); setActiveTab('tasks'); }}>
-            全部任务<ChevronRight size={13} />
-          </button>
-        </div>
-        {!allLinkedRootTasks.length && <p className="mt-3 text-[12px] text-[var(--text-secondary)]">
-          任务开始后，这里会显示进度和交付结果。
-        </p>}
-        {allLinkedRootTasks.map(anchor => (
-          <button key={anchor.rootTaskId} type="button" className="conversation-detail-item"
-            onClick={() => { detailsDialog.current?.close(); openTaskDrawer(anchor.rootTaskId); }}>
-            <span className="block text-[12.5px] font-medium">{anchor.title}</span>
-            <span className="mt-2 flex flex-wrap items-center justify-between gap-1">
-              <Stage anchor={anchor} />
-              {anchor.status === 'cancelled' && <TaskStatusBadge status={anchor.status} cleanupStatus={anchor.cancellationCleanupStatus} />}
-              <span className="text-[11px] text-[var(--text-secondary)]">
-                {anchor.assigneeName} · {anchor.childCounts.accepted}/{anchor.childCounts.total}
-              </span>
-            </span>
-          </button>
-        ))}
-      </section>
-    </>
+    <ConversationRightRail
+      tenantId={tenantId}
+      agentName={agentName}
+      team={team}
+      chief={chiefActivity}
+      linkedRootTasks={allLinkedRootTasks}
+      headingId={id}
+      onOpenProfile={openProfile}
+      onOpenTask={(taskId) => {
+        detailsDialog.current?.close();
+        openTaskDrawer(taskId);
+      }}
+    />
   );
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -303,8 +288,8 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
                 size="icon"
                 pill={false}
                 onClick={onTogglePin}
-                aria-label={isPinned ? '取消固定浮窗' : '固定浮窗'}
-                title={isPinned ? '取消固定' : '固定浮窗'}
+                aria-label={isPinned ? t('panel.unpinFloating') : t('panel.pinFloating')}
+                title={isPinned ? t('panel.unpin') : t('panel.pinFloating')}
                 style={{ color: isPinned ? 'var(--text-primary)' : 'var(--text-secondary)' }}
               >
                 {isPinned ? (
@@ -320,8 +305,8 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
                 size="icon"
                 pill={false}
                 onClick={onExpandToFull}
-                aria-label="放大到 Chief 全屏视图"
-                title="展开全屏"
+                aria-label={t('panel.expandFull')}
+                title={t('panel.expandTitle')}
               >
                 <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
               </GlassButton>
@@ -332,8 +317,8 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
                 size="icon"
                 pill={false}
                 onClick={onMinimizeToOrb}
-                aria-label="收起 Chief 浮窗"
-                title="收起"
+                aria-label={t('panel.minimizeOrb')}
+                title={t('panel.minimizeTitle')}
               >
                 <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
               </GlassButton>
@@ -348,11 +333,11 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
           {variant === 'full' && (
             <GlassToolbar className="chat-toolbar" left={headerTitle} right={showDetails && <>
               <GlassButton type="button" className="conversation-rail-trigger" size="icon" pill
-                aria-label="查看关联目标与交付" aria-haspopup="dialog" onClick={() => detailsDialog.current?.showModal()}>
+                aria-label={t('panel.viewDetails')} aria-haspopup="dialog" onClick={() => detailsDialog.current?.showModal()}>
                 <PanelRight className="size-4" aria-hidden="true" />
               </GlassButton>
               <GlassButton type="button" className="conversation-rail-toggle" size="icon" pill
-                aria-label={railHidden ? '展开协作台' : '收起协作台'} aria-expanded={!railHidden} onClick={() => setRailHidden(!railHidden)}>
+                aria-label={railHidden ? t('panel.expandRail') : t('panel.collapseRail')} aria-expanded={!railHidden} onClick={() => setRailHidden(!railHidden)}>
                 {railHidden ? <PanelRight size={16} /> : <PanelRightClose size={16} />}
               </GlassButton>
             </>} />
@@ -373,13 +358,13 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
             >
               {messagesQuery.isError && (
                 <FailClosedBanner
-                  title="无法读取会话记录"
+                  title={t('panel.loadMessagesFailed')}
                   error={{
                     code: 'HOST_UNAVAILABLE',
                     message:
                       messagesQuery.error instanceof Error
                         ? messagesQuery.error.message
-                        : '请检查本地后台连接状态。',
+                        : t('panel.checkBackend'),
                   }}
                   onRetry={() => void messagesQuery.refetch()}
                 />
@@ -387,10 +372,16 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
 
               {messagesQuery.isLoading && (
                 <div className="py-12 text-center text-[13px]" style={{ color: 'var(--text-tertiary)' }}>
-                  正在加载会话…
+                  {t('panel.loadingMessages')}
                 </div>
               )}
 
+              {messagesQuery.data?.nextCursor && <button className="mx-auto block p-2 text-[13px] text-[var(--text-secondary)]"
+                disabled={messagesQuery.isFetching} onClick={()=>{
+                  const el = scrollRef.current;
+                  if (el) anchor.current = {tenant:tenantId,height:el.scrollHeight,top:el.scrollTop};
+                  setHistory({tenantId,pages:pages+1});
+                }}>{messagesQuery.isPlaceholderData ? t('panel.loading') : t('panel.loadOlder')}</button>}
               {messages.map((msg, index) => {
                 const receipt = allLinkedRootTasks.find(a => a.deliveryReceipt?.deliveryMessageId === msg.messageId)?.deliveryReceipt;
                 const previous = messages[index - 1];
@@ -401,14 +392,13 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
                       previous.sender.employeeId === msg.sender.employeeId && previous.sender.displayName === msg.sender.displayName}
                     introName={intro ? title : undefined} detailed={showDetails} />
                   {showDetails && msg.linkedRootTasks.filter(a => a.deliveryStage === 'in_execution').map(anchor =>
-                    <ProgressCard key={anchor.rootTaskId} anchor={anchor} pulse={pulse} onOpen={openTaskDrawer}
+                    <ProgressCard key={anchor.rootTaskId} tenantId={tenantId} anchor={anchor} pulse={pulse} onOpen={openTaskDrawer}
                       root={tasks.data?.items.find(item => item.taskId === anchor.rootTaskId)} />)}
                 </React.Fragment>;
               })}
             </div>
           </div>
 
-          {centered && <div className="first-chat-hero"><WelcomeFaces /><h2>你想先完成什么？</h2></div>}
           <form
             onSubmit={handleSubmit}
             className={variant === 'full' ? 'px-[var(--shell-inset)] pb-[var(--shell-inset)] pt-2' : 'px-3.5 pb-3.5 pt-2'}
@@ -418,24 +408,24 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
                 <div role="alert" className="conversation-recovery mb-2 flex flex-wrap items-center justify-between gap-2 text-[13px]">
                   <span className="flex flex-1 items-start gap-2">
                     <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[var(--state-warning-dot)]" aria-hidden="true" />
-                    连接中断，原消息已保留。请检查网络或系统代理，再选择「恢复运行」。重试可能产生费用。
+                    {t('panel.interruptedAlert')}
                   </span>
                   <GlassButton variant="subtle" onClick={() => {
                     useUiStore.getState().setGovernanceSubTab('host');
                     setActiveTab('governance');
-                  }}>查看恢复选项</GlassButton>
+                  }}>{t('panel.viewRecovery')}</GlassButton>
                 </div>
               )}
               {fixCredential && (
                 <div role="alert" className="conversation-recovery mb-2 flex flex-wrap items-center justify-between gap-2 text-[13px]">
                   <span className="flex flex-1 items-start gap-2">
                     <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[var(--state-danger-dot)]" aria-hidden="true" />
-                    无法使用当前密钥。消息已保留，请检查密钥和模型访问权限。
+                    {t('panel.credentialAlert')}
                   </span>
                   <GlassButton variant="subtle" onClick={() => {
                     if (chiefActivity.modelProfileId) repairModel(tenantId, chiefActivity.modelProfileId);
                     else setActiveTab('models');
-                  }}>修复模型配置</GlassButton>
+                  }}>{t('panel.fixModel')}</GlassButton>
                 </div>
               )}
               {sendError && (
@@ -448,8 +438,14 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
                 variant="floating-bar"
                 className="conversation-composer flex flex-col gap-2 rounded-[var(--radius-card)] px-3 py-2.5"
               >
+                {overLimit && <p role="alert" className="text-[12px] text-[var(--state-danger-dot)]">
+                  {t('panel.fileLimitExceeded')}
+                </p>}
+                {files && <ComposerFiles files={files.map(file => ({ name: file.name, bytes: file.size }))}
+                  sending={sending} error={sendError} retry={handleSubmit}
+                  remove={index => setFiles(tenantId, files.filter((_, i) => i !== index))} />}
                 <label htmlFor={`chief-input-${variant}`} className="sr-only">
-                  给 SuperAgent 发消息
+                  {t('panel.inputLabel')}
                 </label>
                 <textarea
                   ref={composerRef}
@@ -463,27 +459,29 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
                       handleSubmit();
                     }
                   }}
-                  placeholder={showDetails && chiefActivity ? '给' + chiefActivity.displayName + '（SuperAgent）下达目标或补充上下文…' : '描述你的目标或补充上下文…'}
+                  placeholder={showDetails && chiefActivity && chiefActivity.displayName !== 'Chief' ? t('panel.placeholderNamed', { name: chiefActivity.displayName }) : t('panel.placeholderDefault')}
                   className="w-full min-w-0 resize-none bg-transparent px-1 py-0.5 text-[13.5px] leading-relaxed outline-none placeholder:text-[var(--text-tertiary)]"
                   style={{ color: 'var(--text-primary)' }}
                 />
                 <div className="flex items-center justify-end gap-2">
                   <div className="mr-auto flex items-center gap-2">
-                    {showDetails && pulse.length > 1 && <button type="button" className="conversation-model" onClick={showTeam}
-                      title="查看协作团队"><Network size={14} className="text-[var(--state-ai-dot)]" />团队协作</button>}
+                    <AddFiles key={tenantId} disabled={sending || !client} onAdd={picked => {
+                      setFiles(tenantId, [...(files ?? []), ...picked]);
+                      composerRef.current?.focus();
+                    }} />
                   </div>
-                  {model && <button type="button" className="conversation-model min-w-0 font-mono"
-                    onClick={() => setActiveTab('models')} title={['查看模型配置', model, modelId].filter(Boolean).join(' · ')}>
-                    <SlidersHorizontal size={13} className="shrink-0 text-[var(--state-ai-dot)]" /><span className="truncate">{modelId?.split('/').at(-1) || model}</span>
-                  </button>}
+                  <ComposerModel key={tenantId} tenantId={tenantId} employeeId={team.employeeId}
+                    current={team.model} fallback={model} paused={team.control?.paused ?? false}
+                    configure={() => setActiveTab('models')}
+                    onOpenOrganization={() => setActiveTab('organization')} />
                   <kbd className="vercel-kbd hidden sm:inline-block" aria-hidden="true">
                     ⌘↩
                   </kbd>
                   <button
                     type="submit"
-                    disabled={!draftText.trim() || sending || !client}
-                    aria-label="发送消息给 SuperAgent"
-                    title="发送（⌘ / Ctrl + Enter）"
+                    disabled={(!draftText.trim() && !files?.length) || overLimit || sending || !client}
+                    aria-label={t('panel.sendLabel')}
+                    title={t('panel.sendTitle')}
                     className="composer-send"
                   >
                     <ArrowUp className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
@@ -492,22 +490,33 @@ export const ChiefConversationPanel: React.FC<ChiefConversationPanelProps> = ({
               </GlassSurface>
             </div>
           </form>
-          {starters}
         </div>
 
         {showDetails && !railHidden && (
-          <aside className="conversation-rail content-canvas" aria-label="关联目标与交付">
+          <aside className="conversation-rail content-canvas" aria-label={t('panel.railAriaLabel')}>
             {details()}
           </aside>
         )}
       </div>
       {showDetails && (
         <dialog ref={detailsDialog} className="conversation-detail-dialog glass-sheet" aria-labelledby={detailsId}>
-          <GlassButton className="rail-dismiss" variant="ghost" size="icon" aria-label="关闭详情" onClick={() => detailsDialog.current?.close()}>
+          <GlassButton className="rail-dismiss" variant="ghost" size="icon" aria-label={t('panel.closeDetails')} onClick={() => detailsDialog.current?.close()}>
             <X className="size-4" aria-hidden="true" />
           </GlassButton>
           {details(detailsId)}
         </dialog>
+      )}
+      {profileEmployeeId && (
+        <AgentProfileModal
+          open={profileModal.open}
+          tenantId={tenantId}
+          employeeId={profileEmployeeId}
+          initialTab={profileModal.tab}
+          onClose={() => setProfileModal(prev => ({ ...prev, open: false }))}
+          onOpenTask={(taskId) => openTaskDrawer(taskId)}
+          onConfigureModels={() => setActiveTab('models')}
+          onOpenOrganization={() => setActiveTab('organization')}
+        />
       )}
     </div>
   );
@@ -522,6 +531,8 @@ const MessageRow: React.FC<{
   tenantId: string;
   onOpenTask: (taskId: string) => void;
 }> = ({ msg, tenantId, onOpenTask, grouped, detailed, introName, revision }) => {
+  const { t } = useTranslation('chief');
+  const channel = msg.channel && t(`channels.${msg.channel}`);
   const isOwner = msg.sender.kind === 'human_owner';
   const compactLinks = msg.linkedRootTasks.filter(a => !detailed ||
     (a.deliveryStage !== 'in_execution' && a.deliveryStage !== 'delivered'));
@@ -533,9 +544,9 @@ const MessageRow: React.FC<{
       className={`message-row flex flex-col ${isOwner ? 'items-end' : 'agent-message items-start'}`}
     >
       {!isOwner && !grouped && <>
-        <div className="message-face"><AgentFace role="chief" size={28} /></div>
+        <div className="message-face"><AgentFace tenantId={tenantId} role="chief" employeeId={msg.sender.employeeId} size={28} /></div>
         <div className="mb-2 flex items-center gap-2">
-          <span className="text-[12.5px] font-semibold">{introName ?? msg.sender.displayName}</span>
+          <span className="text-[12.5px] font-semibold">{introName ?? (msg.sender.displayName === 'Chief' ? 'SuperAgent' : msg.sender.displayName)}</span>
           <time className="font-mono text-[11px] text-[var(--text-tertiary)]">{formatUtcTime(msg.createdAt)}</time>
         </div>
       </>}
@@ -545,17 +556,17 @@ const MessageRow: React.FC<{
             className="mb-2.5 flex flex-wrap items-center justify-between gap-2"
           >
             <span
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--state-success-bg)] px-2 py-1 text-[12px] font-medium"
+              className="status-badge inline-flex items-center gap-1.5 rounded-[6px] bg-[var(--state-success-bg)] px-2 py-1 text-[12px] font-medium"
             >
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--state-success-dot)]" strokeWidth={2} aria-hidden="true" />
-              <span>正式成果已交付</span>{revision && <span>· rev {revision}</span>}
+              <span>{t('panel.deliveredBadge')}</span>{revision && <span>· rev {revision}</span>}
             </span>
             <button
               type="button"
               onClick={() => onOpenTask(msg.deliveredForRootTaskId!)}
               className="text-link inline-flex items-center gap-0.5 text-[12px] font-medium cursor-pointer"
             >
-              查看证据链
+              {t('panel.viewEvidence')}
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
@@ -578,6 +589,7 @@ const MessageRow: React.FC<{
           </div>
         )}
 
+        {isOwner && msg.attachments && <ComposerFiles files={msg.attachments} />}
         {isOwner ? (
           <p className="whitespace-pre-wrap break-words text-[13.5px] leading-[1.62]">{msg.content}</p>
         ) : (
@@ -588,6 +600,9 @@ const MessageRow: React.FC<{
         )}
       </div>
 
+      {channel && <span className="mt-1 px-1 text-[11px] text-[var(--text-tertiary)]">
+        {t(isOwner ? 'panel.channelFrom' : 'panel.channelReplyTo', { channel })}
+        {msg.deliveryIssue && t(msg.deliveryIssue === 'unknown' ? 'panel.channelDeliveryUnknown' : 'panel.channelDeliveryFailed')}</span>}
       {dispatchText && (
         <span className="mt-1 px-1 text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
           <time className="mr-2 font-mono">{formatUtcTime(msg.createdAt)}</time><span>{dispatchText}</span>

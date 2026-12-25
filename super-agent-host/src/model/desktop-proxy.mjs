@@ -71,7 +71,7 @@ export function installDesktopProxy(channel, timeoutMs = 5000) {
     return false;
   });
   setGlobalDispatcher(routed);
-  return () => {
+  const stop = () => {
     closed = true;
     if (getGlobalDispatcher() === routed) setGlobalDispatcher(direct);
     channel.off('message',receive);
@@ -80,4 +80,5 @@ export function installDesktopProxy(channel, timeoutMs = 5000) {
     for (const agent of agents.values()) agent.destroy().catch(()=>{});
     agents.clear();
   };
+  return Object.assign(stop,{resolve});
 }

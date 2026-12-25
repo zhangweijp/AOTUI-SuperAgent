@@ -126,6 +126,55 @@ export function readReminder(db: OfficeDb, actor: EmployeeRow, reminderId: strin
   return view(db, readOwned(db, actor, reminderId));
 }
 
+export interface HumanReminderView {
+  reminderId: string;
+  status: ReminderStatus;
+  revision: number;
+  triggerAt: string | null;
+  note: string | null;
+  isDailyReview: boolean;
+  linkedTaskId: string | null;
+  linkedTaskTitle: string | null;
+}
+
+export function listEmployeeRemindersForHuman(db: OfficeDb, actor: EmployeeRow): HumanReminderView[] {
+  if (!db.calendarEnabled) return [];
+  const rows = db.all<ReminderRow>(`SELECT * FROM reminders WHERE tenant_id = ? AND employee_id = ? AND agent_id = ?
+    ORDER BY trigger_at ASC, reminder_id ASC`,
+  actor.tenant_id, actor.employee_id, actor.agent_id);
+  return rows.map(row => {
+    const canRead = currentReminder(db, row);
+    if (!canRead) {
+      return {
+        reminderId: row.reminder_id,
+        status: row.status,
+        revision: row.revision,
+        triggerAt: null,
+        note: null,
+        isDailyReview: false,
+        linkedTaskId: null,
+        linkedTaskTitle: null,
+      };
+    }
+    const isDailyReview = Boolean(reviewRecord(db, row.tenant_id, row.reminder_id));
+    let linkedTaskTitle: string | null = null;
+    if (row.source_task_id !== null) {
+      try { linkedTaskTitle = getTask(db, row.tenant_id, row.source_task_id).title; }
+      catch { linkedTaskTitle = null; }
+    }
+    return {
+      reminderId: row.reminder_id,
+      status: row.status,
+      revision: row.revision,
+      triggerAt: iso(row.trigger_at),
+      note: row.note,
+      isDailyReview,
+      linkedTaskId: row.source_task_id,
+      linkedTaskTitle,
+    };
+  });
+}
+
 export function ownReminders(db: OfficeDb, actor: EmployeeRow, dueOnly: boolean): ReminderView[] {
   if (!db.calendarEnabled) return [];
   const rows = db.all<ReminderRow>(`SELECT * FROM reminders WHERE tenant_id = ? AND employee_id = ? AND agent_id = ?

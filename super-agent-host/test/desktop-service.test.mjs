@@ -262,6 +262,7 @@ test('blank desktop launch, provision replay, tenant isolation, Chief DM and reo
     const response=await server.call('system/model-profiles',{operationKey:'first-profile',providerId:'fixture-local',modelId:'test-model',
       baseURL:'http://127.0.0.1:1/v1',apiKey:'synthetic-local-test-value'});
     assert.equal(response.status,200,JSON.stringify(response.data)); assert.equal(response.data.profile.status,'valid');
+    assert.deepEqual((await server.call('system/bootstrap-status')).data.modelAssignments[response.data.profile.profileId],[]);
     assert.ok(!JSON.stringify(response.data).includes('synthetic-local-test-value'));
     const input={operationKey:'first-company',name:'验收公司',overview:'本地联调',modelProfileId:response.data.profile.profileId,
       employeeNames:{companyHead:'乔',orgDesignHead:'林',generalExecutor:'元'}};
@@ -293,6 +294,8 @@ test('blank desktop launch, provision replay, tenant isolation, Chief DM and reo
       a.appGrants.length===1 && a.appGrants[0].installationId==='office'));
     const control=await server.call(url+'governance/host/actions',{operationKey:'pause',agentId:chief.agentId,action:'pause',reason:'验证冷态可靠收信',expectedControlRevision:chief.operationalControl.controlRevision});
     assert.equal(control.status,200,JSON.stringify(control.data));
+    assert.deepEqual((await server.call('system/bootstrap-status')).data.modelAssignments[response.data.profile.profileId],
+      [{name:input.name,employeeCount:3}], 'a paused Chief still uses the shared model');
     const reused = await server.call('companies',{...input,name:'different company'});
     assert.equal(reused.status,409);
     assert.equal(reused.data.error.code,'IDEMPOTENCY_CONFLICT');
@@ -395,7 +398,9 @@ test('Owner company metadata stays current across both displays, conflicts and H
     assert.equal((await hireState()).appGrants.find(row=>row.installationId==='office').status,'revoked');
     await server.close();server=undefined;
     server=await start(parent);
-    const {data:{companies}}=await server.call('system/bootstrap-status');
+    const {data:{companies,modelAssignments}}=await server.call('system/bootstrap-status');
+    assert.deepEqual(modelAssignments[profile.profileId].sort((a,b)=>a.name.localeCompare(b.name)),
+      [{name:second.name,employeeCount:4},{name:'Other company',employeeCount:3}]);
     assert.deepEqual(companies.find(c=>c.tenantId===tenantId),current.tenant);
     assert.deepEqual((await server.call(route,first)).data,changed.data);
     assert.equal((await server.call('companies',seed)).data.tenantId,tenantId);

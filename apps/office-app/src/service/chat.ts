@@ -116,21 +116,36 @@ export function chiefMessage(db: OfficeDb, row: MessageRow): ChiefMessageItem {
   };
 }
 
-export function sendChiefMessage(db: OfficeDb, tenantId: string, input: SendChiefMessageInput): SendChiefMessageResponse {
+export function sendChiefMessage(db: OfficeDb, tenantId: string, input: SendChiefMessageInput, binding?: string): SendChiefMessageResponse {
   text(input.content, 'message content', 16384);
   const chief = db.chief(tenantId);
   const counterpart = employeePrincipal(chief.employee_id);
-  const intent = { kind: 'send_chief_message', to: counterpart, content: input.content, quotedContext: input.quotedContext };
+  if (binding !== undefined) text(binding, 'channel binding', 128);
+  const intent = { ...(binding && { binding }), kind: 'send_chief_message', to: counterpart, content: input.content, quotedContext: input.quotedContext };
   const original = db.operation(tenantId, HUMAN, input.operationKey, intent, () => {
     const quotedContext = input.quotedContext ? validateQuote(db, tenantId, input.quotedContext) : undefined;
     const conversation = ensureDm(db, tenantId, HUMAN, counterpart);
     const row = writeMessage(db, conversation, HUMAN, input.content, [], [], quotedContext);
+    if (binding) db.run('INSERT INTO chief_message_sources VALUES (?,?,?)', tenantId, row.message_id, binding);
     db.bumpHome(tenantId, [chief.employee_id]);
     db.enqueue(tenantId, chief.employee_id, 'message', row.message_id);
     return { messageId: row.message_id };
   });
   const message = chiefMessage(db, getMessage(db, tenantId, original.messageId, HUMAN));
   return { message, asOf: iso(db.now()) };
+}
+
+// Host-only ordered feed. Never expose the binding to the employee worker or Human API.
+export function chiefFeed(db: OfficeDb, tenantId: string, after?: number) {
+  const chief = db.chief(tenantId);
+  const dm = findDm(db, tenantId, HUMAN, employeePrincipal(chief.employee_id));
+  const items = !dm || after === undefined ? [] : db.all<{
+    seq: number; messageId: string; owner: number; content: string; binding: string | null;
+  }>(`SELECT m.seq, m.message_id AS messageId, m.author = ? AS owner, m.content, s.binding
+      FROM messages m LEFT JOIN chief_message_sources s USING (tenant_id,message_id)
+      WHERE m.tenant_id=? AND m.conversation_id=? AND m.seq>? ORDER BY m.seq LIMIT 100`,
+    HUMAN, tenantId, dm.conversation_id, after);
+  return { conversationId: dm?.conversation_id, lastSeq: dm?.last_seq ?? 0, items };
 }
 
 export function listChiefMessages(db: OfficeDb, tenantId: string, query: ChiefMessagesQuery = {}): ChiefMessagesPage {

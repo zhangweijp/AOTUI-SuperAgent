@@ -10,8 +10,12 @@
     "@aotui/runtime": "9.0.0-rc.4",
     "@aotui/agent-driver": "0.4.0-rc.5",
     "@aotui/agent-driver-adapter": "0.6.0-rc.6",
+    "@larksuiteoapi/node-sdk": "1.78.0",
+    "https-proxy-agent": "7.0.6",
+    "socks-proxy-agent": "8.0.5",
     "better-sqlite3": "13.2.0",
     "undici": "7.30.2",
+    "ws": "8.23.4",
     "@aotui/office-app": "workspace:*",
     "@aotui/system-memory": "workspace:*"
   },

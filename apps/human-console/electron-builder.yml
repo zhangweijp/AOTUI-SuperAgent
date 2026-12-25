@@ -21,4 +21,7 @@ mac:
   darkModeSupport: true
   extendInfo:
     NSRequiresAquaSystemAppearance: false
+    CFBundleLocalizations:
+      - zh_CN
+      - en
 npmRebuild: false

@@ -4,13 +4,14 @@ import { GlassButton, GlassSurface } from '../../components/glass';
 import type { UnitCharterAction, UnitCharterDetail } from '../../contracts/api';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
+import { useTranslation } from '../../i18n/react';
 
-const verdictLabels = { approve: '赞成', oppose: '反对', request_changes: '建议修改' };
 const fieldStyle = 'w-full rounded-md border border-current/20 bg-transparent px-2 py-1.5 text-sm';
 
 export function UnitCharterDialog({ tenantId, unitId, name, onClose }: {
   tenantId: string; unitId: string; name: string; onClose(): void;
 }) {
+  const { t } = useTranslation('organization');
   const element = useRef<HTMLDialogElement>(null);
   const { client, getTenantSignal } = useAppRuntime();
   const cache = useQueryClient();
@@ -53,58 +54,58 @@ export function UnitCharterDialog({ tenantId, unitId, name, onClose }: {
       style={{ background: 'var(--canvas-bg)' }} onCancel={event => { event.preventDefault(); if (!mutate.isPending) onClose(); }}>
       <GlassSurface variant="sheet" className="space-y-4 p-5">
         <header className="flex items-center justify-between gap-2">
-          <h2 id="unit-charter-title" className="font-display text-base font-semibold">{name} · 部门权责</h2>
-          <GlassButton variant="ghost" size="sm" disabled={mutate.isPending} onClick={onClose}>关闭</GlassButton>
+          <h2 id="unit-charter-title" className="font-display text-base font-semibold">{t('charter.title', { name })}</h2>
+          <GlassButton variant="ghost" size="sm" disabled={mutate.isPending} onClick={onClose}>{t('common.close')}</GlassButton>
         </header>
-        {query.isError && <p role="alert">权责资料暂不可用。<GlassButton size="sm" variant="ghost" onClick={() => void query.refetch()}>重试</GlassButton></p>}
-        {query.isPending && <p role="status">正在读取权责资料…</p>}
-        {mutate.isError && <p role="alert">{retry ? '结果待核实。可以按原稿次重试。' : mutate.error.message}</p>}
-        {retry && <GlassButton size="sm" variant="subtle" disabled={mutate.isPending} onClick={() => mutate.mutate(retry)}>核查原操作</GlassButton>}
-        {mutate.isSuccess && <p role="status">{mutate.data.state === 'published' ? `已发布第 ${mutate.data.publishedVersion} 版。` :
-          { pending_review: '已提交组织设计审核。', rejected: '已记录驳回。', withdrawn: '已撤回提案。' }[mutate.data.state]}</p>}
+        {query.isError && <p role="alert">{t('charter.loadError')}<GlassButton size="sm" variant="ghost" onClick={() => void query.refetch()}>{t('common.retry')}</GlassButton></p>}
+        {query.isPending && <p role="status">{t('charter.loading')}</p>}
+        {mutate.isError && <p role="alert">{retry ? t('charter.retryUnconfirmed') : mutate.error.message}</p>}
+        {retry && <GlassButton size="sm" variant="subtle" disabled={mutate.isPending} onClick={() => mutate.mutate(retry)}>{t('charter.checkOriginal')}</GlassButton>}
+        {mutate.isSuccess && <p role="status">{mutate.data.state === 'published' ? t('charter.published', { version: mutate.data.publishedVersion ?? '' }) :
+          t(({ pending_review: 'charter.statePending', rejected: 'charter.stateRejected', withdrawn: 'charter.stateWithdrawn' } as const)[mutate.data.state])}</p>}
         {detail && <>
           <section className="space-y-1">
-            <h3 className="text-sm font-semibold">正式版 {detail.charterVersion}</h3>
+            <h3 className="text-sm font-semibold">{t('charter.officialVersion', { version: detail.charterVersion })}</h3>
             <p className="whitespace-pre-wrap break-words text-sm">{detail.body}</p>
           </section>
           {proposal && <section className="space-y-2 border-t border-current/15 pt-3">
-            <h3 className="text-sm font-semibold">提案第 {proposal.candidateVersion} 稿</h3>
-            {proposal.proposedName && <p className="text-sm">建议改名为「{proposal.proposedName}」</p>}
+            <h3 className="text-sm font-semibold">{t('charter.proposalDraft', { version: proposal.candidateVersion })}</h3>
+            {proposal.proposedName && <p className="text-sm">{t('charter.proposedName', { name: proposal.proposedName })}</p>}
             <p className="whitespace-pre-wrap break-words text-sm">{proposal.body}</p>
             {proposal.reviews.length > 0 && <ul className="space-y-1 text-sm">
-              {proposal.reviews.map((review, i) => <li key={i}>第 {review.candidate_version} 稿 · {verdictLabels[review.verdict]}
+              {proposal.reviews.map((review, i) => <li key={i}>{t('charter.reviewLine', { version: review.candidate_version, verdict: t(`charter.verdicts.${review.verdict}`) })}
                 {review.comment && <span className="block whitespace-pre-wrap">{review.comment}</span>}</li>)}
             </ul>}
             {proposal.canDecide && proposal.impact && <div className="space-y-2">
-              <p className="text-sm">现有 {proposal.impact.positions} 个岗位，{proposal.impact.openTasks} 项在办任务。</p>
-              {proposal.impact.handoffPending && <p className="text-sm">负责人交接完成后可发布。</p>}
-              <label className="block text-sm">决定依据
+              <p className="text-sm">{t('charter.impactSummary', { positions: proposal.impact.positions, openTasks: proposal.impact.openTasks })}</p>
+              {proposal.impact.handoffPending && <p className="text-sm">{t('charter.handoffPending')}</p>}
+              <label className="block text-sm">{t('charter.decisionBasis')}
                 <textarea className={fieldStyle} value={reason} onChange={event => setReason(event.target.value)} disabled={disabled} rows={2} maxLength={8192} />
               </label>
               <div className="flex flex-wrap gap-2">
                 <GlassButton size="sm" variant="prominent" disabled={disabled || Boolean(edit) || proposal.impact.handoffPending ||
-                  (proposal.reviewVerdict !== 'approve' && !reason.trim())} onClick={() => decide('approve')}>批准并发布</GlassButton>
-                <GlassButton size="sm" variant="subtle" disabled={disabled || Boolean(edit) || !reason.trim()} onClick={() => decide('reject')}>驳回</GlassButton>
+                  (proposal.reviewVerdict !== 'approve' && !reason.trim())} onClick={() => decide('approve')}>{t('charter.approvePublish')}</GlassButton>
+                <GlassButton size="sm" variant="subtle" disabled={disabled || Boolean(edit) || !reason.trim()} onClick={() => decide('reject')}>{t('charter.reject')}</GlassButton>
               </div>
             </div>}
           </section>}
           {!edit && (detail.canPropose || proposal?.canRevise) && <div className="flex gap-2">
             <GlassButton size="sm" variant="subtle" disabled={disabled} onClick={() => setEdit({ detail,
-              body: proposal?.body ?? detail.body, name: proposal?.proposedName ?? '' })}>{proposal ? '修改提案' : '提出修订'}</GlassButton>
+              body: proposal?.body ?? detail.body, name: proposal?.proposedName ?? '' })}>{t(proposal ? 'charter.editProposal' : 'charter.proposeRevision')}</GlassButton>
             {proposal?.canRevise && <GlassButton size="sm" variant="ghost" disabled={disabled} onClick={() => mutate.mutate({
               kind: 'withdraw', operationKey: createOperationKey(), proposalId: proposal.id, expectedRevision: proposal.revision,
-            })}>撤回提案</GlassButton>}
+            })}>{t('charter.withdraw')}</GlassButton>}
           </div>}
           {edit && <div className="space-y-2 border-t border-current/15 pt-3">
-            <label className="block text-sm">权责正文
+            <label className="block text-sm">{t('charter.charterBody')}
               <textarea className={fieldStyle} value={edit.body} onChange={event => setEdit({ ...edit, body: event.target.value })} disabled={disabled} rows={8} maxLength={16384} />
             </label>
-            <label className="block text-sm">建议的新部门名称（可选）
+            <label className="block text-sm">{t('charter.proposedNewName')}
               <input className={fieldStyle} value={edit.name} onChange={event => setEdit({ ...edit, name: event.target.value })} disabled={disabled} maxLength={200} />
             </label>
             <div className="flex gap-2">
-              <GlassButton size="sm" variant="prominent" disabled={disabled || !edit.body.trim()} onClick={submitDraft}>送审</GlassButton>
-              <GlassButton size="sm" variant="ghost" disabled={mutate.isPending || Boolean(retry)} onClick={() => setEdit(undefined)}>返回</GlassButton>
+              <GlassButton size="sm" variant="prominent" disabled={disabled || !edit.body.trim()} onClick={submitDraft}>{t('charter.submitReview')}</GlassButton>
+              <GlassButton size="sm" variant="ghost" disabled={mutate.isPending || Boolean(retry)} onClick={() => setEdit(undefined)}>{t('common.back')}</GlassButton>
             </div>
           </div>}
         </>}

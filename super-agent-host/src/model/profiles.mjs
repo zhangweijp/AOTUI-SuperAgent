@@ -1,3 +1,5 @@
+import { catalogRoute } from './provider-catalog.mjs';
+import { defaultEffort, reasoningLevels } from './reasoning.mjs';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants, renameSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, fstatSync, fsyncSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -102,6 +104,14 @@ export function modelKeyFiles(dataDir) {
     available(ref) {
       try { return this.resolve(ref).length > 0; } catch { return false; }
     },
+    remove(ref) {
+      const target = filename(ref);
+      if (lstatSync(target, { throwIfNoEntry: false })) {
+        unlinkSync(target);
+        const directory = openSync(root, 'r');
+        try { fsyncSync(directory); } finally { closeSync(directory); }
+      }
+    },
   };
 }
 
@@ -118,7 +128,11 @@ export function readFreeTestCredential(file) {
 }
 
 export function publicProfile(record, vault) {
-  return { profileId: record.profileId, label: record.label ?? record.modelId, providerId: record.providerId,
+  const efforts=reasoningLevels(record), defaultLevel=defaultEffort(record);
+  const route=catalogRoute(record.providerId);
+  const modelName=route?.url===record.baseURL && route?.models.find(m=>m.id===record.modelId)?.name;
+  return { ...(record.reasoningEfforts!==undefined && {reasoningEfforts:record.reasoningEfforts}),
+    ...(efforts.length && {reasoningLevels:efforts}), ...(defaultLevel && {defaultEffort:defaultLevel}), ...(modelName && {modelName}), profileId: record.profileId, label: record.label ?? record.modelId, providerId: record.providerId,
     ...(Number.isSafeInteger(record.revision) && record.revision>0 && {configurationRevision:record.revision}),
     modelId: record.modelId, baseURL: record.baseURL, status: vault.available(record.credentialRef) ? 'valid' : 'invalid_or_revoked', updatedAt: record.updatedAt };
 }

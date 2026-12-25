@@ -1,0 +1,57 @@
+{
+  "tabs": {
+    "chief": "Chat",
+    "tasks": "Tasks",
+    "conversations": "Messages",
+    "organization": "Team",
+    "models": "Settings",
+    "governance": "Governance"
+  },
+  "sidebar": {
+    "ariaLabel": "Main navigation sidebar",
+    "backToAll": "All SuperAgents",
+    "expand": "Expand sidebar",
+    "collapse": "Collapse sidebar",
+    "thisDevice": "This Mac",
+    "selectWorkspace": "Select SuperAgent",
+    "disconnected": "Backend Offline",
+    "demoSpace": "Demo Space",
+    "agentCount_one": "{{count}} SuperAgent",
+    "agentCount_other": "{{count}} SuperAgents",
+    "switchMenu": "Switch SuperAgent",
+    "createNew": "New SuperAgent",
+    "openLauncher": "All SuperAgents",
+    "forceRefresh": "Refresh Data",
+    "sse": {
+      "live": "Live",
+      "connecting": "Connecting",
+      "reconnecting": "Reconnecting",
+      "offline": "Offline"
+    },
+    "setupNeeded": "Configure a model first",
+    "settingsButton": "Settings"
+  },
+  "search": {
+    "close": "Close search",
+    "placeholder": "Search…",
+    "clear": "Clear search",
+    "workspacePlaceholder": "Search chats, tasks, and team",
+    "workspaceLabel": "Workspace search",
+    "emptyPrompt": "Type a keyword to search",
+    "noResults": "No matching results",
+    "groups": {
+      "messages": "Messages",
+      "tasks": "Tasks",
+      "members": "Team Members"
+    },
+    "inPage": "Search {{title}}"
+  },
+  "shell": {
+    "backendDisconnectedTitle": "Local Backend Disconnected",
+    "backendDisconnectedFallback": "No local backend credentials detected. Staying in protected offline mode. Verify that the background daemon is running.",
+    "cannotConnectHost": "Cannot Connect to Local Service",
+    "hostUnavailableFallback": "The local backend is temporarily unreachable. Please try again later.",
+    "connecting": "Connecting to SuperAgent…",
+    "openingWorkspace": "Opening workspace…"
+  }
+}

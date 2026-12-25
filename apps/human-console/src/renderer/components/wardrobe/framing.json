@@ -1,0 +1,5 @@
+{
+  "stand": { "span": 1010, "headroom": 90 },
+  "desk": { "span": 876, "headroom": 120 },
+  "widePortraits": ["han", "jin", "tang", "ming"]
+}

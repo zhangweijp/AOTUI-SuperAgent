@@ -18,6 +18,7 @@ import type {
   CancelUnitHandoffInput,
   ChangePositionRoleKindInput,
   ChangePositionRoleKindResult,
+  ChannelChange, ChannelStatus, MessagePlatform,
   ChiefMessageItem,
   ChiefMessagesQuery,
   CompanyKnowledgeReleaseInput,
@@ -92,8 +93,6 @@ import type {
   UnitHandoff,
   UpdatePositionAppsInput,
   UpdatePositionAppsResult,
-  UpdatePositionSkillsInput,
-  UpdatePositionSkillsResult,
   DiscoverModelsInput,
   DiscoverModelsResponse,
   UpsertModelProfileInput,
@@ -104,10 +103,13 @@ import type {
   WatchdogReportsResponse,
 } from '../contracts/api';
 import { isValidInvalidationEvent, TenantStreamTracker } from './sse-manager';
+import { getActiveLocale, tNs } from '../i18n';
 
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly messageKey?: string;
+  readonly messageParams?: Record<string, string | number>;
   readonly retryable: boolean;
   readonly details?: Record<string, unknown>;
 
@@ -116,6 +118,8 @@ export class ApiClientError extends Error {
     this.name = 'ApiClientError';
     this.status = status;
     this.code = detail.code;
+    this.messageKey = detail.messageKey;
+    this.messageParams = detail.messageParams;
     this.retryable = Boolean(detail.retryable);
     this.details = detail.details;
   }
@@ -131,7 +135,12 @@ function confirmedModelCutover(
   if (!receiptId(result?.agentId) || !receiptId(result.modelProfileId) || result.status !== status ||
       (target !== undefined && result.modelProfileId !== target) ||
       !Number.isSafeInteger(result.controlRevision) || result.controlRevision !== expectedControlRevision + 1) {
-    throw new ApiClientError(502, { code:'INTERNAL_ERROR', message:'模型切换结果未确认。请按原参数重试。', retryable:true });
+    throw new ApiClientError(502, {
+      code: 'INTERNAL_ERROR',
+      message: tNs('errors', 'client.modelCutoverUnconfirmed'),
+      messageKey: 'client.modelCutoverUnconfirmed',
+      retryable: true,
+    });
   }
   const { agentId, modelProfileId, controlRevision } = result;
   return { agentId, modelProfileId, controlRevision, status };
@@ -146,13 +155,18 @@ function organizationRoute(tenantId: string): string {
   return `/tenants/${encodeURIComponent(tenantId)}/organization`;
 }
 
-function requireEquipmentReceipt(receipt: UpdatePositionAppsResult | UpdatePositionSkillsResult, positionId: string,
+function requireEquipmentReceipt(receipt: UpdatePositionAppsResult, positionId: string,
   expectedRevision: number, selected: readonly string[], actual: unknown): void {
   const expected = [...new Set(selected)].sort();
   if (receipt?.positionId !== positionId || !receiptId(receipt.unitId) || receipt.revision !== expectedRevision + 1 ||
       !Array.isArray(actual) || !actual.every(receiptId) || actual.length !== expected.length ||
       ![...actual].sort().every((item, index) => item === expected[index])) {
-    throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '岗位配备结果待核实。请按原参数重试。', retryable: true });
+    throw new ApiClientError(502, {
+      code: 'INTERNAL_ERROR',
+      message: tNs('errors', 'client.equipmentUnverified'),
+      messageKey: 'client.equipmentUnverified',
+      retryable: true,
+    });
   }
 }
 
@@ -170,11 +184,20 @@ function validKnowledgeSummary(item: PublishedKnowledgeSummary): boolean {
 }
 
 function unreadableKnowledge(): ApiClientError {
-  return new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '无法核对已审核的知识版本，请重新读取。' });
+  return new ApiClientError(502, {
+    code: 'INTERNAL_ERROR',
+    message: tNs('errors', 'client.knowledgeUnreadable'),
+    messageKey: 'client.knowledgeUnreadable',
+  });
 }
 
 function unconfirmedAddition() {
-  return new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '新增结果未确认，请按原参数重试。', retryable: true });
+  return new ApiClientError(502, {
+    code: 'INTERNAL_ERROR',
+    message: tNs('errors', 'client.additionUnconfirmed'),
+    messageKey: 'client.additionUnconfirmed',
+    retryable: true,
+  });
 }
 
 function modelHandoffRoute(tenantId: string, employeeId: string): string {
@@ -190,8 +213,12 @@ function selectedHandoffExcerpts(
     task: pick(task), ...(evidence && { evidence: pick(evidence) }) };
 }
 
-function unreadableHandoff(message: string): ApiClientError {
-  return new ApiClientError(502, { code: 'INTERNAL_ERROR', message });
+function unreadableHandoff(messageKey: string): ApiClientError {
+  return new ApiClientError(502, {
+    code: 'INTERNAL_ERROR',
+    message: tNs('errors', messageKey),
+    messageKey,
+  });
 }
 
 export function createOperationKey(): string {
@@ -216,7 +243,7 @@ function assertLoopbackBaseUrl(baseUrl: string): string {
   const normalized = baseUrl.trim().replace(/\/+$/, '');
   const parsed = new URL(normalized);
   if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1') {
-    throw new Error(`HumanApiClient 仅允许连接 127.0.0.1 本地后端，拒绝: ${baseUrl}`);
+    throw new Error(tNs('errors', 'client.loopbackOnly', { baseUrl }));
   }
   return normalized;
 }
@@ -240,8 +267,9 @@ export class LocalHumanApiClient implements HumanApiClient {
     const url = `${this.baseUrl}${path}`;
     const headers: Record<string, string> = {
       Accept: 'application/json',
+      'Accept-Language': getActiveLocale(),
     };
-    if (body !== undefined) {
+    if (body !== undefined && !(body instanceof FormData)) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
     }
 
@@ -250,7 +278,7 @@ export class LocalHumanApiClient implements HumanApiClient {
       response = await this.fetchImpl(url, {
         method,
         headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
         signal: opts?.signal,
       });
     } catch (error) {
@@ -262,7 +290,8 @@ export class LocalHumanApiClient implements HumanApiClient {
       }
       throw new ApiClientError(0, {
         code: 'HOST_UNAVAILABLE',
-        message: '无法连接本地 Node 24 后台守护进程，请确认后台已启动且端口可达。',
+        message: tNs('errors', 'codes.HOST_UNAVAILABLE'),
+        messageKey: 'codes.HOST_UNAVAILABLE',
         retryable: true,
       });
     }
@@ -283,7 +312,9 @@ export class LocalHumanApiClient implements HumanApiClient {
         response.status,
         apiErr ?? {
           code: response.status === 503 ? 'HOST_UNAVAILABLE' : 'INTERNAL_ERROR',
-          message: `请求失败（HTTP ${response.status}）`,
+          message: tNs('errors', 'client.httpFailed', { status: response.status }),
+          messageKey: 'client.httpFailed',
+          messageParams: { status: response.status },
           retryable: response.status >= 500,
         },
       );
@@ -292,6 +323,26 @@ export class LocalHumanApiClient implements HumanApiClient {
     return parsed as T;
   }
 
+  getChannel(tenant:string,platform:MessagePlatform):Promise<ChannelStatus> {
+    return this.requestJson('GET','/tenants/'+encodeURIComponent(tenant)+'/'+platform);
+  }
+  changeChannel(tenant:string,platform:MessagePlatform,input:ChannelChange):Promise<ChannelStatus & {code?:string}> {
+    return this.requestJson('POST','/tenants/'+encodeURIComponent(tenant)+'/'+platform,{...input,operationKey:createOperationKey()});
+  }
+  getFeishu(tenant:string) { return this.getChannel(tenant,'feishu'); }
+  changeFeishu(tenant:string,input:ChannelChange) { return this.changeChannel(tenant,'feishu',input); }
+  getWebSettings(): Promise<import('../contracts/api').WebSettings> {
+    return this.requestJson('GET','/system/web-settings');
+  }
+  updateWebSettings(input:import('../contracts/api').WebInput): Promise<import('../contracts/api').WebSettings> {
+    return this.requestJson('POST','/system/web-settings',{...input,operationKey:createOperationKey()});
+  }
+  getRuntimeSettings(): Promise<import('../contracts/api').RuntimeSettingsSnapshot> {
+    return this.requestJson('GET', '/system/runtime-settings');
+  }
+  saveRuntimeSettings(input: import('../contracts/api').SaveRuntimeSettingsInput): Promise<import('../contracts/api').RuntimeSettingsSnapshot> {
+    return this.requestJson('POST', '/system/runtime-settings', { ...input, operationKey: input.operationKey ?? createOperationKey() });
+  }
   getBootstrapStatus(opts?: RequestOptions): Promise<BootstrapStatusResponse> {
     return this.requestJson('GET', '/system/bootstrap-status', undefined, opts);
   }
@@ -311,6 +362,18 @@ export class LocalHumanApiClient implements HumanApiClient {
     return this.requestJson('POST', '/system/model-profiles', input, opts);
   }
 
+  deleteModelProfile(
+    input: import('../contracts/api').DeleteModelProfileInput,
+    opts?: RequestOptions,
+  ): Promise<import('../contracts/api').DeleteModelProfileResponse> {
+    return this.requestJson(
+      'POST',
+      `/system/model-profiles/${encodeURIComponent(input.profileId)}/delete`,
+      { operationKey: input.operationKey },
+      opts,
+    );
+  }
+
   async createCompany(
     input: CreateCompanyInput,
     opts?: RequestOptions,
@@ -320,7 +383,8 @@ export class LocalHumanApiClient implements HumanApiClient {
       capabilities.supportsRoleModelProfileIds !== true) {
       throw new ApiClientError(409, {
         code: 'PROVISIONING_CONFLICT',
-        message: '当前服务不支持分开设置规划和执行模型。请更新本地服务后继续，原选择已保留。',
+        message: tNs('errors', 'client.splitModelUnsupported'),
+        messageKey: 'client.splitModelUnsupported',
         retryable: false,
       });
     }
@@ -391,10 +455,18 @@ export class LocalHumanApiClient implements HumanApiClient {
     input: SendChiefMessageInput,
     opts?: RequestOptions,
   ): Promise<SendChiefMessageResponse> {
+    let body: SendChiefMessageInput | FormData = input;
+    if (input.files?.length) {
+      const {files, ...message} = input;
+      const form = new FormData();
+      form.append('message', JSON.stringify({...message, names: files.map(file => file.name)}));
+      for (const file of files) form.append('file', file, 'upload');
+      body = form;
+    }
     return this.requestJson(
       'POST',
       `/tenants/${encodeURIComponent(tenantId)}/chief/messages`,
-      input,
+      body,
       opts,
     );
   }
@@ -586,7 +658,12 @@ export class LocalHumanApiClient implements HumanApiClient {
     if (receipt?.knowledgeId !== knowledgeId || receipt.publishedVersion !== publishedVersion ||
         receipt.audience !== 'company' || !positiveVersion(receipt.revision) ||
         ![expectedRevision, expectedRevision + 1].includes(receipt.revision)) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '发布结果未确认，请按原版本重试。', retryable: true });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.publishUnconfirmed'),
+        messageKey: 'client.publishUnconfirmed',
+        retryable: true,
+      });
     }
     return receipt;
   }
@@ -616,7 +693,12 @@ export class LocalHumanApiClient implements HumanApiClient {
       `/tenants/${encodeURIComponent(tenantId)}/organization/names`,
       { operationKey, expectedRevision, target: { entity_type: target.entity_type, id: target.id }, name }, opts);
     if (!Number.isSafeInteger(result?.revision) || result.revision < 1) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '保存结果未确认。请按原参数重试。', retryable: true });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.saveUnconfirmed'),
+        messageKey: 'client.saveUnconfirmed',
+        retryable: true,
+      });
     }
     return { revision: result.revision };
   }
@@ -682,14 +764,6 @@ export class LocalHumanApiClient implements HumanApiClient {
     return receipt;
   }
 
-  async updatePositionSkills(tenantId: string, positionId: string, { operationKey, expectedRevision, skills }: UpdatePositionSkillsInput,
-    opts?: RequestOptions): Promise<UpdatePositionSkillsResult> {
-    const receipt = await this.requestJson<UpdatePositionSkillsResult>('POST',
-      `${organizationRoute(tenantId)}/positions/${encodeURIComponent(positionId)}/skills`, { operationKey, expectedRevision, skills }, opts);
-    requireEquipmentReceipt(receipt, positionId, expectedRevision, skills, receipt?.skills);
-    return receipt;
-  }
-
   transferEmployeePosition(
     tenantId: string, employeeId: string, input: TransferEmployeePositionInput, opts?: RequestOptions,
   ): Promise<TransferEmployeePositionResult> {
@@ -719,7 +793,12 @@ export class LocalHumanApiClient implements HumanApiClient {
   async listAppRequests(tenantId: string, query?: ListAppRequestsQuery, opts?: RequestOptions): Promise<AppRequest[]> {
     const rows = await this.requestJson<AppRequest[]>('GET', `${organizationRoute(tenantId)}/app-requests` + buildQuery({ ...query }), undefined, opts);
     if (!Array.isArray(rows) || !rows.every(row => receiptId(row?.requestId) && receiptId(row.employeeId) && positiveVersion(row.revision))) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '当前审批记录待核实。', retryable: true });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.approvalListUnverified'),
+        messageKey: 'client.approvalListUnverified',
+        retryable: true,
+      });
     }
     return rows;
   }
@@ -731,7 +810,12 @@ export class LocalHumanApiClient implements HumanApiClient {
     const expected = decision === 'approve' ? 'approved' : 'rejected';
     if (receipt?.requestId !== requestId || receipt.state !== expected ||
         receipt.revision !== expectedRevision + 1 || receipt.decidedByKind !== 'human') {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '审批结果待核实。请按原参数重试。', retryable: true });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.approvalResultUnverified'),
+        messageKey: 'client.approvalResultUnverified',
+        retryable: true,
+      });
     }
     return receipt;
   }
@@ -743,7 +827,9 @@ export class LocalHumanApiClient implements HumanApiClient {
         positionBrief !== undefined && org.supportsStaffingPositionBrief !== true ||
         memoryEnabled !== undefined && org.supportsStaffingMemoryOptOut !== true) {
       throw new ApiClientError(409, {
-        code: 'PROVISIONING_CONFLICT', message: '未能确认当前后台支持所选入职设置，原参数已保留。请连接兼容后台后重试。',
+        code: 'PROVISIONING_CONFLICT',
+        message: tNs('errors', 'client.staffingOptionsUnconfirmed'),
+        messageKey: 'client.staffingOptionsUnconfirmed',
       });
     }
   }
@@ -788,7 +874,12 @@ export class LocalHumanApiClient implements HumanApiClient {
       { operationKey, departmentId, expectedRevision, planTaskId, expectedPlanRevision }, opts);
     if (receipt?.employeeId !== employeeId || receipt.departmentId !== departmentId || !Number.isSafeInteger(receipt.revision) ||
         receipt.revision !== expectedRevision + 1) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '调岗结果未确认，请按原员工和协作任务重试。', retryable: true });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.transferUnconfirmed'),
+        messageKey: 'client.transferUnconfirmed',
+        retryable: true,
+      });
     }
     return receipt;
   }
@@ -798,7 +889,11 @@ export class LocalHumanApiClient implements HumanApiClient {
     if (preview?.taskId !== taskId || ![preview.departmentId, preview.submissionId, preview.outgoingEmployeeId,
         preview.incomingEmployeeId, preview.body].every(receiptId) || preview.outgoingEmployeeId === preview.incomingEmployeeId ||
         ![preview.taskRevision, preview.documentVersion, preview.outgoingRevision, preview.incomingRevision].every(positiveVersion)) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '未能核对交接文档及对应版本，请重新读取。' });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.handoffDocUnreadable'),
+        messageKey: 'client.handoffDocUnreadable',
+      });
     }
     const { departmentId, taskRevision, submissionId, documentVersion, body, outgoingEmployeeId, outgoingRevision,
       incomingEmployeeId, incomingRevision } = preview;
@@ -820,7 +915,12 @@ export class LocalHumanApiClient implements HumanApiClient {
         result.outgoingEmployeeId !== outgoingEmployeeId || result.incomingEmployeeId !== incomingEmployeeId ||
         !positiveVersion(result.outgoingRevision) || !positiveVersion(result.incomingRevision) ||
         result.outgoingRevision !== outgoingRevision + 1 || result.incomingRevision !== incomingRevision + 1) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '主管交接回执未确认，请按原参数核对。', retryable: true });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.routerHandoffUnconfirmed'),
+        messageKey: 'client.routerHandoffUnconfirmed',
+        retryable: true,
+      });
     }
     return { departmentId, taskId, taskRevision, submissionId, documentVersion, outgoingEmployeeId,
       outgoingRevision: result.outgoingRevision, incomingEmployeeId, incomingRevision: result.incomingRevision };
@@ -839,6 +939,37 @@ export class LocalHumanApiClient implements HumanApiClient {
     );
   }
 
+  listEmployeeActivities(
+    tenantId: string,
+    employeeId: string,
+    query?: import('../contracts/api').EmployeeActivitiesQuery,
+    opts?: RequestOptions,
+  ): Promise<import('../contracts/api').EmployeeActivitiesResponse> {
+    const qs = buildQuery({
+      cursor: query?.cursor,
+      limit: query?.limit,
+    });
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/activities${qs}`,
+      undefined,
+      opts,
+    );
+  }
+
+  getEmployeeSchedule(
+    tenantId: string,
+    employeeId: string,
+    opts?: RequestOptions,
+  ): Promise<import('../contracts/api').EmployeeScheduleResponse> {
+    return this.requestJson(
+      'GET',
+      `/tenants/${encodeURIComponent(tenantId)}/organization/employees/${encodeURIComponent(employeeId)}/schedule`,
+      undefined,
+      opts,
+    );
+  }
+
   async editPositionBrief(
     tenantId: string, employeeId: string,
     { operationKey, expectedRevision, positionBrief }: EditPositionBriefInput, opts?: RequestOptions,
@@ -848,7 +979,12 @@ export class LocalHumanApiClient implements HumanApiClient {
       { operationKey, expectedRevision, positionBrief }, opts);
     if (result?.employeeId !== employeeId || !Number.isSafeInteger(result.revision) || result.revision < 1 ||
         (result.revision !== expectedRevision && result.revision !== expectedRevision + 1)) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '岗位说明保存结果未确认。请按原参数重试。', retryable: true });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.positionBriefUnconfirmed'),
+        messageKey: 'client.positionBriefUnconfirmed',
+        retryable: true,
+      });
     }
     return { employeeId, revision: result.revision };
   }
@@ -864,7 +1000,12 @@ export class LocalHumanApiClient implements HumanApiClient {
       { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision }, opts);
     if (!receiptId(result?.agentId) || result.modelProfileId !== modelProfileId ||
         !Number.isSafeInteger(result.controlRevision) || result.controlRevision < expectedControlRevision) {
-      throw new ApiClientError(502, { code: 'INTERNAL_ERROR', message: '模型绑定结果未确认。请按原参数重试。', retryable: true });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.initialModelUnconfirmed'),
+        messageKey: 'client.initialModelUnconfirmed',
+        retryable: true,
+      });
     }
     const { agentId, controlRevision } = result;
     return { agentId, modelProfileId, controlRevision };
@@ -873,16 +1014,20 @@ export class LocalHumanApiClient implements HumanApiClient {
   async requestModelSwitch(
     tenantId: string, employeeId: string,
     { operationKey, expectedControlRevision, expectedSwitchRevision, currentProfileId, currentProfileRevision,
-      modelProfileId, expectedProfileRevision }: RequestModelSwitchInput,
+      modelProfileId, expectedProfileRevision, reasoningEffort }: RequestModelSwitchInput,
     opts?: RequestOptions,
   ): Promise<RequestModelSwitchResult> {
     const result = await this.requestJson<RequestModelSwitchResult>('POST',
       '/tenants/' + encodeURIComponent(tenantId) + '/organization/employees/' + encodeURIComponent(employeeId) + '/model-switch',
       { operationKey, expectedControlRevision, expectedSwitchRevision, currentProfileId, currentProfileRevision,
-        modelProfileId, expectedProfileRevision }, opts);
+        modelProfileId, expectedProfileRevision, reasoningEffort }, opts);
     const status = modelProfileId === currentProfileId ? 'available' : 'pending';
     if (result?.status !== status || result.modelProfileId !== modelProfileId)
-      throw new ApiClientError(502, { code:'INTERNAL_ERROR', message:'换模回执未确认。' });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.modelSwitchUnconfirmed'),
+        messageKey: 'client.modelSwitchUnconfirmed',
+      });
     return { status, modelProfileId };
   }
 
@@ -917,7 +1062,11 @@ export class LocalHumanApiClient implements HumanApiClient {
       { operationKey, expectedControlRevision, modelProfileId, expectedProfileRevision, content }, opts);
     if (!receiptId(result?.agentId) || result.modelProfileId !== modelProfileId || result.status !== 'queued' ||
         !Number.isSafeInteger(result.controlRevision) || result.controlRevision !== expectedControlRevision) {
-      throw new ApiClientError(502, { code:'INTERNAL_ERROR', message:'隔离验证回执未确认，请读取当前状态。' });
+      throw new ApiClientError(502, {
+        code: 'INTERNAL_ERROR',
+        message: tNs('errors', 'client.validationUnconfirmed'),
+        messageKey: 'client.validationUnconfirmed',
+      });
     }
     const { agentId, controlRevision } = result;
     return { agentId, modelProfileId, controlRevision, status:'queued' };
@@ -933,7 +1082,7 @@ export class LocalHumanApiClient implements HumanApiClient {
     if (source?.taskId !== taskId || !validBrief(source) || !Array.isArray(source.evidence) ||
         !source.evidence.every(validBrief) || source.evidence.some(entry => entry.taskId === taskId) ||
         new Set(source.evidence.map(entry => entry.taskId)).size !== source.evidence.length) {
-      throw unreadableHandoff('未能核对当前任务来源。');
+      throw unreadableHandoff('client.handoffSourceUnreadable');
     }
     return source;
   }
@@ -950,7 +1099,7 @@ export class LocalHumanApiClient implements HumanApiClient {
         target.providerId !== 'compatible' || !receiptId(target.modelId) || !receiptId(target.baseURL) ||
         !budget || ![budget.estimated, budget.inputLimit, budget.outputReserved, budget.contextWindow].every(positiveVersion) ||
         budget.estimated > budget.inputLimit || budget.inputLimit > budget.contextWindow - budget.outputReserved) {
-      throw unreadableHandoff('未能核对预览的收件方、出站文字或上下文上限，不能发送。');
+      throw unreadableHandoff('client.handoffPreviewUnreadable');
     }
     return preview;
   }
@@ -962,7 +1111,7 @@ export class LocalHumanApiClient implements HumanApiClient {
       { ...selectedHandoffExcerpts(input), approval: input.approval }, opts);
     if (!receiptId(result?.agentId) || result.status !== 'queued' || result.modelProfileId !== input.modelProfileId ||
         result.controlRevision !== input.expectedControlRevision) {
-      throw unreadableHandoff('未能核对交接排队回执，请读取当前状态。');
+      throw unreadableHandoff('client.handoffQueueUnreadable');
     }
     const { agentId, modelProfileId, controlRevision } = result;
     return { agentId, modelProfileId, controlRevision, status: 'queued' };

@@ -27,12 +27,16 @@ const differenceKinds = new Set(['sdk_error_result', 'sdk_tool_result', 'sdk_pro
   'call_count', 'call_order', 'call_id', 'tool_name', 'arguments', 'unresolved']);
 export const isCallDifferenceKind = value => differenceKinds.has(value);
 
-export function declaredFunctionNames(encodedBody) {
-  // These are the actual Chat or Responses declarations after input fitting. Drop the body at C.
-  try {
-    const tools = JSON.parse(encodedBody).tools ?? [];
-    if (Array.isArray(tools)) return new Set(tools.filter(tool => tool?.type === 'function').map(tool => tool.function?.name ?? tool.name));
-  } catch { /* Diagnostics cannot change the disposition of the original request. */ }
+export function declaredFunctionNames(body, providerId) {
+  // Keep only names from the actual declarations after input fitting.
+  const tools = body.tools ?? [];
+  if (!Array.isArray(tools)) return;
+  const names = providerId === 'google'
+    ? tools.flatMap(group => Array.isArray(group?.functionDeclarations) ? group.functionDeclarations.map(fn => fn?.name) : [])
+    : providerId === 'anthropic'
+      ? tools.map(tool => tool?.name)
+      : tools.filter(tool => tool?.type === 'function').map(tool => tool.function?.name ?? tool.name);
+  return new Set(names.filter(name => typeof name === 'string'));
 }
 
 export function describeToolCallMismatch(candidate, declared) {

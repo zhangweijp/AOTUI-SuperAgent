@@ -7,7 +7,6 @@ import { appRequestViews, requestAppSchema } from './app-request-view.js';
 import { arithmeticSchema, calculate } from './arithmetic.js';
 import { knowledgeViews } from './knowledge-view.js';
 import { executeTextEdit } from './editable-text.js';
-import { skillView, type SkillActions, type SkillsPage } from './skill-view.js';
 import { cancelSchema, charterDecisionSchema, charterDraftSchema, charterReviewSchema, charterWithdrawSchema,
   createPrivateChannelSchema, createReminderSchema, createTaskSchema, editSchema, entityRef, entityRefs, holdSchema, homeSchemas, messagesSchema, reassignSchema, requirementsSchema,
   resolveReminderSchema, reviewSchema, sendSchema, submitKnowledgeSchema, submitSchema } from './schemas.js';
@@ -71,7 +70,7 @@ function observeTask(context: TaskContext): TaskObservation {
 export const READY_DELIVERIES_REF = 'ready_deliveries';
 
 export function officeViews(calendarEnabled: boolean, actions: Actions, knowledgeEnabled = false, channelsEnabled = false,
-  skillActions?: SkillActions, requestableAppIds: readonly string[] = [], editableTextEnabled = false) {
+  requestableAppIds: readonly string[] = [], editableTextEnabled = false) {
   const approvalsEnabled = requestableAppIds.length > 0;
   const schemas = homeSchemas(calendarEnabled, knowledgeEnabled, channelsEnabled, approvalsEnabled);
   const homeId = 'home';
@@ -93,7 +92,6 @@ export function officeViews(calendarEnabled: boolean, actions: Actions, knowledg
       ...(channelsEnabled ? ['- Use `create_private_channel` in Home and `set_subscription` in eligible conversation pages.'] : []),
       ...(calendarEnabled ? ['- Create and resolve reminders in Home.'] : []),
       ...(knowledgeEnabled ? ['- Submit knowledge in Home and open the Knowledge detail to read or review it.'] : []),
-      ...(skillActions ? ['- Open Skills with `browse_skills` in Home.'] : []),
       ...(approvalsEnabled ? ['- Use `request_app` in Home and open the request detail to review it.'] : []),
       'Close finished details through the Desktop page controls.',
     ].join('\n\n'),
@@ -107,7 +105,6 @@ export function officeViews(calendarEnabled: boolean, actions: Actions, knowledg
     department_followup: typeof followSchema;
     review_metrics: typeof metricsSchema;
     create_task: typeof createTaskSchema;
-    browse_skills?: { readonly type: 'object'; readonly properties: {}; readonly additionalProperties: false };
     create_private_channel?: typeof createPrivateChannelSchema;
     create_reminder?: typeof createReminderSchema;
     resolve_reminder?: typeof resolveReminderSchema;
@@ -156,11 +153,6 @@ export function officeViews(calendarEnabled: boolean, actions: Actions, knowledg
         description: 'Open an Office task, conversation, employee, department, or position using its complete EntityRef. A message opens its original conversation around that message.' + (knowledgeEnabled ? ' Open a Knowledge link to review or read it.' : ''),
         inputSchema: schemas.detail, execute: ({ input }) => actions.open(input.target),
       },
-      ...(skillActions && { browse_skills: {
-        description: 'List Skills available to your current position or trusted project.',
-        inputSchema: { type: 'object', properties: {}, additionalProperties: false } as const,
-        execute: () => skillActions.browse(),
-      } }),
       ...(channelsEnabled ? {
         create_private_channel: {
           description: 'Create an empty private channel for yourself and two to eight department supervisors. ' +
@@ -222,8 +214,8 @@ export function officeViews(calendarEnabled: boolean, actions: Actions, knowledg
       } }),
       create_task: {
         description: 'Create work with a self-contained brief containing the approved source identifiers and values needed for verification. ' +
-          'Chief: for major, multi-stage or explicitly requested reviews, create a personal plan=true and submit goals before execution. ' +
-          'Bind each execution root to approval {taskId,submissionId,goal} and scope {objects,start,endExclusive,timezone}. Resubmit changed goals with predecessor and affected_goals. ' +
+          'Chief: for major, multi-stage or requested reviews, create a personal plan with plan=true, self as assignee and the Owner origin_message. Omit scope and approval. ' +
+          'Open the plan and submit_work with scope inside each goal. After Owner approval, bind each execution root to approval {taskId,submissionId,goal} and scope. Resubmit changed goals with predecessor and affected_goals. ' +
           'Use origin_message for an Owner request or internal_only for company work. ' +
           'For a personal commitment, select your own employee reference and the original Owner request. For a child, select parent_task and an eligible assignee.',
         enabled: ({ context }) => context.canCreateTask, inputSchema: createTaskSchema,
@@ -336,7 +328,7 @@ export function officeViews(calendarEnabled: boolean, actions: Actions, knowledg
     onClose: { execute: ({ context }) => actions.close({ entity_type: 'task', id: context.taskId }) },
     tools: {
       submit_work: {
-        description: 'Send the completed result to the reviewer for this task. Office uses the requirement version shown on the selected page.',
+        description: 'Send the completed result to the reviewer for this task. For a plan, provide goals with key, result, acceptance and scope for each. Office uses the requirement version shown on the selected page.',
         enabled: ({ context }) => context.commands.includes('submit_work'), inputSchema: submitSchema,
         execute: ({ input, context }) => actions.execute({ kind: 'update_task', observed: observeTask(context), command: {
           kind: 'submit_work', ...(input.governance!==undefined && {governance:input.governance}), ...(input.goals && {goals:input.goals}), result: input.result, operationKey: input.operation_key,
@@ -430,12 +422,11 @@ export function officeViews(calendarEnabled: boolean, actions: Actions, knowledg
     write: (observed, command) => actions.execute({ kind: 'change_knowledge', observed, command }),
   }, editableTextEnabled) : undefined;
 
-  const Skills = skillActions ? skillView(skillActions) : undefined;
   const AppRequest = approvalsEnabled ? appRequestViews({
     close: id => actions.close({ entity_type: 'app_request', id }),
     execute: actions.execute,
   }) : undefined;
-  function render(snapshot: OfficeSnapshot, skillPage?: SkillsPage): ViewFrame[] {
+  function render(snapshot: OfficeSnapshot): ViewFrame[] {
     const home = snapshot.home;
     const frames: ViewFrame[] = [Root.frame(), Home.frame(({ ref }) => {
       const conversations = ref('conversations', home.conversations.items.map(item => item.ref), { schema: entityRefs });
@@ -742,9 +733,8 @@ export function officeViews(calendarEnabled: boolean, actions: Actions, knowledg
           context: { target:target as EntityRef, revision: 0, canEdit: false, canOpenDm: false } }));
       }
     }
-    if (Skills && skillPage) frames.push(Skills.frame(skillPage));
     return frames;
   }
   return { types: [Root, Home, Search, Organization, Task, Conversation, ...(Knowledge ? [Knowledge.type] : []),
-    ...(Skills ? [Skills.type] : []), ...(AppRequest ? [AppRequest.type] : [])], Home, Organization, Task, Conversation, Knowledge, AppRequest, render };
+    ...(AppRequest ? [AppRequest.type] : [])], Home, Organization, Task, Conversation, Knowledge, AppRequest, render };
 }

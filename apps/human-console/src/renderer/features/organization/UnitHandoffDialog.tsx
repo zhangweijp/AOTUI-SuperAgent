@@ -23,6 +23,7 @@ import {
   HANDOFF_REASON_MAX_BYTES,
   selectActiveUnitHandoff,
 } from './unit-handoff-plan';
+import { useTranslation } from '../../i18n/react';
 
 export interface UnitHandoffDialogProps {
   tenantId: string;
@@ -32,12 +33,6 @@ export interface UnitHandoffDialogProps {
   onApplied?: (handoff: UnitHandoff) => void;
   onClose: () => void;
 }
-
-const dutyLabels: Record<UnitHandoff['tasks'][number]['duty'], string> = {
-  outgoing: '原任交接说明',
-  incoming: '接任承接确认',
-  coordination: '协作方知悉',
-};
 
 type PendingHandoffOp =
   | { kind: 'initiate'; input: InitiateUnitHandoffInput }
@@ -52,6 +47,7 @@ export function UnitHandoffDialog({
   onApplied,
   onClose,
 }: UnitHandoffDialogProps) {
+  const { t } = useTranslation('organization');
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -95,22 +91,22 @@ export function UnitHandoffDialog({
       const signal = getTenantSignal();
       signal.throwIfAborted();
       if (useUiStore.getState().activeTenantId !== originalTenantId || tenantId !== originalTenantId) {
-        throw new Error('当前公司已切换，无法执行负责人交接。');
+        throw new Error(t('unitHandoff.companySwitched'));
       }
       if (op.kind === 'initiate') {
-        if (!client?.initiateUnitHandoff) throw new Error('当前后台不支持发起单元负责人交接。');
+        if (!client?.initiateUnitHandoff) throw new Error(t('unitHandoff.unsupportedInitiate'));
         const receipt = await client.initiateUnitHandoff(tenantId, op.input, { signal });
         if (!receipt?.handoffId || receipt.unitId !== op.input.unitId || receipt.state !== 'preparing') {
           throw new ApiClientError(502, {
             code: 'INTERNAL_ERROR',
-            message: '交接发起回执待核实，可按原参数重试。',
+            message: t('unitHandoff.initiateUnverified'),
             retryable: true,
           });
         }
         return { kind: op.kind, handoff: receipt };
       }
       if (op.kind === 'apply') {
-        if (!client?.applyUnitHandoff) throw new Error('当前后台不支持应用单元负责人交接。');
+        if (!client?.applyUnitHandoff) throw new Error(t('unitHandoff.unsupportedApply'));
         const receipt = await client.applyUnitHandoff(tenantId, op.handoffId, op.input, { signal });
         if (
           receipt?.handoffId !== op.handoffId ||
@@ -119,13 +115,13 @@ export function UnitHandoffDialog({
         ) {
           throw new ApiClientError(502, {
             code: 'INTERNAL_ERROR',
-            message: '交接应用回执待核实，可按原参数重试。',
+            message: t('unitHandoff.applyUnverified'),
             retryable: true,
           });
         }
         return { kind: op.kind, handoff: receipt };
       }
-      if (!client?.cancelUnitHandoff) throw new Error('当前后台不支持取消单元负责人交接。');
+      if (!client?.cancelUnitHandoff) throw new Error(t('unitHandoff.unsupportedCancel'));
       const receipt = await client.cancelUnitHandoff(tenantId, op.handoffId, op.input, { signal });
       if (
         receipt?.handoffId !== op.handoffId ||
@@ -134,7 +130,7 @@ export function UnitHandoffDialog({
       ) {
         throw new ApiClientError(502, {
           code: 'INTERNAL_ERROR',
-          message: '交接取消回执待核实，可按原参数重试。',
+          message: t('unitHandoff.cancelUnverified'),
           retryable: true,
         });
       }
@@ -306,10 +302,10 @@ export function UnitHandoffDialog({
         <header className="flex items-center justify-between gap-2">
           <div>
             <h2 id={titleId} className="font-display text-[17px] font-semibold">
-              {unit.parentId === null ? '公司组织' : unit.name} · 负责人交接
+              {t('unitHandoff.title', { name: unit.parentId === null ? t('common.companyRoot') : unit.name })}
             </h2>
             <p className="text-[12px] text-[var(--text-secondary)]">
-              现任负责人：{nameOf(unit.headEmployeeId)}（单元修订 {unit.revision}）
+              {t('unitHandoff.currentHead', { name: nameOf(unit.headEmployeeId), revision: unit.revision })}
             </p>
           </div>
           <GlassButton
@@ -318,38 +314,37 @@ export function UnitHandoffDialog({
             disabled={actionMutation.isPending}
             onClick={onClose}
           >
-            关闭
+            {t('common.close')}
           </GlassButton>
         </header>
 
         {!supported && (
           <p role="alert" className="text-sm">
-            当前后台不支持读取单元负责人交接状态。
+            {t('unitHandoff.unsupportedList')}
           </p>
         )}
 
         {supported && handoffsQuery.isPending && (
           <p role="status" className="text-sm">
-            正在读取单元交接进度…
+            {t('unitHandoff.loading')}
           </p>
         )}
 
         {supported && handoffsQuery.isError && (
           <p role="alert" className="text-sm">
-            无法读取交接列表。{' '}
+            {t('unitHandoff.loadError')}{' '}
             <GlassButton size="sm" variant="ghost" onClick={() => void handoffsQuery.refetch()}>
-              重试
+              {t('common.retry')}
             </GlassButton>
           </p>
         )}
 
         {actionMutation.isSuccess && (
           <p role="status" className="text-sm font-medium">
-            {actionMutation.data.kind === 'initiate' &&
-              '已发起负责人交接并分派交接确认任务，待必需任务验收后可正式应用交接。'}
+            {actionMutation.data.kind === 'initiate' && t('unitHandoff.initiated')}
             {actionMutation.data.kind === 'apply' &&
-              `已完成负责人交接：${nameOf(actionMutation.data.handoff.incomingEmployeeId)} 现为该单元负责人。`}
-            {actionMutation.data.kind === 'cancel' && '已取消本次进行中的负责人交接。'}
+              t('unitHandoff.applied', { name: nameOf(actionMutation.data.handoff.incomingEmployeeId) })}
+            {actionMutation.data.kind === 'cancel' && t('unitHandoff.cancelled')}
           </p>
         )}
 
@@ -357,10 +352,10 @@ export function UnitHandoffDialog({
           <div className="space-y-2">
             <p role="alert" className="whitespace-pre-wrap break-words text-sm">
               {retryOp
-                ? '操作结果待核实。原参数与 operationKey 已保留，请按原参数重试。'
+                ? t('unitHandoff.retryUnconfirmed')
                 : actionMutation.error instanceof Error
                   ? actionMutation.error.message
-                  : '负责人交接操作失败。'}
+                  : t('unitHandoff.failed')}
             </p>
             {retryOp && (
               <GlassButton
@@ -369,7 +364,7 @@ export function UnitHandoffDialog({
                 disabled={actionMutation.isPending}
                 onClick={() => actionMutation.mutate(retryOp)}
               >
-                按原参数重试
+                {t('common.retryOriginal')}
               </GlassButton>
             )}
           </div>
@@ -378,12 +373,11 @@ export function UnitHandoffDialog({
         {supported && handoffsQuery.isSuccess && completedHandoff && (
           <div className="space-y-3 text-sm">
             <p className="text-[var(--text-secondary)]">
-              原任「{nameOf(completedHandoff.outgoingEmployeeId)}」与新任「
-              {nameOf(completedHandoff.incomingEmployeeId)}」各自保留私有记忆，旧私聊与旧会话不移交。
+              {t('unitHandoff.completedMemory', { outgoing: nameOf(completedHandoff.outgoingEmployeeId), incoming: nameOf(completedHandoff.incomingEmployeeId) })}
             </p>
             <div className="flex justify-end">
               <GlassButton variant="prominent" onClick={onClose}>
-                完成
+                {t('common.done')}
               </GlassButton>
             </div>
           </div>
@@ -398,17 +392,17 @@ export function UnitHandoffDialog({
             }}
           >
             <p className="text-[12.5px] text-[var(--text-secondary)]">
-              发起交接后，系统会向原任、拟接任负责人及所选协作方下发内部交接任务。原任与接任的私有记忆及旧私聊不移交；任命生效时，待审批的个人应用申请会转由当前审批人继续处理，已批准记录保留。
+              {t('unitHandoff.initiateIntro')}
             </p>
 
             {!unit.active && (
               <p role="alert" className="text-sm">
-                当前单元已停用，不能发起新的负责人交接。
+                {t('unitHandoff.unitInactive')}
               </p>
             )}
 
             <label className="block space-y-1.5 text-sm">
-              <span>接任负责人</span>
+              <span>{t('unitHandoff.incomingHead')}</span>
               <select
                 className="apple-input block w-full px-3 py-2"
                 value={incomingEmployeeId}
@@ -420,10 +414,10 @@ export function UnitHandoffDialog({
                   setCoordinationIds(prev => prev.filter(id => id !== nextId));
                 }}
               >
-                <option value="">选择接任员工…</option>
+                <option value="">{t('unitHandoff.selectIncoming')}</option>
                 {incomingCandidates.map(emp => (
                   <option key={emp.employeeId} value={emp.employeeId}>
-                    {emp.displayName}（{unitNameMap.get(emp.unitId) ?? emp.unitName} · {emp.positionName}）
+                    {t('unitHandoff.incomingOption', { name: emp.displayName, unit: unitNameMap.get(emp.unitId) ?? emp.unitName, position: emp.positionName })}
                   </option>
                 ))}
               </select>
@@ -434,7 +428,7 @@ export function UnitHandoffDialog({
                 className="space-y-1.5 rounded-lg border border-current/15 p-3 text-sm"
                 disabled={actionMutation.isPending || Boolean(retryOp) || !unit.active}
               >
-                <legend className="px-1 text-[12.5px] font-medium">可选：同步通知协作方（各建知悉任务）</legend>
+                <legend className="px-1 text-[12.5px] font-medium">{t('unitHandoff.coordinationLegend')}</legend>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                   {coordinationCandidates.map(emp => {
                     const checked = coordinationIds.includes(emp.employeeId);
@@ -461,19 +455,19 @@ export function UnitHandoffDialog({
             )}
 
             <label className="block space-y-1.5 text-sm">
-              <span>交接说明（可选）</span>
+              <span>{t('unitHandoff.reasonLabel')}</span>
               <textarea
                 rows={3}
                 className="apple-input w-full resize-y px-3 py-2"
                 value={initiateReason}
                 disabled={actionMutation.isPending || Boolean(retryOp) || !unit.active}
-                placeholder="简要说明本次交接范围、背景或交接重点…"
+                placeholder={t('unitHandoff.reasonPlaceholder')}
                 onChange={event => setInitiateReason(event.currentTarget.value)}
               />
             </label>
             {!initiateReasonValid && (
               <p role="alert" className="text-[12px]">
-                说明最多 {HANDOFF_REASON_MAX_BYTES} 个 UTF-8 字节且不能包含空字符。
+                {t('unitHandoff.reasonInvalid', { max: HANDOFF_REASON_MAX_BYTES })}
               </p>
             )}
 
@@ -483,10 +477,10 @@ export function UnitHandoffDialog({
                 disabled={actionMutation.isPending}
                 onClick={onClose}
               >
-                关闭
+                {t('common.close')}
               </GlassButton>
               <GlassButton type="submit" variant="prominent" disabled={!canInitiate}>
-                {actionMutation.isPending ? '发起中…' : '发起负责人交接'}
+                {t(actionMutation.isPending ? 'unitHandoff.initiating' : 'unitHandoff.initiate')}
               </GlassButton>
             </div>
           </form>
@@ -497,7 +491,7 @@ export function UnitHandoffDialog({
             <section className="space-y-2 rounded-lg border border-current/15 p-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium">
-                  进行中的负责人交接（修订 {activeHandoff.revision}）
+                  {t('unitHandoff.inProgress', { revision: activeHandoff.revision })}
                 </p>
                 <GlassButton
                   size="sm"
@@ -505,18 +499,16 @@ export function UnitHandoffDialog({
                   disabled={handoffsQuery.isFetching || actionMutation.isPending}
                   onClick={() => void handoffsQuery.refetch()}
                 >
-                  刷新进度
+                  {t('unitHandoff.refreshProgress')}
                 </GlassButton>
               </div>
               <p className="text-[12.5px] text-[var(--text-secondary)]">
-                原任：{nameOf(activeHandoff.outgoingEmployeeId)} → 接任：
-                {nameOf(activeHandoff.incomingEmployeeId)} · 发起于{' '}
-                {formatUtcTime(activeHandoff.createdAt)}
+                {t('unitHandoff.partiesSummary', { outgoing: nameOf(activeHandoff.outgoingEmployeeId), incoming: nameOf(activeHandoff.incomingEmployeeId), time: formatUtcTime(activeHandoff.createdAt) })}
               </p>
 
               {activeHandoff.readiness.readyToApply ? (
                 <p role="status" className="text-[12.5px] font-medium">
-                  就绪检查通过：所有必需交接任务已完成验收，可以立即应用负责人交接。
+                  {t('unitHandoff.ready')}
                 </p>
               ) : (
                 <ul role="alert" className="list-disc space-y-1 pl-5 text-[12.5px]">
@@ -528,7 +520,7 @@ export function UnitHandoffDialog({
             </section>
 
             <section className="space-y-2">
-              <h3 className="text-sm font-semibold">交接协作任务</h3>
+              <h3 className="text-sm font-semibold">{t('unitHandoff.tasksHeading')}</h3>
               <ul className="apple-grouped-list-subtle divide-y divide-current/15 text-sm">
                 {activeHandoff.tasks.map(task => (
                   <li
@@ -537,12 +529,11 @@ export function UnitHandoffDialog({
                   >
                     <div className="min-w-0 space-y-0.5">
                       <p className="font-medium">
-                        {dutyLabels[task.duty]} · {task.required ? '必需' : '可选'} ·{' '}
+                        {t(`unitHandoff.duties.${task.duty}`)} · {t(task.required ? 'unitHandoff.required' : 'unitHandoff.optional')} ·{' '}
                         {formatTaskStatusLabel(task.status)}
                       </p>
                       <p className="text-[12px] text-[var(--text-secondary)]">
-                        办理人 {nameOf(task.assigneeId)} · 验收人 {nameOf(task.reviewerId)} ·
-                        任务修订 {task.revision}
+                        {t('unitHandoff.taskMeta', { assignee: nameOf(task.assigneeId), reviewer: nameOf(task.reviewerId), revision: task.revision })}
                       </p>
                     </div>
                     <GlassButton
@@ -550,7 +541,7 @@ export function UnitHandoffDialog({
                       variant="ghost"
                       onClick={() => openTaskInDrawer(task.taskId)}
                     >
-                      查看任务
+                      {t('common.viewTask')}
                     </GlassButton>
                   </li>
                 ))}
@@ -560,7 +551,7 @@ export function UnitHandoffDialog({
             {confirmCancel ? (
               <div className="space-y-2 rounded-lg border border-current/15 p-3 text-sm">
                 <label className="block space-y-1">
-                  <span>取消交接理由（可选）</span>
+                  <span>{t('unitHandoff.cancelReasonLabel')}</span>
                   <textarea
                     rows={2}
                     className="apple-input w-full resize-y px-3 py-2"
@@ -571,7 +562,7 @@ export function UnitHandoffDialog({
                 </label>
                 {!cancelReasonValid && (
                   <p role="alert" className="text-[12px]">
-                    说明最多 {HANDOFF_REASON_MAX_BYTES} 个 UTF-8 字节且不能包含空字符。
+                    {t('unitHandoff.reasonInvalid', { max: HANDOFF_REASON_MAX_BYTES })}
                   </p>
                 )}
                 <div className="flex justify-end gap-2">
@@ -581,7 +572,7 @@ export function UnitHandoffDialog({
                     disabled={actionMutation.isPending}
                     onClick={() => setConfirmCancel(false)}
                   >
-                    返回
+                    {t('common.back')}
                   </GlassButton>
                   <GlassButton
                     size="sm"
@@ -589,7 +580,7 @@ export function UnitHandoffDialog({
                     disabled={!canCancel}
                     onClick={handleCancel}
                   >
-                    {actionMutation.isPending ? '取消中…' : '确认取消本次交接'}
+                    {t(actionMutation.isPending ? 'unitHandoff.cancelling' : 'unitHandoff.confirmCancel')}
                   </GlassButton>
                 </div>
               </div>
@@ -600,7 +591,7 @@ export function UnitHandoffDialog({
                   disabled={actionMutation.isPending || Boolean(retryOp)}
                   onClick={() => setConfirmCancel(true)}
                 >
-                  取消本次交接
+                  {t('unitHandoff.cancelHandoff')}
                 </GlassButton>
                 <div className="flex gap-2">
                   <GlassButton
@@ -608,10 +599,10 @@ export function UnitHandoffDialog({
                     disabled={actionMutation.isPending}
                     onClick={onClose}
                   >
-                    关闭
+                    {t('common.close')}
                   </GlassButton>
                   <GlassButton variant="prominent" disabled={!canApply} onClick={handleApply}>
-                    {actionMutation.isPending ? '应用中…' : '应用负责人交接'}
+                    {t(actionMutation.isPending ? 'unitHandoff.applying' : 'unitHandoff.applyHandoff')}
                   </GlassButton>
                 </div>
               </div>
@@ -621,11 +612,11 @@ export function UnitHandoffDialog({
 
         {supported && handoffsQuery.isSuccess && recentHistory.length > 0 && (
           <section className="space-y-1.5 border-t border-current/15 pt-3 text-[12px] text-[var(--text-secondary)]">
-            <h3 className="font-semibold">近期交接记录</h3>
+            <h3 className="font-semibold">{t('unitHandoff.recentHistory')}</h3>
             <ul className="space-y-1">
               {recentHistory.map(row => (
                 <li key={row.handoffId}>
-                  {row.state === 'completed' ? '已完成' : '已取消'} ·{' '}
+                  {t(row.state === 'completed' ? 'unitHandoff.stateCompleted' : 'unitHandoff.stateCancelled')} ·{' '}
                   {nameOf(row.outgoingEmployeeId)} → {nameOf(row.incomingEmployeeId)} ·{' '}
                   {formatUtcTime(row.appliedAt ?? row.updatedAt)}
                 </li>

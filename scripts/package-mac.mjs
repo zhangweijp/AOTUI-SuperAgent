@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,7 +76,6 @@ try {
   rmSync(join(resources,'default_app.asar'),{force:true});
   for (const file of ['LICENSE','LICENSES.chromium.html']) copy(join(dist,file),join(resources,'licenses/electron',file));
   copy(join(root,'LICENSE'),join(resources,'licenses/AOTUI-SuperAgent/LICENSE'));
-  copy(join(frontend,'src/renderer/components/glass/vendor/liquid-glass/LICENSE'),join(resources,'licenses/liquid-glass/LICENSE'));
   copy(join(frontend,'src/renderer/features/onboarding/DeepSeek.LICENSE'),join(resources,'licenses/deepseek-harness/LICENSE'));
   copy(join(host,'src/model/pi-ai.LICENSE'),join(resources,'licenses/pi-ai/LICENSE'));
   for (const file of ['OFL.txt','PROVENANCE.md']) {
@@ -99,6 +98,10 @@ try {
   for(const [k,v] of Object.entries({CFBundleExecutable:name,CFBundleName:name, CFBundleDisplayName:name, CFBundleIdentifier:'dev.aotui.superagent',CFBundleShortVersionString:ui.version,CFBundleVersion:ui.version})) {
     run('/usr/libexec/PlistBuddy',['-c','Set :'+k+' '+v,plist]);
   }
+  try { run('/usr/libexec/PlistBuddy',['-c','Delete :CFBundleLocalizations',plist],{stdio:'ignore'}); } catch {}
+  run('/usr/libexec/PlistBuddy',['-c','Add :CFBundleLocalizations array',plist]);
+  run('/usr/libexec/PlistBuddy',['-c','Add :CFBundleLocalizations:0 string zh_CN',plist]);
+  run('/usr/libexec/PlistBuddy',['-c','Add :CFBundleLocalizations:1 string en',plist]);
   const verify=`import {createRequire} from 'node:module';
     import {AgentDriver} from '@aotui/agent-driver';
     import {SemanticAOTUIDrivenSource} from '@aotui/agent-driver-adapter';

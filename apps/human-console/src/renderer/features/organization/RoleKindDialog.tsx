@@ -5,6 +5,7 @@ import type { ChangePositionRoleKindInput, CreateRoleKindInput, OrganizationPosi
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import { useUiStore } from '../../stores/ui-preferences';
+import { useTranslation } from '../../i18n/react';
 
 const fieldStyle = 'apple-input block w-full px-3 py-2 text-sm';
 const dialogStyle = 'm-auto w-[min(540px,94vw)] max-h-[90vh] overflow-auto rounded-xl p-0 text-inherit backdrop:bg-black/35';
@@ -14,6 +15,7 @@ const validText = (text: string, limit: number) => Boolean(text.trim()) && !text
 export function RoleKindDialog({ tenantId, role, onClose }: {
   tenantId: string; role?: OrganizationRoleKind; onClose(): void;
 }) {
+  const { t } = useTranslation('organization');
   const { client, getTenantSignal } = useAppRuntime();
   const cache = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -35,12 +37,12 @@ export function RoleKindDialog({ tenantId, role, onClose }: {
     mutationFn: async (intent: Save) => {
       const signal = getTenantSignal();
       signal.throwIfAborted();
-      if (useUiStore.getState().activeTenantId !== originalTenantId || tenantId !== originalTenantId) throw new Error('当前公司已切换。');
+      if (useUiStore.getState().activeTenantId !== originalTenantId || tenantId !== originalTenantId) throw new Error(t('roleKind.companySwitched'));
       if ('roleKindId' in intent && client?.publishRoleKindVersion) {
         return client.publishRoleKindVersion(tenantId, intent.roleKindId, intent.input, { signal });
       }
       if (!('roleKindId' in intent) && client?.createRoleKind) return client.createRoleKind(tenantId, intent.input, { signal });
-      throw new Error('工作方式暂不可编辑。');
+      throw new Error(t('roleKind.notEditable'));
     },
     onSuccess: async () => {
       await cache.invalidateQueries({ queryKey: tenantQueryKey(tenantId, 'organization') });
@@ -70,24 +72,24 @@ export function RoleKindDialog({ tenantId, role, onClose }: {
       onCancel={event => { event.preventDefault(); if (!save.isPending) onClose(); }}>
       <GlassSurface variant="sheet" className="space-y-4 p-5">
         <h2 id={title} className="font-display text-base font-semibold">
-          {original ? `${original.name} · 工作方式第 ${original.currentVersion} 版` : '新建工作方式'}
+          {original ? t('roleKind.editTitle', { name: original.name, version: original.currentVersion }) : t('roleKind.createTitle')}
         </h2>
         <form className="space-y-3 text-sm" onSubmit={event => { event.preventDefault(); submit(); }}>
-          <label className="block space-y-1">名称
+          <label className="block space-y-1">{t('roleKind.name')}
             <input name="roleName" className={fieldStyle} value={name} disabled={disabled} onChange={event => setName(event.currentTarget.value)} />
           </label>
-          <label className="block space-y-1">角色指令
+          <label className="block space-y-1">{t('roleKind.instruction')}
             <textarea name="instruction" className={fieldStyle} rows={4} value={instruction} disabled={disabled} onChange={event => setInstruction(event.currentTarget.value)} />
           </label>
-          <label className="block space-y-1">工作循环
+          <label className="block space-y-1">{t('roleKind.workLoop')}
             <textarea name="workLoop" className={fieldStyle} rows={6} value={workLoop} disabled={disabled} onChange={event => setWorkLoop(event.currentTarget.value)} />
           </label>
-          {stale && !retry && <p role="alert">工作方式已更新。请重新打开查看当前版本。</p>}
-          {save.isError && <p role="alert">{retry ? '发布结果待核实。可以按原稿重试。' : save.error.message}</p>}
+          {stale && !retry && <p role="alert">{t('roleKind.stale')}</p>}
+          {save.isError && <p role="alert">{retry ? t('roleKind.publishUnconfirmed') : save.error.message}</p>}
           <div className="flex justify-end gap-2">
-            <GlassButton variant="ghost" disabled={save.isPending} onClick={onClose}>关闭</GlassButton>
+            <GlassButton variant="ghost" disabled={save.isPending} onClick={onClose}>{t('common.close')}</GlassButton>
             <GlassButton type="submit" variant="prominent" disabled={save.isPending || (!retry && (stale || !valid || !changed))}>
-              {save.isPending ? '发布中…' : retry ? '按原稿重试' : original ? '发布新版' : '创建'}
+              {save.isPending ? t('roleKind.publishing') : retry ? t('roleKind.retryDraft') : original ? t('roleKind.publishNew') : t('roleKind.create')}
             </GlassButton>
           </div>
         </form>
@@ -99,6 +101,7 @@ export function RoleKindDialog({ tenantId, role, onClose }: {
 export function ChangePositionRoleDialog({ tenantId, position, roles, onClose }: {
   tenantId: string; position: OrganizationPosition; roles: readonly OrganizationRoleKind[]; onClose(): void;
 }) {
+  const { t } = useTranslation('organization');
   const { client, getTenantSignal } = useAppRuntime();
   const cache = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -120,7 +123,7 @@ export function ChangePositionRoleDialog({ tenantId, position, roles, onClose }:
       const signal = getTenantSignal();
       signal.throwIfAborted();
       if (useUiStore.getState().activeTenantId !== originalTenantId || tenantId !== originalTenantId || !client?.changePositionRoleKind) {
-        throw new Error('当前岗位无法更新。');
+        throw new Error(t('roleKind.positionCannotUpdate'));
       }
       await client.changePositionRoleKind(tenantId, original.positionId, input, { signal });
     },
@@ -140,23 +143,23 @@ export function ChangePositionRoleDialog({ tenantId, position, roles, onClose }:
     <dialog ref={dialog} aria-labelledby={title} className={dialogStyle} style={{ background: 'var(--canvas-bg)' }}
       onCancel={event => { event.preventDefault(); if (!mutate.isPending) onClose(); }}>
       <GlassSurface variant="sheet" className="space-y-4 p-5">
-        <h2 id={title} className="font-display text-base font-semibold">{original.name} · 改选工作方式</h2>
+        <h2 id={title} className="font-display text-base font-semibold">{t('roleKind.changeTitle', { name: original.name })}</h2>
         <form className="space-y-3 text-sm" onSubmit={event => { event.preventDefault(); if (!mutate.isPending) submit(); }}>
-          <label className="block space-y-1">工作方式
+          <label className="block space-y-1">{t('roleKind.roleLabel')}
             <select name="roleKindId" className={fieldStyle} value={chosen} disabled={mutate.isPending || Boolean(retry) || stale}
               onChange={event => setChosen(event.currentTarget.value)}>
               {roles.filter(role => role.active).map(role => <option key={role.roleKindId} value={role.roleKindId}>
-                {role.name} · 第 {role.currentVersion} 版
+                {t('roleKind.optionLabel', { name: role.name, version: role.currentVersion })}
               </option>)}
             </select>
           </label>
           {current && <p className="whitespace-pre-wrap break-words">{current.instruction}</p>}
-          {stale && !retry && <p role="alert">岗位已更新。请重新打开查看当前版本。</p>}
-          {mutate.isError && <p role="alert">{retry ? '结果待核实。可以按原参数重试。' : mutate.error.message}</p>}
+          {stale && !retry && <p role="alert">{t('roleKind.positionStale')}</p>}
+          {mutate.isError && <p role="alert">{retry ? t('roleKind.resultUnconfirmed') : mutate.error.message}</p>}
           <div className="flex justify-end gap-2">
-            <GlassButton variant="ghost" disabled={mutate.isPending} onClick={onClose}>关闭</GlassButton>
+            <GlassButton variant="ghost" disabled={mutate.isPending} onClick={onClose}>{t('common.close')}</GlassButton>
             <GlassButton type="submit" variant="prominent" disabled={mutate.isPending || (!retry && (stale || !valid))}>
-              {retry ? '按原参数重试' : '确认改选'}
+              {retry ? t('common.retryOriginal') : t('roleKind.confirmChange')}
             </GlassButton>
           </div>
         </form>

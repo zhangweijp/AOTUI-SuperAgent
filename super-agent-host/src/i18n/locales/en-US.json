@@ -1,0 +1,159 @@
+{
+  "http": {
+    "expectedJson": "Expected a JSON request.",
+    "filesTooLarge": "Total attachment size cannot exceed 32 MB per message.",
+    "bodyTooLarge": "Request body is too large.",
+    "invalidFileMessage": "Invalid file message format.",
+    "invalidJson": "Invalid JSON.",
+    "missingOperationKey": "A bounded operationKey is required.",
+    "routeNotFound": "Route not found.",
+    "invalidPath": "Invalid request path.",
+    "invalidHost": "Invalid local endpoint.",
+    "untrustedOrigin": "Untrusted application origin.",
+    "sessionRequired": "Trusted desktop session required.",
+    "internalError": "Local service could not complete this request."
+  },
+  "catalog": {
+    "names": {
+      "moonshotai-cn": "Moonshot Kimi · China",
+      "moonshotai": "Moonshot AI · Global",
+      "minimax-cn": "MiniMax · China",
+      "minimax": "MiniMax · Global",
+      "zai-coding-cn": "Zhipu GLM Coding · China",
+      "zai": "Z.AI GLM Coding · Global",
+      "qwen-token-plan-individual-cn": "Qwen Token Plan · China Individual",
+      "qwen-token-plan-cn": "Qwen Token Plan · China Team",
+      "qwen-token-plan-individual": "Qwen Token Plan · Global Individual",
+      "qwen-token-plan": "Qwen Token Plan · Global Team",
+      "xiaomi": "Xiaomi MiMo",
+      "xiaomi-token-plan-cn": "Xiaomi MiMo Token Plan · China",
+      "xiaomi-token-plan-sgp": "Xiaomi MiMo Token Plan · Singapore",
+      "xiaomi-token-plan-ams": "Xiaomi MiMo Token Plan · Amsterdam",
+      "ant-ling": "Ant Ling",
+      "compatible": "Custom · OpenAI Compatible / Other"
+    },
+    "unavailable": {
+      "github-copilot": "Requires GitHub Copilot login and token exchange",
+      "openai-codex": "Requires ChatGPT login and Codex endpoint",
+      "radius": "Requires Pi Messages protocol",
+      "google-ai-ultra": "Requires Google login and Interactions protocol",
+      "typesafe": "Classification models only"
+    },
+    "notes": {
+      "azure": "Use your resource API key and enter the deployment name as Model ID.",
+      "amazon-bedrock": "Use a Bedrock API key and choose a model supporting Chat Completions in your region.",
+      "google-vertex": "Supports Express mode API keys and eligible Gemini models only.",
+      "mistral": "Uses the Chat Completions endpoint."
+    }
+  },
+  "companies": {
+    "unreadable": "Company profile temporarily unreadable",
+    "invalidStaffingRecord": "Invalid staffing record. Verify the original operation.",
+    "preservedRetry": "Original operation preserved. Verify the department, position, model, and app authorizations before resuming.",
+    "invalidInitialAllocation": "Invalid initial allocation in provisioning record. Verify the original operation.",
+    "continueAfterCheck": "Verify the original operation key to resume creating the company."
+  },
+  "service": {
+    "sourceUnavailable": "This data source is temporarily unavailable.",
+    "handoffUnsupported": "This Host cannot verify read-only handoffs.",
+    "handoffSelectExcerpt": "Select the current task and a verified handoff excerpt.",
+    "handoffEligibilityChanged": "Member, model, or handoff eligibility changed. Please reload.",
+    "handoffPreviewChanged": "Approved materials, target, or budget changed. Please preview again.",
+    "positionChanging": "This member's position is changing. Verify the current assignment first.",
+    "officeUnavailable": "Office data source is temporarily unavailable.",
+    "imSettingsUnavailable": "Messaging channel settings are temporarily unavailable. Check local storage.",
+    "tasksUnavailable": "Current task responsibilities are unavailable.",
+    "bindingMissing": "Member-to-Host identity binding is missing.",
+    "pairCodeOnlyDm": "Send pairing codes only in a direct message with the matching bot.",
+    "desktopOnlyMessage": "Send regular messages from the desktop app.",
+    "invalidFileMessage": "Invalid file message format.",
+    "noPairCodeInFeedback": "Do not include pairing codes in revision feedback.",
+    "modelSwitchUnsupported": "This Host does not support next-turn model switching.",
+    "checkModelVersions": "Verify the current member and both model profile revisions.",
+    "inactiveCannotStart": "Inactive members cannot be started or restarted."
+  },
+  "registry": {
+    "isolatedModel": "The new model is still isolated from prior data. Approve a safe input or restore the original profile.",
+    "profileInUse": "This profile is in use or reserved for session recovery and cannot be modified in place. Create a new profile instead.",
+    "profileLockedReasoning": "This profile has active requests or is locked for session recovery. Update reasoning effort later.",
+    "stateChanged": "Member control, session, or authorization changed. Confirm your model selection again.",
+    "profileChanged": "Model profile changed. Confirm your model selection again.",
+    "controlRevUpdated": "Member control revision updated. Please verify again.",
+    "positionUnconfirmed": "Cannot confirm current position; previous session cannot be reused.",
+    "positionMismatch": "Active position record mismatch.",
+    "cannotSwitchSession": "Cannot safely switch to an isolated session for the current position.",
+    "mustPauseBeforeInitial": "Pause the member and confirm prior resources are released before initial launch.",
+    "unsupportedReasoning": "This model does not support the selected reasoning effort.",
+    "cannotSwitchModel": "This member cannot switch models right now.",
+    "targetUnverified": "Target profile or credentials are unavailable. Check model settings.",
+    "originalUnsettled": "The original model still has unsettled or unverified work.",
+    "mustPauseBeforeCutover": "Pause the member and confirm resources and prior work have drained before starting cutover.",
+    "cannotVerifyOriginal": "Cannot verify a safe original model profile to restore.",
+    "cannotVerifyRestore": "Cannot confirm the original session and model can be safely restored.",
+    "restartingWaitClose": "Restarting; waiting for previous runtime to close",
+    "profileNotFound": "Model profile not found.",
+    "profileInUseDelete": "This model profile is in use by a SuperAgent or session history and cannot be deleted."
+  },
+  "scheduler": {
+    "targetChanged": "New model profile or credentials changed. Select a model again.",
+    "cannotVerifyTarget": "Cannot verify recipient or capacity; request not sent.",
+    "credentialChanged": "Target profile credentials changed. Select a model again.",
+    "cannotVerifyRequest": "Cannot verify complete business request; request not sent.",
+    "cannotContinueRequest": "Target model cannot continue the current request. Retry or choose a larger model."
+  },
+  "modelSwitch": {
+    "profileUnavailable": "Model profile is unavailable.",
+    "credentialUnavailable": "Target model credentials are unavailable.",
+    "proofChanged": "Target profile, credentials, or capacity changed. Select a model again.",
+    "incompatibleRequest": "Current request encoding, tools, or output limit is incompatible with the new model; not sent.",
+    "contextExceeded": "Request input upper bound is {{estimated}}, while only {{inputLimit}} fits after reserving {{maxOutputTokens}} output tokens. Choose a larger model or keep the current one."
+  },
+  "modelHandoff": {
+    "unverifiedLimits": "Could not verify target model context, encoding, or output limits; cannot send.",
+    "budgetExceeded": "Estimated input upper bound is {{estimated}}, while only {{inputLimit}} remains after output reserve. Shorten the excerpts and preview again.",
+    "invalidExcerpt": "Select a non-empty excerpt from the current brief (max 4,096 bytes).",
+    "excerptChanged": "Source text, version, or evidence scope changed. Select again."
+  },
+  "reasoning": {
+    "unsupported": "This endpoint does not support custom reasoning effort.",
+    "requireNonOff": "Declare at least one non-Off reasoning level.",
+    "unsupportedKey": "This protocol does not support the selected reasoning level or mapping.",
+    "missingWireValue": "Enter the request value for this reasoning level."
+  },
+  "attachments": {
+    "noChief": "No active lead is available to receive files.",
+    "invalidFile": "Select a valid file.",
+    "tooLong": "Combined filenames and message are too long. Send them separately."
+  },
+  "web": {
+    "invalid": "Check your web search settings and DeepSeek credentials.",
+    "revisionConflict": "Settings were updated. Reopen Search settings."
+  },
+  "im": {
+    "settingsChanged": "Settings changed. Refresh and try again.",
+    "invalidToken": "Enter the full token and ensure it contains no spaces.",
+    "webhookConfigured": "This bot has a Webhook configured. Remove it at the provider first.",
+    "pollingConflict": "Another process is polling this bot. Stop it first.",
+    "verifyFailed": "Could not verify the bot. Check token, permissions, and network.",
+    "invalidFeishuAppId": "Check the Feishu App ID.",
+    "missingFeishuSecret": "Enter the App Secret.",
+    "botAlreadyActive": "This bot is already enabled in another workspace. Disconnect it there first.",
+    "unlinkBeforeSwitch": "Unlink the account before switching apps.",
+    "partialUnreadable": "Some content could not be read. Send text or use the desktop app.",
+    "attachmentPermission": "Attachment could not be delivered. Check permissions or upload from desktop.",
+    "attachmentFailed": "Attachment could not be delivered. Upload from desktop.",
+    "emptyMessage": "No readable content received. Please send again.",
+    "channelReadFailed": "Could not load channel settings. Check local storage.",
+    "feishuUser": "[Feishu User]",
+    "feishuImage": "feishu-image.png",
+    "feishuFile": "feishu-file",
+    "defaultUser": "User",
+    "slackUser": "[User]",
+    "slackMention": "[Mention]",
+    "slackChannel": "[Channel]",
+    "slackImage": "Slack Image",
+    "slackFile": "Slack File",
+    "telegramImage": "telegram-image.jpg",
+    "telegramFile": "Telegram File"
+  }
+}

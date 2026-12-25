@@ -109,8 +109,11 @@ export const createTaskSchema = { type: 'object', properties: {
     'The root keeps any original delivery source; reading the original conversation still requires membership.' },
   origin_message: { ...entityRef, description: 'For a Chief root based on an Owner request, pass the exact Owner message reference (app_id.view_id.messages[index], never guess the index or default to latest) and include "assignee" and "origin_message" in refSlots. ' +
     'Copy every approved source ID and exact item-by-item facts needed into brief. This links formal delivery to the original conversation; reading it requires membership.' },
-  assigned_unit: entityRef, scope, approval,
-  plan:{type:'boolean',const:true}, predecessor:identifier, affected_goals:{type:'array',items:identifier},
+  assigned_unit: entityRef,
+  scope: { ...scope, description: 'Execution scope. Omit when plan=true. Each plan goal gets its own scope in submit_work.' },
+  approval: { ...approval, description: 'Reference to an approved execution goal. Omit when plan=true.' },
+  plan:{type:'boolean',const:true,description:'Chief only. Use your own assignee and the Owner origin_message. Omit scope and approval.'},
+  predecessor:identifier, affected_goals:{type:'array',items:identifier},
   internal_only: { type: 'boolean', const: true, description: 'Set true only for a Chief root initiated within the company with no originating Owner request.' },
   due_at: { type: 'string', maxLength: 30 }, operation_key: operationKey,
 }, required: ['title', 'assignee', 'brief', 'operation_key'], additionalProperties: false } as const;
@@ -120,7 +123,7 @@ export const editSchema = { type: 'object', properties: {
 }, required: ['old_text', 'new_text', 'operation_key'], additionalProperties: false } as const;
 
 export const submitSchema = { type: 'object', properties: { goals,
-  governance:{...markdown,description:'Organization design internal evaluation only. JSON {actionKind:"create_unit",parentUnitId,unitName,unitOverview,charterBody,headName,positionName,positionBrief,roleKindId,apps,skills} or {actionKind:"retire_unit",targetUnitId,placements:[{employeeId,revision,sourcePositionId,sourceRevision,targetPositionId,targetRevision,evidence}]}.'},
+  governance:{...markdown,description:'Organization design internal evaluation only. JSON {actionKind:"create_unit",parentUnitId,unitName,unitOverview,charterBody,headName,positionName,positionBrief,roleKindId,apps} or {actionKind:"retire_unit",targetUnitId,placements:[{employeeId,revision,sourcePositionId,sourceRevision,targetPositionId,targetRevision,evidence}]}.'},
   result: { ...markdown, description: `Write the complete work in concise Markdown within ${markdown.maxLength} UTF-8 bytes. ` +
     'Cite the source names or record identifiers alongside the findings they support.' },
   links: { ...evidence, description: 'Optional selections of accessible Office records. Cite sources supplied as text in the result.' },

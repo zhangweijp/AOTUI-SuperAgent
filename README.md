@@ -19,7 +19,9 @@ The first Office product is one All-in-One Agent-first App. Host owns generic Ag
 
 Requirements: Node.js 24.24.0 (Node 24 LTS), pnpm 10.15.1. Run corepack enable, then corepack prepare pnpm@10.15.1 --activate, then pnpm install and pnpm check.
 
-The workspace pins the five published AOTUI packages in the package manifests and `pnpm-lock.yaml`.
+The workspace pins the five published AOTUI packages in the package manifests and `pnpm-lock.yaml`. pnpm applies [the Agent Driver patch](super-agent-host/vendor/agent-driver-catalog.patch) for native model requests and catalog routing during installation.
+
+The console ships its wardrobe media and [WebGL compositor](apps/human-console/src/renderer/components/wardrobe/compositor/). The local `design/` workspace is only needed to regenerate artwork.
 
 ## Memory App
 

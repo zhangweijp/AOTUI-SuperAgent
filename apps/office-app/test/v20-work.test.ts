@@ -279,6 +279,30 @@ it('moves a daily review on appointment change and retains one result per compan
   });
 });
 
+it('distinguishes malformed personal plans from a missing Chief role and permits a corrected retry', () => {
+  withOffice(db => {
+    const chief = db.employee(tenant,'Johnny');
+    const originMessage = messageRef(db.write(() => request(db,'research')).messageId);
+    const plan = {title:'Research',brief:'Prepare scope',assignee:who('Johnny'),originMessage,
+      reviewKind:'plan' as const,operationKey:'prepare-research'};
+    for (const extra of [{scope:{objects:['market analysis','competitor analysis']}},
+      {approval:{taskId:'task',submissionId:'draft',goal:'analysis'}}]) {
+      expect(() => db.write(() => createTask(db,chief,{...plan,...extra}))).toThrowError(
+        expect.objectContaining({code:'INVALID_INPUT',message:expect.stringContaining('omit scope and approval')}));
+    }
+    expect(() => db.write(() => createTask(db,chief,{...plan,assignee:who('Tom')}))).toThrowError(
+      expect.objectContaining({code:'INVALID_INPUT',message:expect.stringContaining('own employee reference')}));
+    expect(() => db.write(() => createTask(db,db.employee(tenant,'Tom'),{
+      title:'Unauthorized',brief:'No authority',assignee:who('Tom'),reviewKind:'plan',
+      internalOnly:true,operationKey:'unauthorized',
+    }))).toThrowError(expect.objectContaining({code:'FORBIDDEN'}));
+    expect(db.all('SELECT task_id FROM tasks')).toHaveLength(0);
+    const draft=db.write(() => createTask(db,chief,plan));
+    expect(db.write(() => createTask(db,chief,plan))).toEqual(draft);
+    expect(db.all('SELECT review_kind,assignee_id FROM tasks')).toEqual([{review_kind:'plan',assignee_id:'Johnny'}]);
+  });
+});
+
 it('requires exact goal coverage and recovers only the missing execution after a lost wake', () => {
   withOffice(db => {
     const chief = db.employee(tenant,'Johnny'), tom = db.employee(tenant,'Tom');
@@ -351,7 +375,7 @@ it('binds formation to one exact proposal and reconciles publication, notice and
     const chief=db.employee(tenant,'Johnny'),sofia=db.employee(tenant,'Sofia'),principal=employeePrincipal('Johnny');
     const governance={actionKind:'create_unit',unitName:'Audit',unitOverview:'Check invoices',parentUnitId:tenant,
       charterBody:'Review receipts.',headName:'Ada',positionName:'Head',positionBrief:'Review receipts.',roleKindId:'router',
-      apps:['office'],skills:[]};
+      apps:['office']};
     const task=db.write(()=>createTask(db,chief,{operationKey:'evaluate',title:'Evaluate',brief:'Study',
       internalOnly:true,assignee:who('Sofia')}));
     const sub=db.write(()=>updateTask(db,sofia,task,{kind:'submit_work',operationKey:'propose',

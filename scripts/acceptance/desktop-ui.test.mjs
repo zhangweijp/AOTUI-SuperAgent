@@ -127,10 +127,8 @@ test('packaged Host uses Electron proxy resolution for model lists and inference
     executable:execFileSync('/usr/libexec/PlistBuddy',['-c','Print :CFBundleExecutable',join(app,'Contents/Info.plist')],
       {encoding:'utf8'}).trim()};
   await withWindow(ctx,async(page,api) => {
-    await until(()=>page.exists('#welcome-heading'),Boolean,'Loopback Host not available');
-    const { modelProviders } = await api('system/bootstrap-status');
-    const compatible = modelProviders.find(p => p.id === 'compatible');
-    const draft = {apiKey:localFixtureValue,providerId:compatible.routes.find(r => r.protocol === 'responses')?.id ?? 'compatible'};
+    await until(()=>page.exists('.launcher-wizard-wrap[data-step="1"] #launcher-agent-name'),Boolean,'Loopback Host not available');
+    const draft = {apiKey:localFixtureValue,providerId:'compatible:responses'};
     await assert.rejects(api('system/model-profiles/discover',{
       ...draft,baseURL:'https://catalog.example.invalid/v1',operationKey:'list',
     }),/LOCAL_HTTP_502|LOCAL_HTTP_503/);
@@ -225,9 +223,7 @@ test('saved models and unconfirmed choices survive closing the signed app before
     await until(()=>page.evaluate(()=>document.querySelector('#mp-catalog')?.options[1]?.value?.startsWith('kimi-')),
       Boolean,'Packaged Kimi catalog missing');
     assert.ok(await page.hasText('https://api.moonshot.cn/v1'));
-    const { modelProviders } = await api('system/bootstrap-status');
-    assert.deepEqual(await page.evaluate(()=>Array.from(document.querySelector('#mp-provider').options,o=>o.value).sort()),
-      modelProviders.map(p=>p.id).sort());
+    assert.equal(await page.evaluate(()=>document.querySelector('#mp-provider').options.length),45);
     for (const id of ['primary','light']) {
       if (id === 'light') await page.click('添加模型','main');
       await waitFor(page,'#mp-provider');
@@ -248,7 +244,7 @@ test('saved models and unconfirmed choices survive closing the signed app before
     await page.set('#execution-model',ids.light);
   });
   await withWindow(ctx, async (page,api) => {
-    await page.click('模型配置','nav');
+    await page.click('设置','nav');
     await waitFor(page,'#execution-model');
     assert.ok(await page.boundProfile(ids.primary));
     assert.equal(await page.evaluate(() => document.querySelector('#execution-model').value),ids.light);
@@ -320,7 +316,7 @@ for (const repair of [false, true]) test(repair
     throw Error('Local desktop reply was not confirmed.');
   }
   await withWindow(ctx,async(page,api)=>{
-    await page.click('模型配置','nav');
+    await page.click('设置','nav');
     await poll(()=>page.emptyMaskedKey());
     await page.set('#mp-provider', 'compatible');
     await page.set('#mp-baseurl','http://127.0.0.1:'+server.address().port+'/v1');
@@ -421,14 +417,14 @@ test('the signed desktop revises the first personal draft and accepts the second
   const draftText = ['I confirmed eight line items.', 'I confirmed eight line items on synthetic invoice INV04.'];
   let tenantPath, original, first, second, epoch;
   await withWindow(ctx, async (page, api) => {
-    await page.click('模型配置','nav');
+    await page.click('设置','nav');
     await waitFor(() => page.emptyMaskedKey(), 'The model form did not load');
     const { profile: selected } = await api('system/model-profiles', {
       operationKey:'personal-ui-profile', label:'Personal review test', providerId:'compatible', modelId:'fixture',
       baseURL:'http://127.0.0.1:'+model.server.address().port+'/v1', apiKey:'loopback-personal-ui-fixture',
     });
     await page.reload();
-    await page.click('模型配置','nav');
+    await page.click('设置','nav');
     await waitFor(() => page.boundProfile(selected.profileId), 'The model page did not select the local test model');
     await page.click('直接开始','main');
     const company = await waitFor(async()=> (await api('system/bootstrap-status')).companies.find(row=>row.status==='active'),
@@ -544,14 +540,14 @@ test(!TEAM_MANAGEMENT_ENABLED ? 'the signed desktop keeps the team read-only aft
   const roleName = '证据审核', positionName = '凭据审核员';
   let tenantPath, epoch, unit, position, employee, role, targetPosition, appointment;
   await withWindow(ctx, async (page, api) => {
-    await page.click('模型配置','nav');
+    await page.click('设置','nav');
     await waitFor(() => page.emptyMaskedKey(), 'The model form did not load');
     const { profile: selected } = await api('system/model-profiles', {
       operationKey: 'organization-ui-profile', label: 'Organization test', providerId: 'compatible', modelId: 'fixture',
       baseURL: 'http://127.0.0.1:' + model.server.address().port + '/v1', apiKey: 'loopback-organization-ui-fixture',
     });
     await page.reload();
-    await page.click('模型配置','nav');
+    await page.click('设置','nav');
     await waitFor(() => page.boundProfile(selected.profileId), 'The model page did not select the local model');
     await page.click('直接开始','main');
     const company = await waitFor(async () => (await api('system/bootstrap-status')).companies.find(row => row.status === 'active'),

@@ -1,0 +1,48 @@
+{
+  "actions": {
+    "cancel": "取消",
+    "confirm": "确认",
+    "save": "保存",
+    "saved": "已保存",
+    "saving": "保存中…",
+    "retry": "重试",
+    "close": "关闭",
+    "back": "返回",
+    "edit": "编辑",
+    "delete": "删除",
+    "remove": "移除",
+    "refresh": "刷新",
+    "reload": "重新加载",
+    "search": "搜索",
+    "loading": "加载中…",
+    "apply": "应用",
+    "copy": "复制",
+    "copied": "已复制",
+    "continue": "继续",
+    "done": "完成",
+    "expand": "展开",
+    "collapse": "收起"
+  },
+  "language": {
+    "label": "语言",
+    "description": "切换界面显示语言，选择后立即生效。",
+    "system": "跟随系统",
+    "select": "选择语言",
+    "switched": "已切换到{{name}}"
+  },
+  "theme": {
+    "label": "外观模式",
+    "light": "浅色",
+    "dark": "深色",
+    "system": "跟随系统",
+    "lightMode": "浅色模式",
+    "darkMode": "深色模式",
+    "toggleDescription": "当前为{{current}}，点击切换到{{next}}",
+    "switched": "已切换到{{label}}"
+  },
+  "fallback": {
+    "offlineBanner": "无法获取该域最新数据，界面保持诚实离线态。",
+    "lastSnapshot": "（最近已知快照 {{time}}）",
+    "none": "—"
+  }
+}

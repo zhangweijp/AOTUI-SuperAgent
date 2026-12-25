@@ -24,6 +24,8 @@ export type ApiErrorCode =
 export interface ApiErrorDetail {
   code: ApiErrorCode | (string & {});
   message: string;
+  messageKey?: string;
+  messageParams?: Record<string, string | number>;
   retryable?: boolean;
   details?: Record<string, unknown>;
 }
@@ -106,6 +108,8 @@ export interface AssociatedTaskRef {
 }
 
 export interface AgentActivitySummary {
+  queuedForWork?: boolean;
+  pendingRecoveryCount?: number;
   modelProfileId?: string;
   employeeId: string;
   agentId: string;
@@ -126,7 +130,16 @@ export interface AgentActivitySummary {
 // 1) 首启第一公里与建司引导（System-scoped）
 // ============================================================================
 
+export type ReasoningEffort = 'default' | 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export type ReasoningLevel = Exclude<ReasoningEffort,'default'>;
+export type ReasoningMap = Partial<Record<ReasoningLevel,string|null>>;
+
 export interface ModelProfileSummary {
+  reasoningEfforts?: ReasoningMap|false;
+  reasoningLevels?: ReasoningEffort[];
+  defaultEffort?: ReasoningEffort;
+  modelName?: string;
   profileId: string;
   configurationRevision?: number;
   label: string;
@@ -149,6 +162,8 @@ export interface CompanySummary {
 
 export type ModelProtocol = 'chat' | 'responses' | 'anthropic' | 'google';
 export interface ModelProviderRoute {
+  reasoningKeys?: ReasoningLevel[];
+  fixedReasoningValues?: boolean;
   id: string;
   protocol: ModelProtocol;
   url: string;
@@ -171,6 +186,32 @@ export interface CatalogModel {
   input: string[];
 }
 
+export interface LauncherModelBrief {
+  profileId: string;
+  providerId: string;
+  modelId: string;
+  label: string;
+}
+
+export interface LauncherChannelBrief {
+  platform: MessagePlatform;
+  bound: boolean;
+  connection: ChannelStatus['connection'];
+}
+
+export interface WorkspaceLauncherSummary {
+  chiefEmployeeId: string;
+  chiefAgentId: string;
+  chiefDisplayName: string;
+  chiefActivity: AgentActivitySummary;
+  chiefOperationalControl: GovernanceAgentHostState['operationalControl'];
+  executionModel: LauncherModelBrief | null;
+  planningModel: LauncherModelBrief | null;
+  activeTaskCount: number;
+  pendingReviewCount: number;
+  connectedChannels: LauncherChannelBrief[];
+}
+
 export interface BootstrapStatusResponse {
   hostOnline: boolean;
   hostVersion?: string;
@@ -180,16 +221,21 @@ export interface BootstrapStatusResponse {
   modelProviders?: ModelProvider[];
   supportsV20Organization?: true;
   modelProfiles: ModelProfileSummary[];
+  /** Current assignments keyed by profile ID. Older hosts omit the map. */
+  modelAssignments?: Record<string, { name: string; employeeCount: number }[]>;
   companies: CompanySummary[];
+  launcherSummaries?: Record<string, WorkspaceLauncherSummary>;
   asOf: IsoUtcString;
 }
 
-export interface DiscoverModelsInput {
+export type DiscoverModelsInput = {
   operationKey: string;
   providerId: string;
   baseURL: string;
-  apiKey: string;
-}
+} & (
+  | { apiKey: string; sourceProfileId?: never }
+  | { sourceProfileId: string; apiKey?: never }
+);
 
 export interface DiscoverModelsResponse {
   modelIds: string[];
@@ -197,6 +243,7 @@ export interface DiscoverModelsResponse {
 }
 
 export type UpsertModelProfileInput = {
+  reasoningEfforts?: ReasoningMap|false|null;
   operationKey: string;
   profileId?: string;
   label?: string;
@@ -206,9 +253,22 @@ export type UpsertModelProfileInput = {
   expectedRevision?: number;
   expectedLabel?: string;
 } & (
-  | { apiKey: string; keepCredential?: never }
-  | { keepCredential: true; apiKey?: never; profileId: string; expectedRevision: number; expectedLabel: string }
+  | { apiKey: string; keepCredential?: never; credentialSourceProfileId?: never }
+  | { keepCredential: true; apiKey?: never; credentialSourceProfileId?: never; profileId: string; expectedRevision: number; expectedLabel: string }
+  | { credentialSourceProfileId: string; apiKey?: never; keepCredential?: never }
 );
+
+export interface DeleteModelProfileInput {
+  operationKey: string;
+  profileId: string;
+}
+
+export interface DeleteModelProfileResponse {
+  deleted: true;
+  profileId: string;
+  hasValidModelProfile: boolean;
+  asOf: IsoUtcString;
+}
 
 export interface UpsertModelProfileResponse {
   profile: ModelProfileSummary;
@@ -407,7 +467,36 @@ export type ChiefMessageDispatchState =
   | 'handoff_completed'
   | 'unknown';
 
+export type MessagePlatform = 'feishu'|'slack'|'telegram';
+export interface ChannelStatus {
+  revision:number;
+  configured:boolean;
+  enabled:boolean;
+  bound:boolean;
+  connection:'off'|'connecting'|'online'|'reconnecting'|'error';
+  expires?:number;
+  requestedAt?:number;
+  failed:boolean;
+  uncertain?:boolean;
+  reviewKey?:string;
+  issue?:'auth'|'connection'|'account'|'webhook'|'conflict'|'permission';
+}
+export interface ChannelChange {
+  action:'save'|'pair'|'confirm'|'disable'|'unbind'|'retry'|'reconnect'|'retryUnknown'|'received';
+  revision:number;
+  appId?:string;
+  secret?:string;
+  appToken?:string;
+  botToken?:string;
+  reviewKey?:string;
+  requestedAt?:number;
+}
+export type FeishuStatus = ChannelStatus;
+export type FeishuChange = ChannelChange;
+
 export interface ChiefMessageItem {
+  channel?:MessagePlatform;
+  deliveryIssue?:'unknown'|'failed';
   messageId: string;
   conversationId: string;
   seq: number;
@@ -418,6 +507,7 @@ export interface ChiefMessageItem {
   };
   content: string;
   createdAt: IsoUtcString;
+  attachments?: {name: string; bytes: number}[];
   quotedContext?: ChiefQuotedContextSnapshot | null;
   linkedRootTasks: ChiefRootTaskAnchor[];
   deliveredForRootTaskId?: string | null;
@@ -441,6 +531,7 @@ export interface ChiefMessagesQuery {
 }
 
 export interface SendChiefMessageInput {
+  files?: File[];
   operationKey: string;
   content: string;
   quotedContext?: ChiefQuotedContextInput;
@@ -465,7 +556,11 @@ export interface AuditParticipant {
 
 export interface AuditConversationSummary {
   conversationId: string;
-  kind: 'dm';
+  kind: 'dm' | 'channel' | 'thread';
+  title?: string;
+  parentConversationId?: string;
+  parentMessageId?: string;
+  linkedTask?: { taskId: string; title: string };
   participants: AuditParticipant[];
   latestMessageSeq: number;
   latestMessagePreview: string | null;
@@ -829,7 +924,6 @@ export interface OrganizationPosition {
   brief: string;
   briefVersion: number;
   apps: string[];
-  skills: string[];
   active: boolean;
   revision: number;
 }
@@ -863,7 +957,7 @@ export type ChangePositionRoleKindResult = { positionId: string; roleKindId: str
 export type PublishPositionBriefResult = { positionId: string; briefVersion: number; revision: number };
 
 type StaffingIdentity = { operationKey: string; modelProfileId: string; profile?: string; personality?: string | null };
-type NewPositionFields = { positionName: string; positionBrief: string; roleKindId?: string; apps?: string[]; skills?: string[] };
+type NewPositionFields = { positionName: string; positionBrief: string; roleKindId?: string; apps?: string[] };
 export type CreateOrganizationUnitInput = StaffingIdentity & NewPositionFields & {
   parentUnitId?: string;
   name: string;
@@ -877,9 +971,7 @@ export type AddOrganizationEmployeeInput = StaffingIdentity & { name: string } &
 export type OrganizationStaffingReceipt = { unitId: string; positionId: string; employeeId: string; agentId: string };
 
 export type UpdatePositionAppsInput = RevisionedOrganizationInput & { apps: string[] };
-export type UpdatePositionSkillsInput = RevisionedOrganizationInput & { skills: string[] };
 export type UpdatePositionAppsResult = { positionId: string; unitId: string; apps: string[]; revision: number };
-export type UpdatePositionSkillsResult = { positionId: string; unitId: string; skills: string[]; revision: number };
 
 export type TransferEvidence =
   | { kind: 'bilateral'; sourceTaskId: string; expectedSourceTaskRevision: number; targetTaskId: string; expectedTargetTaskRevision: number }
@@ -1151,6 +1243,8 @@ export interface SetInitialEmployeeModelResult {
 }
 
 export interface EmployeeModelSwitch {
+  currentEffort?: ReasoningEffort;
+  targetEffort?: ReasoningEffort;
   controlRevision: number;
   switchRevision: number;
   currentProfileId: string;
@@ -1161,6 +1255,7 @@ export interface EmployeeModelSwitch {
 }
 
 export interface RequestModelSwitchInput extends SetInitialEmployeeModelInput {
+  reasoningEffort?: ReasoningEffort;
   expectedSwitchRevision: number;
   currentProfileId: string;
   currentProfileRevision: number;
@@ -1293,11 +1388,15 @@ export interface GovernanceAgentHostState {
   activity: AgentActivitySummary;
   operationalControl: {
     paused: boolean;
+    /** Only present when the host supports independent stop/start alongside pause/resume. */
+    stopped?: boolean;
     pauseReason?: string | null;
     controlRevision: number;
     recoveryBlocked: boolean;
     recoveryBlockReason?: string | null;
     revocationConverging: boolean;
+    restarting?: boolean;
+    pendingRecoveryCount?: number;
     modelCutoverPending?: true;
   };
   appGrants: AgentAppGrantStatus[];
@@ -1316,14 +1415,45 @@ export interface GovernanceHostSnapshot {
     maxWorkers: number;
     activeWorkers: number;
     hotIdleWorkers: number;
+    overCapacity?: boolean;
   } | null;
   agents: GovernanceAgentHostState[];
   asOf: IsoUtcString;
 }
 
+export interface RuntimeSettingBounds {
+  min: number;
+  max: number;
+  default: number;
+}
+
+export interface RuntimeSettingsSnapshot {
+  revision: number;
+  maxConcurrentRuns: number;
+  maxWorkers: number;
+  idleTimeoutSeconds: number;
+  limits: {
+    maxConcurrentRuns: RuntimeSettingBounds;
+    maxWorkers: RuntimeSettingBounds;
+    idleTimeoutSeconds: RuntimeSettingBounds;
+  };
+  capacity: NonNullable<GovernanceHostSnapshot['capacity']>;
+}
+
+export interface SaveRuntimeSettingsInput {
+  operationKey?: string;
+  expectedRevision: number;
+  maxConcurrentRuns: number;
+  maxWorkers: number;
+  idleTimeoutSeconds: number;
+}
+
 export type HostControlActionType =
+  | 'start'
+  | 'stop'
   | 'pause'
   | 'resume'
+  | 'restart'
   | 'retry_close'
   | 'revoke_app_grant'
   | 'restore_app_grant'
@@ -1431,6 +1561,84 @@ export interface WatchdogReportsResponse {
 // 8) SSE 失效流（X10）
 // ============================================================================
 
+export type AgentActivityEntryKind = 'tool_call' | 'agent_message';
+
+export type AgentToolCallStatus =
+  | 'intended'
+  | 'armed'
+  | 'succeeded'
+  | 'failed'
+  | 'unknown'
+  | 'not_dispatched'
+  | 'interrupted_before_arm';
+
+export interface AgentToolCallActivityItem {
+  id: string;
+  kind: 'tool_call';
+  requestId: string;
+  operationId: string;
+  toolCallId: string;
+  toolName: string;
+  installationId: string | null;
+  status: AgentToolCallStatus;
+  argsPreview: string | null;
+  resultPreview: string | null;
+  errorCode: string | null;
+  truncated: boolean;
+  redacted: boolean;
+  createdAt: IsoUtcString;
+  updatedAt: IsoUtcString;
+}
+
+export interface AgentMessageActivityItem {
+  id: string;
+  kind: 'agent_message';
+  requestId: string;
+  finishReason: 'stop' | 'tool-calls' | null;
+  status: 'accepted' | 'interrupted';
+  modelProfileId: string;
+  modelLabel: string | null;
+  text: string | null;
+  truncated: boolean;
+  redacted: boolean;
+  createdAt: IsoUtcString;
+}
+
+export type AgentActivityEntry = AgentToolCallActivityItem | AgentMessageActivityItem;
+
+export interface EmployeeActivitiesQuery {
+  cursor?: string;
+  limit?: number;
+}
+
+export interface EmployeeActivitiesResponse {
+  employeeId: string;
+  agentId: string;
+  items: AgentActivityEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  asOf: IsoUtcString;
+}
+
+export interface EmployeeReminderItem {
+  reminderId: string;
+  status: 'scheduled' | 'due' | 'acknowledged' | 'cancelled';
+  revision: number;
+  triggerAt: IsoUtcString | null;
+  note: string | null;
+  isDailyReview?: boolean;
+  linkedTaskId: string | null;
+  linkedTaskTitle: string | null;
+}
+
+export interface EmployeeScheduleResponse {
+  employeeId: string;
+  calendarEnabled: boolean;
+  reminders: EmployeeReminderItem[];
+  taskDeadlines: UpcomingDueItem[];
+  asOf: IsoUtcString;
+}
+
 export type TenantInvalidationResource =
   | 'overview'
   | 'chief_messages'
@@ -1438,7 +1646,8 @@ export type TenantInvalidationResource =
   | 'tasks'
   | 'organization'
   | 'governance_host'
-  | 'governance_watchdog';
+  | 'governance_watchdog'
+  | 'agent_activities';
 
 export interface TenantInvalidationEvent {
   tenantId: string;
@@ -1467,6 +1676,14 @@ export interface TenantEventSubscription {
 export interface HumanApiClient {
   readonly mode: 'local-api' | 'fixture';
 
+  getChannel?(tenant:string,platform:MessagePlatform):Promise<ChannelStatus>;
+  changeChannel?(tenant:string,platform:MessagePlatform,input:ChannelChange):Promise<ChannelStatus & {code?:string}>;
+  getFeishu?(tenant:string):Promise<FeishuStatus>;
+  changeFeishu?(tenant:string,input:FeishuChange):Promise<FeishuStatus & {code?:string}>;
+  getWebSettings?(): Promise<WebSettings>;
+  updateWebSettings?(input: WebInput): Promise<WebSettings>;
+  getRuntimeSettings?(): Promise<RuntimeSettingsSnapshot>;
+  saveRuntimeSettings?(input: SaveRuntimeSettingsInput): Promise<RuntimeSettingsSnapshot>;
   getBootstrapStatus(opts?: RequestOptions): Promise<BootstrapStatusResponse>;
   getCatalogModels(routeId: string, opts?: RequestOptions): Promise<{models: CatalogModel[]}>;
   discoverModels(input: DiscoverModelsInput, opts?: RequestOptions): Promise<DiscoverModelsResponse>;
@@ -1474,6 +1691,10 @@ export interface HumanApiClient {
     input: UpsertModelProfileInput,
     opts?: RequestOptions,
   ): Promise<UpsertModelProfileResponse>;
+  deleteModelProfile?(
+    input: DeleteModelProfileInput,
+    opts?: RequestOptions,
+  ): Promise<DeleteModelProfileResponse>;
   createCompany(
     input: CreateCompanyInput,
     opts?: RequestOptions,
@@ -1598,7 +1819,6 @@ export interface HumanApiClient {
   changePositionRoleKind?(tenantId: string, positionId: string, input: ChangePositionRoleKindInput, opts?: RequestOptions): Promise<ChangePositionRoleKindResult>;
   publishPositionBrief?(tenantId: string, positionId: string, input: PublishPositionBriefInput, opts?: RequestOptions): Promise<PublishPositionBriefResult>;
   updatePositionApps?(tenantId: string, positionId: string, input: UpdatePositionAppsInput, opts?: RequestOptions): Promise<UpdatePositionAppsResult>;
-  updatePositionSkills?(tenantId: string, positionId: string, input: UpdatePositionSkillsInput, opts?: RequestOptions): Promise<UpdatePositionSkillsResult>;
   transferEmployeePosition?(tenantId: string, employeeId: string, input: TransferEmployeePositionInput, opts?: RequestOptions): Promise<TransferEmployeePositionResult>;
   listUnitHandoffs?(tenantId: string, unitId?: string, opts?: RequestOptions): Promise<UnitHandoff[]>;
   readUnitHandoff?(tenantId: string, handoffId: string, opts?: RequestOptions): Promise<UnitHandoff>;
@@ -1641,6 +1861,17 @@ export interface HumanApiClient {
     employeeId: string,
     opts?: RequestOptions,
   ): Promise<EmployeeInspectorResponse>;
+  listEmployeeActivities(
+    tenantId: string,
+    employeeId: string,
+    query?: EmployeeActivitiesQuery,
+    opts?: RequestOptions,
+  ): Promise<EmployeeActivitiesResponse>;
+  getEmployeeSchedule(
+    tenantId: string,
+    employeeId: string,
+    opts?: RequestOptions,
+  ): Promise<EmployeeScheduleResponse>;
   editPositionBrief?(
     tenantId: string,
     employeeId: string,
@@ -1718,3 +1949,6 @@ export interface HumanApiClient {
     opts?: RequestOptions,
   ): TenantEventSubscription;
 }
+
+export type WebInput = {revision:number;search:'off'|'auto'|'messages'|'api';fetch:'off'|'http'|'api';credential:string;denied:string[];apiKey?:string};
+export type WebSettings = WebInput & {autoProfile?:string;autoAmbiguous?:boolean;ready:boolean;profiles:{id:string;label:string}[];employees:{agentId:string;name:string;tenantId:string}[]};

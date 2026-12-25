@@ -1,11 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { GlassButton, GlassSurface } from '../../components/glass';
+import { CatWardrobe } from '../../components/pixel-cat/CatWardrobe';
+import { normalizeCatRecipe, randomizeCatRecipe } from '../../components/pixel-cat/deterministic';
 import type { AddOrganizationEmployeeInput, CreateOrganizationUnitInput, ModelProfileSummary,
   OrganizationPosition, OrganizationRoleKind, OrganizationStaffingReceipt } from '../../contracts/api';
+import type { CatAvatarRecipe } from '../../contracts/cat-avatar';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
+import { useCatAvatarStore } from '../../stores/avatar-store';
 import { useUiStore } from '../../stores/ui-preferences';
+import { useTranslation } from '../../i18n/react';
 
 export type OrganizationStaffingTarget =
   | { kind: 'unit'; parentUnitId?: string; parentName?: string }
@@ -46,6 +51,7 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
   onClose(): void;
   onStaffed?(receipt: OrganizationStaffingReceipt): void;
 }) {
+  const { t } = useTranslation('organization');
   const { client, getTenantSignal } = useAppRuntime();
   const cache = useQueryClient();
   const title = useId();
@@ -54,7 +60,11 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
   const [originalKey] = useState(key);
   const availableModels = modelProfiles.filter(model => model.status === 'valid');
   const availablePositions = target.kind === 'employee' ? positions.filter(row => row.active && row.unitId === target.unitId) : [];
+  const staffRole = target.kind === 'unit' ? 'department_router' : 'executor';
   const [pending, setPending] = useState(() => loadDraft(key, target));
+  const [catRecipe, setCatRecipe] = useState<CatAvatarRecipe>(() =>
+    randomizeCatRecipe(undefined, staffRole),
+  );
   const [newPosition, setNewPosition] = useState(true);
   const [name, setName] = useState('');
   const [unitName, setUnitName] = useState('');
@@ -65,7 +75,6 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
   const [roleKindId, setRoleKindId] = useState('');
   const [modelProfileId, setModelProfileId] = useState(defaultProfileId ?? (availableModels.length === 1 ? availableModels[0].profileId : ''));
   const [memory, setMemory] = useState(false);
-  const [skillText, setSkillText] = useState('');
   const [storageError, setStorageError] = useState(false);
   useEffect(() => {
     const element = dialog.current;
@@ -78,30 +87,44 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
     mutationFn: async (intent: StaffingIntent) => {
       const signal = getTenantSignal();
       signal.throwIfAborted();
-      if (useUiStore.getState().activeTenantId !== tenantId || key !== originalKey) throw new Error('当前组织目标已切换。');
+      if (useUiStore.getState().activeTenantId !== tenantId || key !== originalKey) throw new Error(t('v20.targetSwitched'));
       if (intent.kind === 'unit' && client?.createOrganizationUnit) return client.createOrganizationUnit(tenantId, intent.input, { signal });
       if (intent.kind === 'employee' && client?.addOrganizationEmployee) return client.addOrganizationEmployee(tenantId, intent.input, { signal });
-      throw new Error('当前公司暂不能增员。');
+      throw new Error(t('v20.cannotStaffNow'));
     },
     onError: (failure, intent) => {
       if (failure instanceof ApiClientError && failure.status === 400 &&
           loadDraft(originalKey, target)?.input.operationKey === intent.input.operationKey) {
-        try { localStorage.removeItem(key); } catch { return; }
+        try {
+          localStorage.removeItem(key);
+          localStorage.removeItem(`human-console:v1:pending-v20-staffing-avatar:${intent.input.operationKey}`);
+        } catch { return; }
         setPending(undefined);
       }
     },
-    onSuccess: async receipt => {
-      try { localStorage.removeItem(key); } catch { /* Original-key replay can confirm this completed receipt. */ }
+    onSuccess: async (receipt, intent) => {
+      let chosen = catRecipe;
+      try {
+        localStorage.removeItem(key);
+        const avKey = `human-console:v1:pending-v20-staffing-avatar:${intent.input.operationKey}`;
+        const raw = localStorage.getItem(avKey);
+        localStorage.removeItem(avKey);
+        if (raw) chosen = normalizeCatRecipe(JSON.parse(raw)) ?? catRecipe;
+      } catch { /* Original-key replay can confirm this completed receipt. */ }
+      if (receipt.employeeId) {
+        useCatAvatarStore.getState().setRecipe(
+          { tenantId, role: staffRole, employeeId: receipt.employeeId },
+          chosen,
+        );
+      }
       await cache.invalidateQueries({ queryKey: tenantQueryKey(tenantId, 'organization') });
       onStaffed?.(receipt);
       onClose();
     },
   });
 
-  const skills = [...new Set(skillText.split('\n').map(value => value.trim()).filter(Boolean))];
-  const validSkills = skills.every(skill => validText(skill, 120) && !/[\x00-\x1f\x7f]/.test(skill));
   const modelAvailable = availableModels.some(model => model.profileId === modelProfileId);
-  const equipmentValid = validText(positionName, 200) && validText(positionBrief, 8192) && validSkills &&
+  const equipmentValid = validText(positionName, 200) && validText(positionBrief, 8192) &&
     (!roleKindId || roles.some(role => role.active && role.roleKindId === roleKindId));
   const valid = validText(name, 200) && modelAvailable && (target.kind === 'unit' ?
     validText(unitName, 240) && validText(charterBody, 16384) && equipmentValid :
@@ -116,7 +139,7 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
     if (!valid) return;
     const person = { operationKey: createOperationKey(), modelProfileId };
     const equipment = { positionName: positionName.trim(), positionBrief: positionBrief.trim(), ...(roleKindId && { roleKindId }),
-      apps: memory ? ['office', 'memory'] : ['office'], skills };
+      apps: memory ? ['office', 'memory'] : ['office'] };
     const intent: StaffingIntent = target.kind === 'unit' ?
       { kind: 'unit', input: { ...person, ...equipment, name: unitName.trim(), charterBody: charterBody.trim(), headName: name.trim(),
         ...(target.parentUnitId && { parentUnitId: target.parentUnitId }) } } :
@@ -129,6 +152,14 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
       setStorageError(true);
       return;
     }
+    try {
+      localStorage.setItem(
+        `human-console:v1:pending-v20-staffing-avatar:${intent.input.operationKey}`,
+        JSON.stringify(catRecipe),
+      );
+    } catch {
+      // Optional avatar preference does not block durable staffing intent
+    }
     setPending(intent);
     add.mutate(intent);
   }
@@ -139,72 +170,75 @@ export function OrganizationStaffingDialog({ tenantId, chiefCoverage, target, po
       style={{ background: 'var(--canvas-bg)' }} onCancel={event => { event.preventDefault(); if (!add.isPending) onClose(); }}>
       <GlassSurface variant="sheet" className="space-y-4 p-5">
         <h2 id={title} className="font-display text-base font-semibold">
-          {target.kind === 'unit' ? '新建部门' : '新增员工'}{companyLocation && ` · ${companyLocation}`}
+          {t(target.kind === 'unit' ? 'v20.staffingDialogUnit' : 'v20.staffingDialogEmployee')}{companyLocation && ` · ${companyLocation}`}
         </h2>
-        {target.kind === 'unit' && <p className="text-xs">由你本人直接设立，独立于内部提案。现有指定部门名单保持不变。
-          {chiefCoverage === undefined ? '当前后台未提供自主增员能力。' : chiefCoverage
-            ? '发布并接单后，Chief 可在原额度内为新部门增员。' : '现有授权不覆盖新部门增员。'}</p>}
+        {target.kind === 'unit' && <p className="text-xs">{t('v20.directUnitHint')}
+          {chiefCoverage === undefined ? t('v20.chiefCoverageUnknown') : chiefCoverage
+            ? t('v20.chiefCoverageEnabled') : t('v20.chiefCoverageDisabled')}</p>}
         <form className="space-y-3 text-sm" onSubmit={event => { event.preventDefault(); submit(); }}>
-          {pending ? <p>待确认的原操作 · {pending.input.name}</p> : <>
+          {pending ? <p>{t('v20.pendingOriginal', { name: pending.input.name })}</p> : <>
+            <CatWardrobe
+              variant="inline"
+              value={catRecipe}
+              onChange={setCatRecipe}
+              role={staffRole}
+            />
             {target.kind === 'unit' && <>
-              <label className="block space-y-1">部门名称
+              <label className="block space-y-1">{t('v20.unitName')}
                 <input name="unitName" className={fieldStyle} value={unitName} onChange={event => setUnitName(event.currentTarget.value)} />
               </label>
-              <label className="block space-y-1">部门权责
+              <label className="block space-y-1">{t('v20.charterBody')}
                 <textarea name="charterBody" className={fieldStyle} rows={3} value={charterBody} onChange={event => setCharterBody(event.currentTarget.value)} />
               </label>
             </>}
-            <label className="block space-y-1">{target.kind === 'unit' ? '首任负责人姓名' : '员工姓名'}
+            <label className="block space-y-1">{t(target.kind === 'unit' ? 'v20.firstHeadName' : 'v20.employeeName')}
               <input name="employeeName" className={fieldStyle} value={name} onChange={event => setName(event.currentTarget.value)} />
             </label>
-            <label className="block space-y-1">模型
+            <label className="block space-y-1">{t('v20.model')}
               <select className={fieldStyle} value={modelProfileId} onChange={event => setModelProfileId(event.currentTarget.value)}>
-                <option value="">选择模型配置</option>
-                {modelProfileId && !modelAvailable && <option disabled value={modelProfileId}>原模型不可用，请重新选择</option>}
+                <option value="">{t('v20.selectModel')}</option>
+                {modelProfileId && !modelAvailable && <option disabled value={modelProfileId}>{t('v20.modelUnavailable')}</option>}
                 {availableModels.map(model => <option value={model.profileId} key={model.profileId}>{model.label}</option>)}
               </select>
             </label>
-            {target.kind === 'employee' && <label className="block space-y-1">任职方式
+            {target.kind === 'employee' && <label className="block space-y-1">{t('v20.assignmentMode')}
               <select name="staffingMode" className={fieldStyle} value={newPosition ? 'new' : 'existing'} onChange={event => setNewPosition(event.currentTarget.value === 'new')}>
-                <option value="new">新建岗位</option>
-                <option value="existing" disabled={!availablePositions.length}>使用已有岗位</option>
+                <option value="new">{t('v20.newPosition')}</option>
+                <option value="existing" disabled={!availablePositions.length}>{t('v20.existingPosition')}</option>
               </select>
             </label>}
             {target.kind === 'unit' || newPosition ? <>
-              <label className="block space-y-1">岗位名称
+              <label className="block space-y-1">{t('v20.positionName')}
                 <input name="positionName" className={fieldStyle} value={positionName} onChange={event => setPositionName(event.currentTarget.value)} />
               </label>
-              <label className="block space-y-1">岗位说明
+              <label className="block space-y-1">{t('v20.positionBrief')}
                 <textarea name="positionBrief" className={fieldStyle} rows={3} value={positionBrief} onChange={event => setPositionBrief(event.currentTarget.value)} />
               </label>
-              <label className="block space-y-1">工作方式
+              <label className="block space-y-1">{t('v20.roleKind')}
                 <select className={fieldStyle} value={roleKindId} onChange={event => setRoleKindId(event.currentTarget.value)}>
-                  <option value="">使用默认方式</option>
+                  <option value="">{t('v20.defaultRoleKind')}</option>
                   {roles.filter(role => role.active).map(role => <option value={role.roleKindId} key={role.roleKindId}>{role.name}</option>)}
                 </select>
               </label>
               <fieldset className="space-y-1">
-                <legend>岗位应用</legend>
-                <p>Office（必需）</p>
+                <legend>{t('v20.positionAppsLegend')}</legend>
+                <p>{t('common.officeRequired')}</p>
                 <label className="flex items-center gap-2"><input type="checkbox" checked={memory}
                   onChange={event => setMemory(event.currentTarget.checked)} /> Memory</label>
               </fieldset>
-              <label className="block space-y-1">技能包 ID，每行一个
-                <textarea className={fieldStyle} rows={2} value={skillText} onChange={event => setSkillText(event.currentTarget.value)} />
-              </label>
-            </> : <label className="block space-y-1">已有岗位
+            </> : <label className="block space-y-1">{t('v20.existingPosition')}
               <select name="positionId" className={fieldStyle} value={positionId} onChange={event => setPositionId(event.currentTarget.value)}>
-                <option value="">选择岗位</option>
+                <option value="">{t('v20.selectPosition')}</option>
                 {availablePositions.map(row => <option value={row.positionId} key={row.positionId}>{row.name}</option>)}
               </select>
             </label>}
           </>}
-          {storageError && <p role="alert">暂时无法保留原操作。请重试。</p>}
+          {storageError && <p role="alert">{t('v20.storageError')}</p>}
           {add.isError && <p role="alert">{add.error.message}</p>}
           <div className="flex justify-end gap-2">
-            <GlassButton variant="ghost" disabled={add.isPending} onClick={onClose}>关闭</GlassButton>
+            <GlassButton variant="ghost" disabled={add.isPending} onClick={onClose}>{t('common.close')}</GlassButton>
             <GlassButton type="submit" variant="prominent" disabled={add.isPending || key !== originalKey || (!pending && !valid)}>
-              {add.isPending ? '提交中…' : pending ? '按原参数重试' : '确认'}
+              {add.isPending ? t('common.submitting') : pending ? t('common.retryOriginal') : t('common.confirm')}
             </GlassButton>
           </div>
         </form>

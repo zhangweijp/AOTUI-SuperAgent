@@ -16,9 +16,12 @@ import type {
 } from '../../contracts/api';
 import { formatFullUtcTime, formatUtcTime } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
+import { Trans, useTranslation } from '../../i18n/react';
+import { formatApiError } from '../../i18n/errors';
 import { createOperationKey } from '../../services/local-api-client';
 import { useUiStore } from '../../stores/ui-preferences';
 import { GlassButton, GlassSurface } from '../../components/glass';
+import { CatAvatar } from '../../components/pixel-cat/CatAvatar';
 import {
   DeliveryStageBadge,
   FailClosedBanner,
@@ -38,6 +41,7 @@ export const TaskDetailDrawer: React.FC<{
   taskId: string | null;
   onClose: () => void;
 }> = ({ tenantId, taskId, onClose }) => {
+  const { t } = useTranslation('tasks');
   const { client, getTenantSignal } = useAppRuntime();
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
   const dismissButton = useRef<HTMLButtonElement>(null);
@@ -67,8 +71,8 @@ export const TaskDetailDrawer: React.FC<{
       role="dialog"
       data-task-id={taskId}
       aria-modal="false"
-      aria-label="任务证据链详情"
-      className="task-evidence-drawer fixed z-30"
+      aria-label={t('drawer.ariaLabel')}
+      className="task-evidence-drawer fixed z-50"
     >
       <GlassSurface variant="sheet" className="flex h-full w-full flex-col overflow-hidden">
         <header
@@ -77,7 +81,7 @@ export const TaskDetailDrawer: React.FC<{
         >
           <div className="min-w-0">
             <h2 className="font-display text-[16px] font-semibold tracking-[-0.02em] leading-snug">
-              {detailQuery.data?.task.title ?? '加载任务详情…'}
+              {detailQuery.data?.task.title ?? t('drawer.loading')}
             </h2>
             {detailQuery.data && (
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -96,13 +100,13 @@ export const TaskDetailDrawer: React.FC<{
                   className="font-mono text-[11px] tabular-nums"
                   style={{ color: 'var(--text-tertiary)' }}
                 >
-                  rev {detailQuery.data.task.revision} · req v{detailQuery.data.task.currentReqVersion}
+                  <span className="select-text break-all">{detailQuery.data.task.taskId}</span> · rev {detailQuery.data.task.revision} · req v{detailQuery.data.task.currentReqVersion}
                 </span>
               </div>
             )}
             {detailQuery.data?.task.held === true && (
               <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                只暂缓此任务的提交、审核和新派工，其他工作与沟通不受影响。
+                {t('drawer.heldHint')}
               </p>
             )}
           </div>
@@ -113,8 +117,8 @@ export const TaskDetailDrawer: React.FC<{
               size="icon"
               pill={false}
               onClick={onClose}
-              aria-label="关闭任务抽屉"
-              title="关闭"
+              aria-label={t('drawer.closeAria')}
+              title={t('drawer.closeTitle')}
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </GlassButton>
@@ -127,10 +131,10 @@ export const TaskDetailDrawer: React.FC<{
         >
           {detailQuery.isError && (
             <FailClosedBanner
-              title="无法读取任务详情"
+              title={t('drawer.loadError')}
               error={{
                 code: 'HOST_UNAVAILABLE',
-                message: detailQuery.error instanceof Error ? detailQuery.error.message : '读取失败',
+                message: detailQuery.error instanceof Error ? detailQuery.error.message : t('drawer.readFailed'),
               }}
               onRetry={() => void detailQuery.refetch()}
             />
@@ -145,15 +149,37 @@ export const TaskDetailDrawer: React.FC<{
               >
                 <div className="px-4 py-3" style={{ borderColor: 'var(--canvas-hairline)' }}>
                   <span className="text-[11.5px]" style={{ color: 'var(--text-tertiary)' }}>
-                    执行负责人
+                    {t('drawer.assigneeLabel')}
                   </span>
-                  <div className="mt-0.5 font-semibold">{detailQuery.data.task.assignee.displayName}</div>
+                  <div className="mt-1 flex items-center gap-2 font-semibold">
+                    {detailQuery.data.task.assignee.kind === 'agent' && (
+                      <CatAvatar
+                        tenantId={tenantId}
+                        role={detailQuery.data.task.assignee.role}
+                        employeeId={detailQuery.data.task.assignee.employeeId}
+                        mode="icon"
+                        size={22}
+                      />
+                    )}
+                    <span className="truncate">{detailQuery.data.task.assignee.displayName}</span>
+                  </div>
                 </div>
                 <div className="px-4 py-3" style={{ borderColor: 'var(--canvas-hairline)' }}>
                   <span className="text-[11.5px]" style={{ color: 'var(--text-tertiary)' }}>
-                    验收审核人
+                    {t('drawer.reviewerLabel')}
                   </span>
-                  <div className="mt-0.5 font-semibold">{detailQuery.data.task.reviewer.displayName}</div>
+                  <div className="mt-1 flex items-center gap-2 font-semibold">
+                    {detailQuery.data.task.reviewer.kind === 'agent' && (
+                      <CatAvatar
+                        tenantId={tenantId}
+                        role={detailQuery.data.task.reviewer.role}
+                        employeeId={detailQuery.data.task.reviewer.employeeId}
+                        mode="icon"
+                        size={22}
+                      />
+                    )}
+                    <span className="truncate">{detailQuery.data.task.reviewer.displayName}</span>
+                  </div>
                 </div>
                 {detailQuery.data.parentSummary && (
                   <div
@@ -161,7 +187,7 @@ export const TaskDetailDrawer: React.FC<{
                     style={{ borderColor: 'var(--canvas-hairline)' }}
                   >
                     <span className="text-[11.5px]" style={{ color: 'var(--text-tertiary)' }}>
-                      所属根任务：
+                      {t('drawer.parentLabel')}
                     </span>
                     <button
                       type="button"
@@ -179,7 +205,7 @@ export const TaskDetailDrawer: React.FC<{
               {detailQuery.data.children.length > 0 && (
                 <section>
                   <h3 className="mb-2 text-[13px] font-semibold">
-                    子任务（{detailQuery.data.children.length}）
+                    {t('drawer.childrenTitle', { count: detailQuery.data.children.length })}
                   </h3>
                   <div className="apple-grouped-list divide-y" style={{ borderColor: 'var(--canvas-hairline)' }}>
                     {detailQuery.data.children.map((ch) => (
@@ -192,6 +218,15 @@ export const TaskDetailDrawer: React.FC<{
                       >
                         <span className="truncate font-medium">{ch.title}</span>
                         <div className="flex items-center gap-2 shrink-0">
+                          {ch.assignee.kind === 'agent' && (
+                            <CatAvatar
+                              tenantId={tenantId}
+                              role={ch.assignee.role}
+                              employeeId={ch.assignee.employeeId}
+                              mode="icon"
+                              size={20}
+                            />
+                          )}
                           <span style={{ color: 'var(--text-tertiary)' }}>{ch.assignee.displayName}</span>
                           <TaskStatusBadge status={ch.status} held={ch.held} cleanupStatus={ch.cancellationCleanupStatus} />
                           <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--text-tertiary)' }} aria-hidden="true" />
@@ -213,7 +248,7 @@ export const TaskDetailDrawer: React.FC<{
               {/* Versioned Requirements */}
               <section>
                 <h3 className="mb-2 text-[13px] font-semibold">
-                  需求版本（{detailQuery.data.requirements.length}）
+                  {t('drawer.requirementsTitle', { count: detailQuery.data.requirements.length })}
                 </h3>
                 <div className="space-y-2.5">
                   {detailQuery.data.requirements.map((req) => (
@@ -236,11 +271,11 @@ export const TaskDetailDrawer: React.FC<{
               {/* Immutable Submissions */}
               <section>
                 <h3 className="mb-2 text-[13px] font-semibold">
-                  成果提交（{detailQuery.data.submissions.length}）
+                  {t('drawer.submissionsTitle', { count: detailQuery.data.submissions.length })}
                 </h3>
                 {detailQuery.data.submissions.length === 0 ? (
                   <p className="text-[12.5px]" style={{ color: 'var(--text-tertiary)' }}>
-                    尚无成果提交。
+                    {t('drawer.noSubmissions')}
                   </p>
                 ) : (
                   <div className="space-y-2.5">
@@ -255,13 +290,13 @@ export const TaskDetailDrawer: React.FC<{
                             style={{ color: 'var(--text-secondary)' }}
                           >
                             <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                            提交 v{sub.subVersion}（要求 v{sub.reqVersion}）· {sub.submitter.displayName}
+                            {t('drawer.submissionMeta', { sub: sub.subVersion, req: sub.reqVersion, name: sub.submitter.displayName })}
                           </span>
                           <span>{formatUtcTime(sub.createdAt)}</span>
                         </div>
                         {sub.resultMarkdown !== null ? (
                           <SafeMarkdown content={sub.resultMarkdown} />
-                        ) : <p>稿件在原私聊中送审。</p>}
+                        ) : <p>{t('drawer.draftInChat')}</p>}
                         {sub.approvedUnit && <DepartmentExecution key={sub.submissionId} tenantId={tenantId} name={sub.approvedUnit}
                           approval={{ taskId, submissionId: sub.submissionId, reqVersion: sub.reqVersion }} />}
                         {detailQuery.data?.humanReview && detailQuery.data.task.latestSubmissionId === sub.submissionId && (
@@ -301,7 +336,7 @@ export const TaskDetailDrawer: React.FC<{
               {/* Reviews & Changes */}
               {detailQuery.data.reviewsAndChanges.length > 0 && (
                 <section>
-                  <h3 className="mb-2 text-[13px] font-semibold">审核与变更轨迹</h3>
+                  <h3 className="mb-2 text-[13px] font-semibold">{t('drawer.reviewsTitle')}</h3>
                   <div className="apple-grouped-list divide-y" style={{ borderColor: 'var(--canvas-hairline)' }}>
                     {detailQuery.data.reviewsAndChanges.map((rec) => (
                       <div
@@ -312,13 +347,13 @@ export const TaskDetailDrawer: React.FC<{
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium">
                             {rec.actor.displayName} ·{' '}
-                            {rec.kind === 'accept'
-                              ? '验收通过'
+                            {t(rec.kind === 'accept'
+                              ? 'drawer.reviewAccept'
                               : rec.kind === 'revise'
-                                ? '退回修订'
+                                ? 'drawer.reviewRevise'
                                 : rec.kind === 'reassign'
-                                  ? '改派责任人'
-                                  : '更新需求'}
+                                  ? 'drawer.reviewReassign'
+                                  : 'drawer.reviewUpdate')}
                           </span>
                           <span
                             className="font-mono text-[11px] tabular-nums"
@@ -346,6 +381,7 @@ export const TaskDetailDrawer: React.FC<{
 };
 
 function PersonalTaskCancellation({ tenantId, detail }: { tenantId: string; detail: TaskDetailResponse }) {
+  const { t } = useTranslation('tasks');
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
@@ -362,31 +398,28 @@ function PersonalTaskCancellation({ tenantId, detail }: { tenantId: string; deta
   });
   return (
     <details className="rounded-lg border border-[var(--canvas-hairline)] px-3 py-2 text-[12.5px]">
-      <summary className="cursor-pointer">取消亲办任务</summary>
+      <summary className="cursor-pointer">{t('drawer.cancelPersonal')}</summary>
       <form className="space-y-2 pt-2" onSubmit={(event) => { event.preventDefault(); cancel.mutate(); }}>
         <label className="block">
-          取消原因
+          {t('drawer.cancelReason')}
           <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={2} maxLength={8192}
             className="mt-1 block w-full rounded-lg border border-[var(--canvas-hairline)] bg-transparent p-2" />
         </label>
-        <p>取消后保留交付和审核记录，外部影响待核查。</p>
+        <p>{t('drawer.cancelHint')}</p>
         <GlassButton type="submit" size="sm" variant="glass" disabled={!client || !reason.trim() || cancel.isPending}>
-          确认取消
+          {t('drawer.confirmCancel')}
         </GlassButton>
-        {cancel.isError && <p role="alert">{cancel.error.message}</p>}
+        {cancel.isError && <p role="alert">{formatApiError(cancel.error)}</p>}
       </form>
     </details>
   );
 }
 
-// ============================================================================
-// A03 §4 取消清理兜底控制面板
-// ============================================================================
-
 const CleanupFallbackPanel: React.FC<{
   tenantId: string;
   detail: TaskDetailResponse;
 }> = ({ tenantId, detail }) => {
+  const { t } = useTranslation('tasks');
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
   const rec = detail.cancellationRecord!;
@@ -410,7 +443,7 @@ const CleanupFallbackPanel: React.FC<{
 
   const verifyMutation = useMutation({
     mutationFn: () => {
-      if (!client || !verifyEffect) throw new Error('必须明确选择外部效果核查结论。');
+      if (!client || !verifyEffect) throw new Error(t('drawer.verifyRequired'));
       return client.recordHumanVerification(
         tenantId,
         taskId,
@@ -427,18 +460,15 @@ const CleanupFallbackPanel: React.FC<{
       setVerifyEffect('');
       setVerifyConclusion('');
       setMode('none');
-      setFeedback({
-        tone: 'ok',
-        text: '已登记人工核查依据（核查记录不自动结清，仍需独立确认者提交确认）。',
-      });
+      setFeedback({ tone: 'ok', text: t('drawer.verifySuccess') });
       refreshTask();
     },
-    onError: (e) => setFeedback({ tone: 'err', text: e instanceof Error ? e.message : '录入失败' }),
+    onError: (e) => setFeedback({ tone: 'err', text: formatApiError(e, 'codes.INTERNAL_ERROR') }),
   });
 
   const confirmMutation = useMutation({
     mutationFn: () => {
-      if (!client || !confirmEffect) throw new Error('必须明确选择外部效果结论。');
+      if (!client || !confirmEffect) throw new Error(t('drawer.confirmRequired'));
       const latestVerificationId = rec.humanVerifications.at(-1)?.verificationRecordId;
       const latestReportId = [...rec.entries].reverse().find((e) => e.phase === 'assignee_report')?.entryId;
       return client.submitAuthorizedCleanupAction(
@@ -460,15 +490,15 @@ const CleanupFallbackPanel: React.FC<{
       setConfirmEffect('');
       setConfirmReason('');
       setMode('none');
-      setFeedback({ tone: 'ok', text: '已提交独立核查确认。' });
+      setFeedback({ tone: 'ok', text: t('drawer.confirmSuccess') });
       refreshTask();
     },
-    onError: (e) => setFeedback({ tone: 'err', text: e instanceof Error ? e.message : '提交确认失败' }),
+    onError: (e) => setFeedback({ tone: 'err', text: formatApiError(e, 'codes.INTERNAL_ERROR') }),
   });
 
   const grantMutation = useMutation({
     mutationFn: () => {
-      if (!client) throw new Error('后台未连接');
+      if (!client) throw new Error(t('drawer.backendDisconnected'));
       return client.grantCleanupRole(
         tenantId,
         taskId,
@@ -487,15 +517,15 @@ const CleanupFallbackPanel: React.FC<{
       setGrantReason('');
       setGrantEvidence('');
       setMode('none');
-      setFeedback({ tone: 'ok', text: '已追加 cleanup-only 替代授权记录。' });
+      setFeedback({ tone: 'ok', text: t('drawer.grantSuccess') });
       refreshTask();
     },
-    onError: (e) => setFeedback({ tone: 'err', text: e instanceof Error ? e.message : '授权失败' }),
+    onError: (e) => setFeedback({ tone: 'err', text: formatApiError(e, 'codes.INTERNAL_ERROR') }),
   });
 
   const revokeMutation = useMutation({
     mutationFn: (grantId: string) => {
-      if (!client) throw new Error('后台未连接');
+      if (!client) throw new Error(t('drawer.backendDisconnected'));
       return client.revokeCleanupRole(
         tenantId,
         taskId,
@@ -503,16 +533,16 @@ const CleanupFallbackPanel: React.FC<{
         {
           operationKey: createOperationKey(),
           expectedTaskRevision,
-          reason: '管理员显式撤销该清理替代授权',
+          reason: t('drawer.revokeReason'),
         },
         { signal: getTenantSignal() },
       );
     },
     onSuccess: () => {
-      setFeedback({ tone: 'ok', text: '已撤销替代授权并推进任务版本。' });
+      setFeedback({ tone: 'ok', text: t('drawer.revokeSuccess') });
       refreshTask();
     },
-    onError: (e) => setFeedback({ tone: 'err', text: e instanceof Error ? e.message : '撤销失败' }),
+    onError: (e) => setFeedback({ tone: 'err', text: formatApiError(e, 'codes.INTERNAL_ERROR') }),
   });
 
   return (
@@ -529,16 +559,24 @@ const CleanupFallbackPanel: React.FC<{
           style={{ color: 'var(--state-warning)' }}
         >
           <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-          取消清理与人工核查（rev {expectedTaskRevision}）
+          {t('drawer.cleanupTitle', { rev: expectedTaskRevision })}
         </div>
         <span className="text-[11.5px] font-medium">
-          {rec.ownCleanupConfirmed ? '自身已确认' : '待结算'}
+          {t(rec.ownCleanupConfirmed ? 'drawer.ownConfirmed' : 'drawer.pendingSettle')}
         </span>
       </div>
 
       <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--text-primary)' }}>
-        原因：{rec.reason}。报告主体：<strong>{rec.effectiveReportActor?.displayName ?? '未指定'}</strong>
-        ；确认主体：<strong>{rec.effectiveConfirmActor?.displayName ?? '未指定'}</strong>。
+        <Trans
+          ns="tasks"
+          i18nKey="drawer.cleanupSummary"
+          values={{
+            reason: rec.reason,
+            report: rec.effectiveReportActor?.displayName ?? t('drawer.unassigned'),
+            confirm: rec.effectiveConfirmActor?.displayName ?? t('drawer.unassigned'),
+          }}
+          components={{ strong: <strong /> }}
+        />
       </p>
 
       {rec.humanActionEligibility.separationConstraintNote && (
@@ -549,7 +587,7 @@ const CleanupFallbackPanel: React.FC<{
 
       {rec.humanVerifications.length > 0 && (
         <div className="space-y-1.5">
-          <div className="text-[11.5px] font-semibold">已登记的人工核查依据</div>
+          <div className="text-[11.5px] font-semibold">{t('drawer.verificationsTitle')}</div>
           {rec.humanVerifications.map((hv) => (
             <div
               key={hv.verificationRecordId}
@@ -557,7 +595,7 @@ const CleanupFallbackPanel: React.FC<{
               style={{ backgroundColor: 'var(--canvas-surface-elevated)' }}
             >
               <div className="flex items-center justify-between">
-                <span className="font-medium">外部效果：{hv.externalEffects}</span>
+                <span className="font-medium">{t('drawer.externalEffects', { value: hv.externalEffects })}</span>
                 <span className="text-[11px] tabular-nums" style={{ color: 'var(--text-tertiary)' }}>
                   {formatFullUtcTime(hv.createdAt)}
                 </span>
@@ -572,7 +610,7 @@ const CleanupFallbackPanel: React.FC<{
 
       {rec.activeGrants.filter((g) => g.active).length > 0 && (
         <div className="space-y-1.5">
-          <div className="text-[11.5px] font-semibold">生效中的替代授权</div>
+          <div className="text-[11.5px] font-semibold">{t('drawer.activeGrantsTitle')}</div>
           {rec.activeGrants
             .filter((g) => g.active)
             .map((g) => (
@@ -582,7 +620,7 @@ const CleanupFallbackPanel: React.FC<{
                 style={{ backgroundColor: 'var(--canvas-surface-elevated)' }}
               >
                 <span>
-                  {g.role} → {g.substituteActor.displayName ?? g.substituteActor.kind}（{g.reason}）
+                  {g.role} → {g.substituteActor.displayName ?? g.substituteActor.kind} ({g.reason})
                 </span>
                 <button
                   type="button"
@@ -590,7 +628,7 @@ const CleanupFallbackPanel: React.FC<{
                   className="text-[11.5px] font-medium hover:underline cursor-pointer"
                   style={{ color: 'var(--state-danger)' }}
                 >
-                  撤销
+                  {t('drawer.revoke')}
                 </button>
               </div>
             ))}
@@ -606,7 +644,7 @@ const CleanupFallbackPanel: React.FC<{
               onClick={() => setMode(mode === 'verify' ? 'none' : 'verify')}
             >
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              登记核查依据
+              {t('drawer.recordVerification')}
             </GlassButton>
           )}
           {rec.humanActionEligibility.canSubmitCleanupAction.includes('reviewer_confirmation') && (
@@ -616,7 +654,7 @@ const CleanupFallbackPanel: React.FC<{
               onClick={() => setMode(mode === 'confirm' ? 'none' : 'confirm')}
             >
               <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              提交独立确认
+              {t('drawer.submitConfirm')}
             </GlassButton>
           )}
           {(rec.humanActionEligibility.canGrantReport || rec.humanActionEligibility.canGrantConfirm) && (
@@ -626,7 +664,7 @@ const CleanupFallbackPanel: React.FC<{
               onClick={() => setMode(mode === 'grant' ? 'none' : 'grant')}
             >
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-              授予替代职责
+              {t('drawer.grantRole')}
             </GlassButton>
           )}
         </div>
@@ -650,14 +688,14 @@ const CleanupFallbackPanel: React.FC<{
           }}
           className="apple-grouped-list-subtle space-y-2.5 p-3"
         >
-          <div className="text-[12px] font-semibold">登记人工核查依据（不自动结清）</div>
+          <div className="text-[12px] font-semibold">{t('drawer.verifyFormTitle')}</div>
           <ExternalEffectsSelector value={verifyEffect} onChange={setVerifyEffect} name="verify-fx" />
           <textarea
             rows={2}
             required
             value={verifyConclusion}
             onChange={(e) => setVerifyConclusion(e.target.value)}
-            placeholder="写明核查渠道、流水号或外部回执结论…"
+            placeholder={t('drawer.verifyPlaceholder')}
             className="apple-input w-full px-2.5 py-1.5 text-[12.5px]"
           />
           <GlassButton
@@ -666,7 +704,7 @@ const CleanupFallbackPanel: React.FC<{
             size="sm"
             disabled={!verifyEffect || !verifyConclusion.trim() || verifyMutation.isPending}
           >
-            {verifyMutation.isPending ? '保存中…' : '保存核查依据'}
+            {t(verifyMutation.isPending ? 'drawer.saving' : 'drawer.saveVerification')}
           </GlassButton>
         </form>
       )}
@@ -679,14 +717,14 @@ const CleanupFallbackPanel: React.FC<{
           }}
           className="apple-grouped-list-subtle space-y-2.5 p-3"
         >
-          <div className="text-[12px] font-semibold">提交独立清理确认（校验报告者 ≠ 确认者）</div>
+          <div className="text-[12px] font-semibold">{t('drawer.confirmFormTitle')}</div>
           <ExternalEffectsSelector value={confirmEffect} onChange={setConfirmEffect} name="confirm-fx" />
           <textarea
             rows={2}
             required
             value={confirmReason}
             onChange={(e) => setConfirmReason(e.target.value)}
-            placeholder="说明核查确认依据…"
+            placeholder={t('drawer.confirmPlaceholder')}
             className="apple-input w-full px-2.5 py-1.5 text-[12.5px]"
           />
           <GlassButton
@@ -695,7 +733,7 @@ const CleanupFallbackPanel: React.FC<{
             size="sm"
             disabled={!confirmEffect || !confirmReason.trim() || confirmMutation.isPending}
           >
-            {confirmMutation.isPending ? '提交中…' : '提交确认'}
+            {t(confirmMutation.isPending ? 'drawer.submitting' : 'drawer.submitConfirmBtn')}
           </GlassButton>
         </form>
       )}
@@ -708,7 +746,7 @@ const CleanupFallbackPanel: React.FC<{
           }}
           className="apple-grouped-list-subtle space-y-2.5 p-3"
         >
-          <div className="text-[12px] font-semibold">授予限定 cleanup-only 替代职责</div>
+          <div className="text-[12px] font-semibold">{t('drawer.grantFormTitle')}</div>
           <div className="flex gap-3 text-[12px]">
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
@@ -717,7 +755,7 @@ const CleanupFallbackPanel: React.FC<{
                 checked={grantRole === 'report'}
                 onChange={() => setGrantRole('report')}
               />
-              report（替代停止报告）
+              {t('drawer.roleReport')}
             </label>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
@@ -726,21 +764,21 @@ const CleanupFallbackPanel: React.FC<{
                 checked={grantRole === 'confirm'}
                 onChange={() => setGrantRole('confirm')}
               />
-              confirm（替代核查确认）
+              {t('drawer.roleConfirm')}
             </label>
           </div>
           <input
             required
             value={grantEvidence}
             onChange={(e) => setGrantEvidence(e.target.value)}
-            placeholder="原责任人失能/离任/撤权依据…"
+            placeholder={t('drawer.grantEvidencePlaceholder')}
             className="apple-input w-full px-2.5 py-1.5 text-[12.5px]"
           />
           <input
             required
             value={grantReason}
             onChange={(e) => setGrantReason(e.target.value)}
-            placeholder="本次限定授权说明…"
+            placeholder={t('drawer.grantReasonPlaceholder')}
             className="apple-input w-full px-2.5 py-1.5 text-[12.5px]"
           />
           <GlassButton
@@ -749,7 +787,7 @@ const CleanupFallbackPanel: React.FC<{
             size="sm"
             disabled={!grantReason.trim() || !grantEvidence.trim() || grantMutation.isPending}
           >
-            {grantMutation.isPending ? '授予中…' : '确认授予'}
+            {t(grantMutation.isPending ? 'drawer.granting' : 'drawer.confirmGrant')}
           </GlassButton>
         </form>
       )}
@@ -761,33 +799,37 @@ const ExternalEffectsSelector: React.FC<{
   value: ExternalEffectsAssessment | '';
   onChange: (v: ExternalEffectsAssessment) => void;
   name: string;
-}> = ({ value, onChange, name }) => (
-  <fieldset className="space-y-1.5">
-    <legend className="text-[11.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-      外部副作用判断（必须显式选择，不默认 settled）：
-    </legend>
-    {(
-      [
-        ['none', 'none — 确认未启动任何外部操作'],
-        ['settled', 'settled — 有依据确认已启动外部操作均已终结'],
-        ['unknown', 'unknown — 至少一项外部状态无法确认（保持待清理）'],
-      ] as const
-    ).map(([opt, label]) => (
-      <label key={opt} className="flex items-start gap-2 text-[12px] cursor-pointer">
-        <input
-          type="radio"
-          name={name}
-          checked={value === opt}
-          onChange={() => onChange(opt)}
-          className="mt-0.5"
-        />
-        <span>{label}</span>
-      </label>
-    ))}
-  </fieldset>
-);
+}> = ({ value, onChange, name }) => {
+  const { t } = useTranslation('tasks');
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="text-[11.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+        {t('drawer.fxLegend')}
+      </legend>
+      {(
+        [
+          ['none', t('drawer.fxNone')],
+          ['settled', t('drawer.fxSettled')],
+          ['unknown', t('drawer.fxUnknown')],
+        ] as const
+      ).map(([opt, label]) => (
+        <label key={opt} className="flex items-start gap-2 text-[12px] cursor-pointer">
+          <input
+            type="radio"
+            name={name}
+            checked={value === opt}
+            onChange={() => onChange(opt)}
+            className="mt-0.5"
+          />
+          <span>{label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+};
 
 function DepartmentExecution({ tenantId, approval, name }: { tenantId: string; approval: DepartmentDecision; name: string }) {
+  const { t } = useTranslation('tasks');
   const { client, getTenantSignal } = useAppRuntime();
   const cache = useQueryClient();
   const [key] = useState(() => createOperationKey());
@@ -796,19 +838,24 @@ function DepartmentExecution({ tenantId, approval, name }: { tenantId: string; a
     mutationFn: () => {
       const signal = getTenantSignal();
       signal.throwIfAborted();
-      if (useUiStore.getState().activeTenantId !== tenantId) throw new Error('公司已切换');
+      if (useUiStore.getState().activeTenantId !== tenantId) throw new Error(t('drawer.companySwitched'));
       return client!.executeDepartmentDecision!(tenantId, approval, key, { signal });
     },
     onSettled: () => cache.invalidateQueries({ queryKey: tenantQueryKey(tenantId, 'organization') }),
   });
   if (!client?.executeDepartmentDecision) return null;
-  return <div className="mt-3 space-y-2 text-xs">
-    <p>按 Chief 已批准的原稿代办，沿用原授权和额度。已办理时只查回原结果。</p>
-    <GlassButton size="sm" disabled={execute.isPending || execute.data === 'ready'} onClick={() => execute.mutate()}>
-      代办设立「{name}」
-    </GlassButton>
-    <p role="status">{execute.isError ? '代办未确认。请核对原审批和团队授权，重试沿用原操作。' :
-      execute.data === 'ready' ? '部门已发布。' : execute.data === 'reserved' ? '已预留，尚未发布。' :
-        execute.data === 'failed' ? '发布失败，请核对授权和任命。' : ''}</p>
-  </div>;
+  return (
+    <div className="mt-3 space-y-2 text-xs">
+      <p>{t('drawer.deptHint')}</p>
+      <GlassButton size="sm" disabled={execute.isPending || execute.data === 'ready'} onClick={() => execute.mutate()}>
+        {t('drawer.deptExecuteBtn', { name })}
+      </GlassButton>
+      <p role="status">
+        {execute.isError ? t('drawer.deptError') :
+          execute.data === 'ready' ? t('drawer.deptReady') :
+            execute.data === 'reserved' ? t('drawer.deptReserved') :
+              execute.data === 'failed' ? t('drawer.deptFailed') : ''}
+      </p>
+    </div>
+  );
 }

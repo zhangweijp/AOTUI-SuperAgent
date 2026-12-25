@@ -6,17 +6,22 @@ import { formatUtcTime } from '../../contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 import { useUiStore } from '../../stores/ui-preferences';
+import { useTranslation } from '../../i18n/react';
 
-const stateNames: Record<AppRequestState, string> = {
-  needs_reconfirmation: '待本人确认', pending_approval: '待审批', approved: '已批准',
-  rejected: '已驳回', superseded_by_transfer: '已由调岗记录替代',
-};
+const APP_REQUEST_STATES: readonly AppRequestState[] = [
+  'needs_reconfirmation',
+  'pending_approval',
+  'approved',
+  'rejected',
+  'superseded_by_transfer',
+];
 type Decision = { tenantId: string; requestId: string; input: DecideAppRequestInput };
 
 export function AppRequestsPanel({ tenantId, employees }: {
   tenantId: string;
   employees: readonly Pick<EmployeeProfileSummary, 'employeeId' | 'displayName'>[];
 }) {
+  const { t } = useTranslation('organization');
   const { client, getTenantSignal } = useAppRuntime();
   const cache = useQueryClient();
   const heading = useId();
@@ -34,7 +39,7 @@ export function AppRequestsPanel({ tenantId, employees }: {
       const signal = getTenantSignal();
       signal.throwIfAborted();
       if (!client?.decideAppRequest || useUiStore.getState().activeTenantId !== originalTenantId || tenantId !== originalTenantId) {
-        throw new Error('当前公司无法审批。');
+        throw new Error(t('appRequests.cannotApprove'));
       }
       return client.decideAppRequest(tenantId, requestId, input, { signal });
     },
@@ -63,58 +68,58 @@ export function AppRequestsPanel({ tenantId, employees }: {
   return (
     <section aria-labelledby={heading} className="space-y-3">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={heading} className="text-sm font-semibold">个人应用申请</h3>
+        <h3 id={heading} className="text-sm font-semibold">{t('appRequests.title')}</h3>
         <label className="flex items-center gap-2 text-sm">
-          申请状态
+          {t('appRequests.statusLabel')}
           <select value={filter} className="apple-input px-2 py-1" onChange={event => {
             setFilter(event.currentTarget.value as AppRequestState | 'all');
             setSelected(undefined);
           }}>
-            <option value="all">全部</option>
-            {Object.entries(stateNames).map(([state, name]) => <option key={state} value={state}>{name}</option>)}
+            <option value="all">{t('appRequests.all')}</option>
+            {APP_REQUEST_STATES.map(state => <option key={state} value={state}>{t(`appRequests.states.${state}`)}</option>)}
           </select>
         </label>
       </header>
-      {list.isPending && <p role="status" className="text-sm">正在读取申请…</p>}
-      {list.isError && <p role="alert" className="text-sm">无法读取申请。 <GlassButton size="sm" variant="ghost"
-        onClick={() => void list.refetch()}>重试</GlassButton></p>}
-      {decide.isError && <p role="alert" className="text-sm">{retry ? '审批结果待核实。可以按原参数重试。' : decide.error.message}</p>}
-      {retry && <GlassButton size="sm" variant="subtle" onClick={() => decide.mutate(retry)}>核查原操作</GlassButton>}
-      {decide.isSuccess && <p role="status" className="text-sm">{stateNames[decide.data.state]}</p>}
-      {list.isSuccess && list.data.length === 0 && <p className="text-sm">暂无符合条件的申请。</p>}
+      {list.isPending && <p role="status" className="text-sm">{t('appRequests.loading')}</p>}
+      {list.isError && <p role="alert" className="text-sm">{t('appRequests.loadError')} <GlassButton size="sm" variant="ghost"
+        onClick={() => void list.refetch()}>{t('common.retry')}</GlassButton></p>}
+      {decide.isError && <p role="alert" className="text-sm">{retry ? t('appRequests.retryUnconfirmed') : decide.error.message}</p>}
+      {retry && <GlassButton size="sm" variant="subtle" onClick={() => decide.mutate(retry)}>{t('appRequests.checkOriginal')}</GlassButton>}
+      {decide.isSuccess && <p role="status" className="text-sm">{t(`appRequests.states.${decide.data.state}`)}</p>}
+      {list.isSuccess && list.data.length === 0 && <p className="text-sm">{t('appRequests.empty')}</p>}
       {list.isSuccess && list.data.length > 0 && <ul className="divide-y divide-current/15">
         {list.data.map(row => {
           const approverKind = row.decidedByKind ?? row.currentApproverKind;
           const approverId = row.decidedByEmployeeId ?? row.currentApproverEmployeeId;
-          const approver = approverKind === 'human' ? 'Owner' : approverId ? names.get(approverId) ?? approverId : null;
+          const approver = approverKind === 'human' ? t('common.owner') : approverId ? names.get(approverId) ?? approverId : null;
           return <li key={row.requestId} className="space-y-2 py-3 text-sm">
             <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
               <div className="min-w-0 break-words">
                 <p className="font-medium">{names.get(row.employeeId) ?? row.employeeId} · {row.appId === 'memory' ? 'Memory' : row.appId}</p>
                 <p className="text-[12px] text-[var(--text-secondary)]">
-                  {stateNames[row.state]} · {formatUtcTime(row.updatedAt)}{approver && ` · ${row.decidedAt ? '决定人' : '审批人'} ${approver}`}
+                  {t(`appRequests.states.${row.state}`)} · {formatUtcTime(row.updatedAt)}{approver && ` · ${t(row.decidedAt ? 'appRequests.decidedBy' : 'appRequests.approver')} ${approver}`}
                 </p>
               </div>
               {canDecide(row) && selected?.requestId !== row.requestId && <GlassButton variant="subtle" size="sm"
                 disabled={busy || list.isFetching} onClick={() => {
                   decide.reset();
                   setSelected({ requestId: row.requestId, revision: row.revision, reason: '' });
-                }}>审核申请</GlassButton>}
+                }}>{t('appRequests.review')}</GlassButton>}
             </div>
             <p className="whitespace-pre-wrap break-words">{row.reason}</p>
-            {row.decisionReason && <p className="whitespace-pre-wrap break-words">决定理由 {row.decisionReason}</p>}
+            {row.decisionReason && <p className="whitespace-pre-wrap break-words">{t('appRequests.decisionReasonWithText', { text: row.decisionReason })}</p>}
             {selected?.requestId === row.requestId && canDecide(row) && <div className="space-y-2">
-              <label className="block space-y-1">决定理由
+              <label className="block space-y-1">{t('appRequests.decisionReason')}
                 <textarea className="apple-input w-full resize-y px-3 py-2" rows={2} value={selected.reason}
                   disabled={busy || selected.revision !== row.revision}
                   onChange={event => setSelected({ ...selected, reason: event.currentTarget.value })} />
               </label>
-              {selected.revision !== row.revision && <p role="alert">申请已更新。请返回列表并重新审核。</p>}
-              {!validReason && <p role="alert">决定理由最多 4096 个 UTF-8 字节。</p>}
+              {selected.revision !== row.revision && <p role="alert">{t('appRequests.updatedAlert')}</p>}
+              {!validReason && <p role="alert">{t('appRequests.reasonTooLong')}</p>}
               <div className="flex flex-wrap gap-2">
-                <GlassButton variant="prominent" size="sm" disabled={!canSubmit} onClick={() => submit('approve')}>批准</GlassButton>
-                <GlassButton variant="subtle" size="sm" disabled={!canSubmit || !reason} onClick={() => submit('reject')}>驳回</GlassButton>
-                <GlassButton variant="ghost" size="sm" disabled={decide.isPending} onClick={() => setSelected(undefined)}>取消</GlassButton>
+                <GlassButton variant="prominent" size="sm" disabled={!canSubmit} onClick={() => submit('approve')}>{t('appRequests.approve')}</GlassButton>
+                <GlassButton variant="subtle" size="sm" disabled={!canSubmit || !reason} onClick={() => submit('reject')}>{t('appRequests.reject')}</GlassButton>
+                <GlassButton variant="ghost" size="sm" disabled={decide.isPending} onClick={() => setSelected(undefined)}>{t('common.cancel')}</GlassButton>
               </div>
             </div>}
           </li>;

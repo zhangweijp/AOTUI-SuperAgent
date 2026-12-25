@@ -3,7 +3,7 @@ import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
   main: {
     build: {
       externalizeDeps: true,
@@ -24,6 +24,10 @@ export default defineConfig({
     },
   },
   renderer: {
+    // Serve the local film plates only for development or the dedicated review build.
+    publicDir: command === 'serve' || mode === 'atelier'
+      ? resolve('src/renderer/assets/cat-atelier-preview')
+      : undefined,
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer'),
@@ -32,4 +36,4 @@ export default defineConfig({
     },
     plugins: [react(), tailwindcss()],
   },
-});
+}));

@@ -57,10 +57,14 @@ async function exercise(f) {
   const storage = () => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]);
   const confirm = '确认主管交接';
 
+  await click('进入工作台');
   await click('团队');
   if (!f.management) {
-    await wait(() => document.body.innerText.includes('指定合成接任') &&
-      document.body.innerText.includes('绑定模型'), 'Missing department or employee profile');
+    await wait(() => {
+      const profile = document.querySelector('.agent-profile-side');
+      return document.body.innerText.includes('指定合成接任') && profile?.innerText.includes('合成 Chief') &&
+        button('切换模型：未配置模型', profile);
+    }, 'Missing department or employee model binding');
     for (const label of ['主管交接', '编辑公司资料', '新建部门', '编辑部门简介', '新增执行员工', '编辑员工资料']) {
       check(!button(label), 'Unexpected management action: ' + label);
     }

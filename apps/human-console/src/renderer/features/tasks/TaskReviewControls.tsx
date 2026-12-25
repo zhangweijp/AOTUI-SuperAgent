@@ -3,11 +3,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { GlassButton } from '../../components/glass';
 import type { ChiefMessageItem, HumanTaskReviewInput } from '../../contracts/api';
 import { tenantQueryKey, useAppRuntime } from '../../context/AppRuntimeContext';
+import { useTranslation } from '../../i18n/react';
+import { formatApiError } from '../../i18n/errors';
 import { ApiClientError, createOperationKey } from '../../services/local-api-client';
 
 type DraftReview = NonNullable<ChiefMessageItem['draftReview']>;
 
 export function TaskReviewControls({ tenantId, draft }: { tenantId: string; draft: DraftReview }) {
+  const { t } = useTranslation('tasks');
   const { client, getTenantSignal } = useAppRuntime();
   const queryClient = useQueryClient();
   const [revising, setRevising] = useState(false);
@@ -46,11 +49,13 @@ export function TaskReviewControls({ tenantId, draft }: { tenantId: string; draf
 
   return (
     <div className="mt-3 space-y-2.5 border-t border-[var(--canvas-hairline)] pt-3 text-[12px]">
-      <p className="font-medium">{draft.isPlan ? '审阅方案' : '验收成果'} · 第 {draft.submissionVersion} 稿</p>
-      {!draft.canAccept && <p>全部子任务结清后可接受此稿。</p>}
+      <p className="font-medium">
+        {t(draft.isPlan ? 'review.planHeading' : 'review.workHeading')} · {t('review.version', { version: draft.submissionVersion })}
+      </p>
+      {!draft.canAccept && <p>{t('review.childrenRequired')}</p>}
       {revising && (
         <label className="block">
-          退修意见
+          {t('review.feedbackLabel')}
           <textarea
             value={feedback}
             onChange={(event) => setFeedback(event.target.value)}
@@ -65,35 +70,44 @@ export function TaskReviewControls({ tenantId, draft }: { tenantId: string; draf
         {revising ? (
           <>
             <GlassButton size="sm" variant="glass" type="button" disabled={busy || !feedback.trim()} onClick={() => submit('revise')}>
-              提交退修
+              {t('review.submitRevision')}
             </GlassButton>
             <GlassButton size="sm" variant="ghost" type="button" disabled={busy} onClick={() => setRevising(false)}>
-              返回
+              {t('review.back')}
             </GlassButton>
           </>
         ) : (
           <>
             <GlassButton size="sm" variant="glass" type="button" disabled={busy || !draft.canAccept} onClick={() => submit('accept')}>
-              {draft.isPlan ? '批准方案与计划' : '接受此稿'}
+              {t(draft.isPlan ? 'review.approvePlan' : 'review.acceptWork')}
             </GlassButton>
             <GlassButton size="sm" variant="ghost" type="button" disabled={busy} onClick={() => setRevising(true)}>
-              退修
+              {t('review.revise')}
             </GlassButton>
           </>
         )}
         {retry && (
           <GlassButton size="sm" variant="glass" type="button" disabled={!client || review.isPending} onClick={() => review.mutate(retry)}>
-            核查原决定
+            {t('review.checkOriginal')}
           </GlassButton>
         )}
       </div>
       {review.isError && (
         <p role="alert">
-          {retry ? '暂未确认决定是否生效。可按原请求核查。' :
-            revisionConflict ? '稿件或任务状态已变化，请查看刷新后的记录。' : review.error.message}
+          {retry
+            ? t('review.unconfirmed')
+            : revisionConflict
+              ? t('review.revisionConflict')
+              : formatApiError(review.error)}
         </p>
       )}
-      {review.isSuccess && <p role="status">{review.variables?.decision === 'accept' ? (draft.isPlan ? '已批准方案与计划。' : '已接受此稿。') : '已将退修意见发送到原私聊。'}</p>}
+      {review.isSuccess && (
+        <p role="status">
+          {t(review.variables?.decision === 'accept'
+            ? (draft.isPlan ? 'review.planApproved' : 'review.workAccepted')
+            : 'review.revisionSent')}
+        </p>
+      )}
     </div>
   );
 }

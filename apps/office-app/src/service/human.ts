@@ -1,4 +1,5 @@
 import type { CleanupStatus, TaskStatus } from '../contracts.js';
+import { listEmployeeRemindersForHuman, type HumanReminderView } from './calendar.js';
 import { cancelTask, cancellationDetail, grantCleanup, recordVerification, revokeCleanup,
   type CancellationInput, type GrantCleanupInput, type HumanCleanupAction, type HumanVerificationInput } from './cleanup.js';
 import { digest, employeePrincipal, HUMAN, iso, type OfficeDb, requireOffice, text } from './database.js';
@@ -292,6 +293,48 @@ export function getEmployeeWork(db: OfficeDb, tenantId: string, employeeId: stri
     tasks: { asAssignee: taskItems.filter(task => task.assignee.employeeId === employeeId),
       asReviewer: taskItems.filter(task => task.reviewer.employeeId === employeeId), cleanupResponsibilities },
     associatedTasks, recentConversations,
+    asOf: iso(db.now()),
+  };
+}
+
+export interface EmployeeSchedule {
+  employeeId: string;
+  calendarEnabled: boolean;
+  reminders: HumanReminderView[];
+  taskDeadlines: Array<{
+    source: 'task';
+    taskId: string;
+    title: string;
+    assigneeId: string;
+    assigneeName: string;
+    dueAt: string;
+    status: TaskStatus;
+  }>;
+  asOf: string;
+}
+
+export function listEmployeeSchedule(db: OfficeDb, tenantId: string, employeeId: string): EmployeeSchedule {
+  const employee = db.employee(tenantId, employeeId, false);
+  const reminders = db.calendarEnabled ? listEmployeeRemindersForHuman(db, employee) : [];
+  const taskDeadlines = db.all<TaskRow & { due_at: number }>(`SELECT t.* FROM tasks t
+    WHERE t.tenant_id = ? AND t.due_at IS NOT NULL
+      AND (t.assignee_id = ? OR t.reviewer_id = ?)
+      AND (${openWorkSql})
+    ORDER BY t.due_at ASC, t.task_id ASC
+    LIMIT 50`, tenantId, employeeId, employeeId).map(task => ({
+    source: 'task' as const,
+    taskId: task.task_id,
+    title: task.title,
+    assigneeId: task.assignee_id,
+    assigneeName: db.employee(tenantId, task.assignee_id, false).name,
+    dueAt: iso(task.due_at),
+    status: task.status,
+  }));
+  return {
+    employeeId,
+    calendarEnabled: db.calendarEnabled,
+    reminders,
+    taskDeadlines,
     asOf: iso(db.now()),
   };
 }

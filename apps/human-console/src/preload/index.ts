@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   IPC_CHANNELS,
   type HumanConsoleBridge,
+  type LocalePreference,
   type SystemAppearanceState,
   type ThemePreference,
 } from '../shared/bridge';
@@ -10,6 +11,8 @@ const bridge: HumanConsoleBridge = {
   getRuntimeConfig: () => ipcRenderer.invoke(IPC_CHANNELS.GET_RUNTIME_CONFIG),
   setThemePreference: (theme: ThemePreference) =>
     ipcRenderer.invoke(IPC_CHANNELS.SET_THEME_PREFERENCE, theme),
+  setLocalePreference: (locale: LocalePreference) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SET_LOCALE_PREFERENCE, locale),
   onSystemAppearanceChange: (cb) => {
     const listener = (_event: Electron.IpcRendererEvent, state: SystemAppearanceState) => {
       cb(state);

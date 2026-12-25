@@ -2,29 +2,37 @@ import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   CheckSquare,
-  Cpu,
+  Settings,
   Sparkles,
   MessagesSquare,
   ShieldCheck,
   Users,
   WifiOff,
 } from 'lucide-react';
-import { describeBlockingReason, describeHostStatus } from './contracts/status-mapping';
+import {
+  deriveAgentPanelStatus,
+} from './contracts/status-mapping';
 import { tenantQueryKey, useAppRuntime } from './context/AppRuntimeContext';
-import { useUiStore, type MainTab } from './stores/ui-preferences';
+import { useTranslation } from './i18n/react';
+import { useUiStore, type LauncherView, type MainTab } from './stores/ui-preferences';
 import { GlassSidebar, type SidebarNavItem } from './components/glass';
 import { ChiefConversationPanel } from './components/chief/ChiefConversationPanel';
 import { ChiefFloatingSystem } from './components/chief/ChiefFloatingSystem';
-import { FailClosedBanner, getToneDotColor } from './components/status/StatusBadges';
+import { CatWardrobeModal } from './components/pixel-cat/CatWardrobe';
+import { AtelierPreviewModal } from './components/atelier-preview/AtelierPreviewModal';
+import { atelierEnabled, useCatPreviewStore } from './components/atelier-preview/preview-store';
+import { FailClosedBanner, AgentStatusMark } from './components/status/StatusBadges';
 import { ConversationsPage } from './features/conversations/ConversationsPage';
 import { TasksPage } from './features/tasks/TasksPage';
 import { TaskDetailDrawer } from './features/tasks/TaskDetailDrawer';
 import { OrganizationPage } from './features/organization/OrganizationPage';
 import { GovernancePage } from './features/governance/GovernancePage';
-import { ModelSettingsPage, WelcomePage } from './features/onboarding/ModelSettingsPage';
-import { CreateCompanyModal } from './features/onboarding/OnboardingModals';
+import { SettingsPage } from './features/onboarding/SettingsPage';
+import { ModelSettingsPage } from './features/onboarding/ModelSettingsPage';
+import { SuperAgentLauncher } from './features/launcher/SuperAgentLauncher';
 
 export const App: React.FC = () => {
+  const { t } = useTranslation('nav');
   const {
     config,
     client,
@@ -43,52 +51,100 @@ export const App: React.FC = () => {
   const setThemePreference = useUiStore((s) => s.setThemePreference);
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
   const openTaskDrawer = useUiStore((s) => s.openTaskDrawer);
-  const createCompanyModalOpen = useUiStore((s) => s.createCompanyModalOpen);
   const repairProfileId = useUiStore(s => s.repairProfileId);
   const pending = useUiStore((s) => s.pendingProvisioningDraft);
-  const setCreateCompanyModalOpen = useUiStore((s) => s.setCreateCompanyModalOpen);
-  const [returnToCompany, setReturnToCompany] = useState<MainTab | null>(null);
+  const launcherView = useUiStore((s) => s.launcherView);
+  const launcherReturnView = useUiStore((s) => s.launcherReturnView);
+  const directWhenSingle = useUiStore((s) => s.directWhenSingle);
+  const setLauncherView = useUiStore((s) => s.setLauncherView);
+  const openLauncherHub = useUiStore((s) => s.openLauncherHub);
+  const openLauncherWizard = useUiStore((s) => s.openLauncherWizard);
+  const openLauncherModels = useUiStore((s) => s.openLauncherModels);
+  const setCatPreviewMode = useCatPreviewStore((s) => s.setMode);
+  const setCatPreviewModalOpen = useCatPreviewStore((s) => s.setCompareModalOpen);
   const [jump, setJump] = useState<{ tenantId: string; messageId: string }>();
   const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
+  const [wardrobeModalOpen, setWardrobeModalOpen] = useState(false);
+  const [wizardInitialStep, setWizardInitialStep] = useState<1 | 2 | 3 | undefined>(undefined);
 
   // Fixture-only preview hash hook for deterministic visual inspection
   useEffect(() => {
     if (!config.fixtureMode) return;
-    const raw = window.location.hash.replace(/^#/, '');
-    if (!raw) return;
-    const params = new URLSearchParams(raw);
-    const tab = params.get('tab') as MainTab | null;
-    if (
-      tab &&
-      ['chief', 'conversations', 'tasks', 'organization', 'models', 'governance'].includes(tab)
-    ) {
-      setActiveTab(tab);
-    }
-    const sub = params.get('sub');
-    if (sub === 'host' || sub === 'watchdog') {
-      setGovernanceSubTab(sub);
-    }
-    const drawer = params.get('drawer');
-    if (drawer) {
-      openTaskDrawer(drawer);
-    }
-    const floating = params.get('floating');
-    if (floating === 'panel' || floating === 'orb') {
-      setChiefFloatingMode(floating);
-    }
-    const modal = params.get('modal');
-    if (modal === 'company') {
-      setCreateCompanyModalOpen(true);
-    } else if (modal === 'model') {
-      setActiveTab('models');
-    }
+    const applyHash = () => {
+      const raw = window.location.hash.replace(/^#/, '');
+      if (!raw) return;
+      const params = new URLSearchParams(raw);
+      const catPreview = atelierEnabled ? params.get('catPreview') : null;
+      if (catPreview === 'atelier') {
+        setCatPreviewMode('atelier-preview');
+      } else if (catPreview === 'wardrobe') {
+        setCatPreviewMode('wardrobe');
+      }
+      const modal = params.get('modal');
+      setCatPreviewModalOpen(atelierEnabled && modal === 'cat-preview');
+      const view = params.get('view');
+      const stepParam = params.get('step');
+      if (view === 'hub') {
+        setWizardInitialStep(undefined);
+        setLauncherView('hub');
+        return;
+      }
+      if (view === 'wizard') {
+        const parsed = stepParam === '1' || stepParam === '2' || stepParam === '3'
+          ? (Number(stepParam) as 1 | 2 | 3)
+          : undefined;
+        setWizardInitialStep(parsed);
+        setLauncherView('wizard');
+        return;
+      }
+      if (view === 'models') {
+        openLauncherModels('hub');
+        return;
+      }
+      const tab = params.get('tab') as MainTab | null;
+      if (
+        tab &&
+        ['chief', 'conversations', 'tasks', 'organization', 'models', 'governance'].includes(tab)
+      ) {
+        setLauncherView('workspace');
+        setActiveTab(tab);
+      }
+      const sub = params.get('sub');
+      if (sub === 'host' || sub === 'watchdog') {
+        setGovernanceSubTab(sub);
+      }
+      const drawer = params.get('drawer');
+      if (drawer) {
+        openTaskDrawer(drawer);
+      }
+      const floating = params.get('floating');
+      if (floating === 'panel' || floating === 'orb') {
+        setChiefFloatingMode(floating);
+      }
+      const modalName = params.get('modal');
+      if (modalName === 'company') {
+        openLauncherWizard();
+      }
+      setWardrobeModalOpen(modalName === 'wardrobe');
+      if (modalName === 'model') {
+        setLauncherView('workspace');
+        setActiveTab('models');
+      }
+    };
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    return () => window.removeEventListener('hashchange', applyHash);
   }, [
     config.fixtureMode,
+    openLauncherModels,
+    openLauncherWizard,
     openTaskDrawer,
     setActiveTab,
     setChiefFloatingMode,
-    setCreateCompanyModalOpen,
     setGovernanceSubTab,
+    setLauncherView,
+    setCatPreviewMode,
+    setCatPreviewModalOpen,
   ]);
 
   const bootstrapQuery = useQuery({
@@ -100,20 +156,40 @@ export const App: React.FC = () => {
 
   const companies = (bootstrapQuery.data?.companies ?? []).filter(company => company.status === 'active');
   const setupOnly = !companies.length || Boolean(pending?.initialSetup);
-  const firstRun = bootstrapQuery.isSuccess && setupOnly;
-  const unfinished = bootstrapQuery.data?.companies.some(c => c.status === 'provisioning_incomplete') ?? false;
   const modelProfiles = bootstrapQuery.data?.modelProfiles ?? [];
   const hasValidModelProfile = bootstrapQuery.data?.hasValidModelProfile ?? true;
   const hostOnline = Boolean(client && (bootstrapQuery.data?.hostOnline ?? true));
 
+  const needsWizard = setupOnly || Boolean(pending);
+  const effectiveLauncherView: LauncherView = needsWizard
+    ? launcherView === 'models' ? 'models' : 'wizard'
+    : (launcherView ?? (companies.length === 1 && directWhenSingle ? 'workspace' : 'hub'));
+  const inLauncher = Boolean(
+    client && hostOnline && bootstrapQuery.isSuccess && effectiveLauncherView !== 'workspace',
+  );
+
+  // 首次启动与多伙伴场景自动落位到启动台或工作台
+  useEffect(() => {
+    if (!bootstrapQuery.isSuccess || !hostOnline) return;
+    if (needsWizard) {
+      if (launcherView !== 'models' && launcherView !== 'wizard') {
+        setLauncherView('wizard');
+      }
+      return;
+    }
+    if (launcherView === null) {
+      setLauncherView(companies.length === 1 && directWhenSingle ? 'workspace' : 'hub');
+    }
+  }, [bootstrapQuery.isSuccess, hostOnline, needsWizard, launcherView, companies.length, directWhenSingle, setLauncherView]);
+
   // 自动落位到首个可用公司（不跨租户覆盖用户显式选择）
   useEffect(() => {
-    if (!bootstrapQuery.data || setupOnly) return;
+    if (!bootstrapQuery.data || setupOnly || inLauncher) return;
     const stillExists = companies.some((c) => c.tenantId === activeTenantId);
     if (!activeTenantId || !stillExists) {
       performSwitchTenant(companies[0].tenantId);
     }
-  }, [bootstrapQuery.data, companies, activeTenantId, performSwitchTenant, setupOnly]);
+  }, [bootstrapQuery.data, companies, activeTenantId, performSwitchTenant, setupOnly, inLauncher]);
 
   // Super Agent takes the first slot. Keep the existing shortcuts for all other views.
   useEffect(() => {
@@ -127,11 +203,17 @@ export const App: React.FC = () => {
       'governance',
     ];
     const onKeyDown = (e: KeyboardEvent) => {
-      if (createCompanyModalOpen && !setupOnly && !returnToCompany) return;
+      // A persisted draft can outlive the launcher while bootstrap reconnects.
+      if (inLauncher || pending) return;
       if (e.key === 'Escape') {
+        if (document.querySelector('.composer-options')) return;
         if (companyMenuOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
           setCompanyMenuOpen(false);
         } else if (selectedTaskId) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
           openTaskDrawer(null);
         }
         return;
@@ -148,14 +230,14 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [companyMenuOpen, selectedTaskId, openTaskDrawer, setActiveTab, setupOnly, createCompanyModalOpen, returnToCompany]);
+  }, [inLauncher, companyMenuOpen, selectedTaskId, openTaskDrawer, setActiveTab, setupOnly, pending]);
 
   // 共享读取当前公司概览（供 Chief 顶栏、悬浮条与侧栏徽标共用）
   const overviewForShell = useQuery({
     queryKey: activeTenantId
       ? tenantQueryKey(activeTenantId, 'overview')
       : ['tenant', 'none', 'overview'],
-    enabled: Boolean(client && activeTenantId && !setupOnly),
+    enabled: Boolean(client && activeTenantId && !setupOnly && !inLauncher),
     queryFn: ({ signal }) =>
       client!.getCompanyOverview(activeTenantId!, { signal: signal ?? getTenantSignal() }),
   });
@@ -166,52 +248,74 @@ export const App: React.FC = () => {
 
   const activeCompany = companies.find((c) => c.tenantId === activeTenantId) ?? null;
 
-  const chiefDotColor = chiefActivity
-    ? chiefActivity.blockingReason !== 'none'
-      ? getToneDotColor(
-          describeBlockingReason(chiefActivity.blockingReason, chiefActivity.blockingDetail).tone,
-        )
-      : getToneDotColor(describeHostStatus(chiefActivity.hostStatus).tone)
-    : undefined;
-
   const isMac = config.platform === 'darwin';
   const shortcutPrefix = isMac ? '⌘' : '^';
 
   const primaryItems: SidebarNavItem[] = [
     {
       id: 'chief',
-      label: '对话',
+      label: t('tabs.chief'),
       shortcut: `${shortcutPrefix}1`,
       icon: Sparkles,
-      statusDot: chiefDotColor,
+      statusMark: chiefActivity && <AgentStatusMark status={deriveAgentPanelStatus(chiefActivity)} />,
     },
     {
       id: 'tasks',
-      label: '任务',
+      label: t('tabs.tasks'),
       shortcut: `${shortcutPrefix}3`,
       icon: CheckSquare,
       badge: activeTaskCount > 0 ? activeTaskCount : undefined,
     },
-    { id: 'conversations', label: '消息审计', shortcut: `${shortcutPrefix}4`, icon: MessagesSquare },
-    { id: 'organization', label: '团队', shortcut: `${shortcutPrefix}5`, icon: Users },
-    { id: 'models', label: '模型配置', shortcut: `${shortcutPrefix}6`, icon: Cpu },
+    { id: 'conversations', label: t('tabs.conversations'), shortcut: `${shortcutPrefix}4`, icon: MessagesSquare },
+    { id: 'organization', label: t('tabs.organization'), shortcut: `${shortcutPrefix}5`, icon: Users },
+    { id: 'models', label: t('tabs.models'), shortcut: `${shortcutPrefix}6`, icon: Settings },
+    { id: 'governance', label: t('tabs.governance'), shortcut: `${shortcutPrefix}7`, icon: ShieldCheck },
   ];
 
-  const systemItems: SidebarNavItem[] = [
-    { id: 'governance', label: '运行治理', shortcut: `${shortcutPrefix}7`, icon: ShieldCheck },
-  ];
+  const systemItems: SidebarNavItem[] = [];
 
   const openConversation = (tenantId: string) => {
     performSwitchTenant(tenantId);
-    setCreateCompanyModalOpen(false);
+    setWizardInitialStep(undefined);
+    setLauncherView('workspace');
     setActiveTab('chief');
   };
-  const resumeCompany = () => {
-    if (returnToCompany) setActiveTab(returnToCompany);
-    setReturnToCompany(null);
-  };
-  const guideModels = bootstrapQuery.isSuccess && hostOnline && activeTab !== 'models' &&
-    (firstRun || !hasValidModelProfile);
+  const guideModels = bootstrapQuery.isSuccess && hostOnline && activeTab !== 'models' && !hasValidModelProfile;
+
+  if (inLauncher && bootstrapQuery.data) {
+    return (
+      <div className="tahoe-window-shell relative flex h-full w-full overflow-hidden" data-mac={isMac}>
+        <SuperAgentLauncher
+          view={effectiveLauncherView === 'workspace' ? 'hub' : effectiveLauncherView}
+          returnView={launcherReturnView}
+          companies={companies}
+          launcherSummaries={bootstrapQuery.data.launcherSummaries}
+          modelAssignments={bootstrapQuery.data.modelAssignments}
+          modelProfiles={modelProfiles}
+          modelProviders={bootstrapQuery.data.modelProviders}
+          managedNativeProviderIds={bootstrapQuery.data.managedNativeProviderIds}
+          supportsRoleModelProfileIds={bootstrapQuery.data.supportsRoleModelProfileIds === true}
+          isInitialSetup={setupOnly}
+          wizardInitialStep={wizardInitialStep}
+          themePreference={themePreference}
+          onChangeTheme={setThemePreference}
+          isMac={isMac}
+          onEnterWorkspace={openConversation}
+          onOpenWizard={() => {
+            setWizardInitialStep(undefined);
+            openLauncherWizard();
+          }}
+          onOpenHub={() => {
+            setWizardInitialStep(undefined);
+            openLauncherHub();
+          }}
+          onOpenModels={openLauncherModels}
+          onReturnFromModels={() => setLauncherView(launcherReturnView)}
+        />
+        {atelierEnabled && <AtelierPreviewModal />}
+      </div>
+    );
+  }
 
   return (
     <div className="tahoe-window-shell relative flex h-full w-full overflow-hidden" data-mac={isMac}>
@@ -219,11 +323,9 @@ export const App: React.FC = () => {
       <GlassSidebar
         companies={companies}
         activeCompany={activeCompany}
+        chiefActivity={chiefActivity}
         activeTab={activeTab}
-        onSelectTab={tab => {
-          if (tab !== 'models') setReturnToCompany(null);
-          setActiveTab(tab);
-        }}
+        onSelectTab={setActiveTab}
         onMessage={messageId => {
           if (!activeTenantId) return;
           setJump({ tenantId: activeTenantId, messageId });
@@ -236,7 +338,11 @@ export const App: React.FC = () => {
         companyMenuOpen={companyMenuOpen}
         onToggleCompanyMenu={setCompanyMenuOpen}
         onSwitchCompany={(tid) => performSwitchTenant(tid)}
-        onCreateCompany={() => setCreateCompanyModalOpen(true)}
+        onCreateCompany={() => {
+          setWizardInitialStep(undefined);
+          openLauncherWizard();
+        }}
+        onOpenLauncherHub={openLauncherHub}
         themePreference={themePreference}
         onChangeTheme={setThemePreference}
         isMac={isMac}
@@ -257,49 +363,47 @@ export const App: React.FC = () => {
               <WifiOff className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
             </div>
             <h1 className="font-display text-[19px] font-semibold tracking-[-0.02em]">
-              本地后台服务未连接
+              {t('shell.backendDisconnectedTitle')}
             </h1>
             <p
               className="mt-2 max-w-md text-[13.5px] leading-relaxed"
               style={{ color: 'var(--text-secondary)' }}
             >
-              {config.descriptorError ??
-                '尚未检测到本地后台连接凭证，当前保持离线保护状态。请确认后台守护进程已正常运行。'}
+              {config.descriptorError ?? t('shell.backendDisconnectedFallback')}
             </p>
           </div>
         ) : !hostOnline || bootstrapQuery.isError ? (
           <div className="p-6">
             <FailClosedBanner
-              title="无法连接本地服务"
+              title={t('shell.cannotConnectHost')}
               error={{
                 code: 'HOST_UNAVAILABLE',
                 message:
                   bootstrapQuery.error instanceof Error
                     ? bootstrapQuery.error.message
-                    : '本地后台暂时不可达，请稍后重试。',
+                    : t('shell.hostUnavailableFallback'),
               }}
               onRetry={() => void bootstrapQuery.refetch()}
             />
           </div>
         ) : bootstrapQuery.isPending ? (
-          <div className="m-auto text-[var(--text-secondary)]" role="status">正在连接 SuperAgent…</div>
+          <div className="m-auto text-[var(--text-secondary)]" role="status">{t('shell.connecting')}</div>
         ) : activeTab === 'models' ? (
+          <SettingsPage companies={companies} workspace={activeCompany ?? undefined}
+            profiles={modelProfiles} summary={activeTenantId ? bootstrapQuery.data.launcherSummaries?.[activeTenantId] : undefined}
+            openLibrary={!!repairProfileId || !hasValidModelProfile}
+            key={JSON.stringify([activeTenantId, repairProfileId])}>
           <ModelSettingsPage
             key={repairProfileId ?? 'settings'}
             repairProfile={repairProfileId ? modelProfiles.find(p => p.profileId === repairProfileId) : undefined}
-            initial={firstRun}
             profiles={modelProfiles}
-            unfinished={unfinished}
+            modelAssignments={bootstrapQuery.data.modelAssignments}
             supported={bootstrapQuery.data.managedNativeProviderIds}
             directory={bootstrapQuery.data.modelProviders}
-            supportsRoles={bootstrapQuery.data.supportsRoleModelProfileIds === true}
-            onReady={openConversation}
-            onReturn={returnToCompany ? resumeCompany : undefined}
           />
-        ) : firstRun ? (
-          <WelcomePage onConfigure={() => setActiveTab('models')} saved={hasValidModelProfile} legacyProfilePreserved={config.legacyProfilePreserved} />
+          </SettingsPage>
         ) : !activeTenantId || !activeCompany ? (
-          <div className="m-auto" role="status">正在打开工作空间…</div>
+          <div className="m-auto" role="status">{t('shell.openingWorkspace')}</div>
         ) : (
           <>
             {activeTab === 'chief' && (
@@ -311,15 +415,15 @@ export const App: React.FC = () => {
                 jump={jump?.tenantId === activeTenantId ? jump : undefined}
                 onJumpComplete={() => setJump(undefined)}
                 pulse={overviewForShell.data?.sections.activePulse.data ?? []}
-                modelLabel={modelProfiles.find(profile => profile.profileId === chiefActivity?.modelProfileId)?.label}
+                modelId={modelProfiles.find(profile => profile.profileId === chiefActivity?.modelProfileId)?.modelId}
                 chiefActivity={chiefActivity}
               />
             )}
-            {activeTab === 'conversations' && <ConversationsPage tenantId={activeTenantId} />}
+            {activeTab === 'conversations' && <ConversationsPage key={activeTenantId} tenantId={activeTenantId} />}
             {activeTab === 'tasks' && <TasksPage tenantId={activeTenantId} />}
             {activeTab === 'organization' && <OrganizationPage tenantId={activeTenantId}
               modelProfiles={bootstrapQuery.isSuccess && bootstrapQuery.data.hostOnline ? modelProfiles : []} />}
-            {activeTab === 'governance' && <GovernancePage tenantId={activeTenantId} />}
+            {activeTab === 'governance' && <GovernancePage key={activeTenantId} tenantId={activeTenantId} />}
           </>
         )}
       </main>
@@ -338,18 +442,17 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Retain selections during model management, reset them on dismissal. */}
-      {!setupOnly && createCompanyModalOpen && <CreateCompanyModal
-        onManageModels={() => {
-          setReturnToCompany(activeTab);
-          setActiveTab('models');
-        }}
-        open={!returnToCompany}
-        modelProfiles={modelProfiles}
-        supportsRoleModelProfileIds={bootstrapQuery.data?.supportsRoleModelProfileIds === true}
-        onClose={() => setCreateCompanyModalOpen(false)}
-        onCompanyReady={openConversation}
-      />}
+      {!setupOnly && activeTab !== 'models' && activeTenantId && (
+        <CatWardrobeModal
+          open={wardrobeModalOpen}
+          tenantId={activeTenantId}
+          role="chief"
+          employeeId={chiefActivity?.employeeId}
+          displayName={activeCompany?.name ?? 'SuperAgent'}
+          onClose={() => setWardrobeModalOpen(false)}
+        />
+      )}
+      {atelierEnabled && <AtelierPreviewModal />}
     </div>
   );
 };

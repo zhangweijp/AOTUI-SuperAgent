@@ -1,0 +1,56 @@
+{
+  "tabs": {
+    "chief": "对话",
+    "tasks": "任务",
+    "conversations": "消息审计",
+    "organization": "团队",
+    "models": "设置",
+    "governance": "运行治理"
+  },
+  "sidebar": {
+    "ariaLabel": "主导航侧栏",
+    "backToAll": "返回全部 SuperAgent",
+    "expand": "展开侧栏",
+    "collapse": "收起侧栏",
+    "thisDevice": "本机",
+    "selectWorkspace": "选择 SuperAgent",
+    "disconnected": "未连接后台",
+    "demoSpace": "演示空间",
+    "agentCount": "{{count}} 个 SuperAgent",
+    "switchMenu": "切换 SuperAgent",
+    "createNew": "新建 SuperAgent",
+    "openLauncher": "打开全部 SuperAgent",
+    "forceRefresh": "刷新数据",
+    "sse": {
+      "live": "实时同步",
+      "connecting": "连接中",
+      "reconnecting": "重连中",
+      "offline": "离线"
+    },
+    "setupNeeded": "请先完成模型配置",
+    "settingsButton": "设置"
+  },
+  "search": {
+    "close": "关闭搜索",
+    "placeholder": "搜索…",
+    "clear": "清空搜索",
+    "workspacePlaceholder": "搜索对话、任务与团队",
+    "workspaceLabel": "工作区搜索",
+    "emptyPrompt": "输入关键词搜索",
+    "noResults": "没有匹配的结果",
+    "groups": {
+      "messages": "对话消息",
+      "tasks": "任务",
+      "members": "团队成员"
+    },
+    "inPage": "搜索{{title}}"
+  },
+  "shell": {
+    "backendDisconnectedTitle": "本地后台服务未连接",
+    "backendDisconnectedFallback": "尚未检测到本地后台连接凭证，当前保持离线保护状态。请确认后台守护进程已正常运行。",
+    "cannotConnectHost": "无法连接本地服务",
+    "hostUnavailableFallback": "本地后台暂时不可达，请稍后重试。",
+    "connecting": "正在连接 SuperAgent…",
+    "openingWorkspace": "正在打开工作空间…"
+  }
+}

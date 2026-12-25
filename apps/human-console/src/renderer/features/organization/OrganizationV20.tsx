@@ -9,6 +9,7 @@ import { PositionEquipmentDialog } from './PositionEquipmentDialog';
 import { ChangePositionRoleDialog, RoleKindDialog } from './RoleKindDialog';
 import { UnitCharterDialog } from './UnitCharterDialog';
 import { UnitHandoffDialog } from './UnitHandoffDialog';
+import { useTranslation } from '../../i18n/react';
 
 type OrganizationStructure = {
   staffingModels?: OrganizationSnapshot['tenant']['staffingModels'];
@@ -33,6 +34,7 @@ export function OrganizationTree({ structure, selectedUnitId, onSelectUnit, rend
   onSelectUnit(unit: OrganizationUnit): void;
   renderEmployee(employee: OrganizationEmployee): ReactNode;
 }) {
+  const { t } = useTranslation('organization');
   const branches = new Map<string, OrganizationUnit[]>();
   const staff = new Map<string, OrganizationEmployee[]>();
   for (const unit of structure.units) {
@@ -57,9 +59,9 @@ export function OrganizationTree({ structure, selectedUnitId, onSelectUnit, rend
       <button type="button" aria-current={selected ? 'true' : undefined} title={unit.name}
         className="w-full truncate rounded-lg px-2.5 py-1.5 text-left text-[12px] font-semibold hover:bg-[var(--canvas-row-hover)]"
         style={{ backgroundColor: selected ? 'var(--canvas-row-selected)' : undefined }} onClick={() => onSelectUnit(unit)}>
-        {unit.parentId === null ? '公司组织' : unit.name}
+        {unit.parentId === null ? t('common.companyRoot') : unit.name}
       </button>
-      {members.length > 0 && <ul aria-label={unit.name + '的成员'} className="space-y-0.5">
+      {members.length > 0 && <ul aria-label={t('v20.unitMembersAria', { name: unit.name })} className="space-y-0.5">
         {members.map(employee => <li key={employee.employeeId}>{renderEmployee(employee)}</li>)}
       </ul>}
       {children.length > 0 && <ul className="ml-2 space-y-2 border-l border-[var(--canvas-hairline)] pl-2">
@@ -68,14 +70,14 @@ export function OrganizationTree({ structure, selectedUnitId, onSelectUnit, rend
     </li>;
   }
 
-  return <nav aria-label="组织架构"><ul>{branch(structure.root, new Set())}</ul></nav>;
+  return <nav aria-label={t('v20.treeAria')}><ul>{branch(structure.root, new Set())}</ul></nav>;
 }
 
 type EditTarget =
   | { kind: 'staffing'; target: OrganizationStaffingTarget }
   | { kind: 'role'; roleKindId?: string }
   | { kind: 'position-role'; positionId: string }
-  | { kind: 'position'; positionId: string; section: 'apps' | 'skills' | 'brief' }
+  | { kind: 'position'; positionId: string; section: 'apps' | 'brief' }
   | { kind: 'charter' }
   | { kind: 'handoff' };
 
@@ -93,6 +95,7 @@ export function OrganizationUnitPanel({ tenantId, unit, structure, modelProfiles
   onSelectEmployee(employeeId: string): void;
   onEditOverview?(): void;
 }) {
+  const { t } = useTranslation('organization');
   const [edit, setEdit] = useState<EditTarget>();
   const close = () => setEdit(undefined);
   const root = unit.parentId === null;
@@ -103,63 +106,59 @@ export function OrganizationUnitPanel({ tenantId, unit, structure, modelProfiles
   return <div className="mx-auto max-w-[740px] space-y-6">
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-[var(--text-secondary)]">{root ? '公司负责人' : '部门负责人'}</span>
+        <span className="text-[var(--text-secondary)]">{root ? t('v20.companyHead') : t('v20.unitHead')}</span>
         {head && <GlassButton size="sm" variant="ghost" onClick={() => onSelectEmployee(head.employeeId)}>{head.displayName}</GlassButton>}
       </div>
-      {unit.active && unit.headReady===false && <p role="status">准备中，负责人尚不可接单。{unit.recoveryIssue}</p>}
-      {unit.active && unit.acceptingWork===false && <p role="status">已暂停接收新任务，原任务继续办理。</p>}
+      {unit.active && unit.headReady===false && <p role="status">{t('v20.headPreparing', { issue: unit.recoveryIssue ?? '' })}</p>}
+      {unit.active && unit.acceptingWork===false && <p role="status">{t('v20.pausedNewWork')}</p>}
       {unit.overview && <p className="whitespace-pre-wrap break-words text-sm">{unit.overview}</p>}
       {unit.charterBody && !root && <p className="whitespace-pre-wrap break-words text-sm">{unit.charterBody}</p>}
       <div className="flex flex-wrap gap-2">
         {canStaff && unit.active && unit.headReady!==false && unit.acceptingWork!==false && <>
           <GlassButton size="sm" variant="subtle" onClick={() => setEdit({
             kind: 'staffing', target: { kind: 'unit', parentUnitId: unit.unitId, parentName: unit.name },
-          })}>新建部门</GlassButton>
+          })}>{t('v20.newDepartment')}</GlassButton>
           <GlassButton size="sm" variant="subtle" onClick={() => setEdit({
             kind: 'staffing', target: { kind: 'employee', unitId: unit.unitId, unitName: unit.name },
-          })}>新增员工</GlassButton>
+          })}>{t('v20.addEmployee')}</GlassButton>
         </>}
         {canEditCharters && !root && unit.active && <GlassButton size="sm" variant="subtle"
-          onClick={() => setEdit({ kind: 'charter' })}>部门权责</GlassButton>}
-        {onEditOverview && <GlassButton size="sm" variant="ghost" onClick={onEditOverview}>编辑概览</GlassButton>}
+          onClick={() => setEdit({ kind: 'charter' })}>{t('v20.unitCharter')}</GlassButton>}
+        {onEditOverview && <GlassButton size="sm" variant="ghost" onClick={onEditOverview}>{t('v20.editOverview')}</GlassButton>}
         {canChangeOrganization && unit.active && <GlassButton size="sm" variant="subtle"
-          onClick={() => setEdit({ kind: 'handoff' })}>负责人交接</GlassButton>}
+          onClick={() => setEdit({ kind: 'handoff' })}>{t('v20.headHandoff')}</GlassButton>}
       </div>
     </section>
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">岗位</h3>
+      <h3 className="text-sm font-semibold">{t('v20.positionsTitle')}</h3>
       <ul className="apple-grouped-list-subtle divide-y divide-current/15">
         {positions.map(position => <li key={position.positionId} data-position-id={position.positionId} className="space-y-2 p-3 text-sm">
           <div>
             <p className="font-medium">{position.name}</p>
             <p className="text-[12px] text-[var(--text-secondary)]">{roles.get(position.roleKindId)?.name}
-              {position.apps.length > 0 && ` · ${position.apps.map(app => app === 'office' ? 'Office' : app === 'memory' ? 'Memory' : app).join('、')}`}
+              {position.apps.length > 0 && ` · ${position.apps.map(app => app === 'office' ? 'Office' : app === 'memory' ? 'Memory' : app).join(t('common.listSeparator'))}`}
             </p>
-            {position.skills.length > 0 && <p className="break-words text-[12px] text-[var(--text-secondary)]">技能 {position.skills.join('、')}</p>}
           </div>
           {position.active && <div className="flex flex-wrap gap-1">
             {canEditRoles && <GlassButton size="sm" variant="ghost"
-              onClick={() => setEdit({ kind: 'position-role', positionId: position.positionId })}>改选工作方式</GlassButton>}
+              onClick={() => setEdit({ kind: 'position-role', positionId: position.positionId })}>{t('v20.changeRoleKind')}</GlassButton>}
             {canEditBrief && <GlassButton size="sm" variant="ghost"
-              onClick={() => setEdit({ kind: 'position', positionId: position.positionId, section: 'brief' })}>编辑岗位说明</GlassButton>}
-            {canChangeOrganization && <>
-              <GlassButton size="sm" variant="ghost" onClick={() => setEdit({ kind: 'position', positionId: position.positionId, section: 'apps' })}>岗位应用</GlassButton>
-              <GlassButton size="sm" variant="ghost" onClick={() => setEdit({ kind: 'position', positionId: position.positionId, section: 'skills' })}>岗位技能</GlassButton>
-            </>}
+              onClick={() => setEdit({ kind: 'position', positionId: position.positionId, section: 'brief' })}>{t('v20.editPositionBrief')}</GlassButton>}
+            {canChangeOrganization && <GlassButton size="sm" variant="ghost" onClick={() => setEdit({ kind: 'position', positionId: position.positionId, section: 'apps' })}>{t('v20.positionApps')}</GlassButton>}
           </div>}
         </li>)}
       </ul>
     </section>
     {root && <section className="space-y-2">
       <header className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">共享工作方式</h3>
-        {canEditRoles && <GlassButton variant="subtle" size="sm" onClick={() => setEdit({ kind: 'role' })}>新建工作方式</GlassButton>}
+        <h3 className="text-sm font-semibold">{t('v20.sharedRoleKinds')}</h3>
+        {canEditRoles && <GlassButton variant="subtle" size="sm" onClick={() => setEdit({ kind: 'role' })}>{t('v20.newRoleKind')}</GlassButton>}
       </header>
       <ul className="apple-grouped-list-subtle divide-y divide-current/15">
         {structure.roles.filter(role => role.active).map(role => <li key={role.roleKindId} className="flex items-center justify-between gap-2 p-3 text-sm">
-          <p>{role.name} <span className="text-[12px] text-[var(--text-secondary)]">第 {role.currentVersion} 版</span></p>
+          <p>{role.name} <span className="text-[12px] text-[var(--text-secondary)]">{t('common.versionLabel', { version: role.currentVersion })}</span></p>
           {canEditRoles && <GlassButton variant="ghost" size="sm"
-            onClick={() => setEdit({ kind: 'role', roleKindId: role.roleKindId })}>编辑工作方式</GlassButton>}
+            onClick={() => setEdit({ kind: 'role', roleKindId: role.roleKindId })}>{t('v20.editRoleKind')}</GlassButton>}
         </li>)}
       </ul>
     </section>}

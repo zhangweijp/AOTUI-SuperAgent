@@ -3,15 +3,15 @@ import type { AddEmployeeToPositionInput, AddPositionWithStaffInput, AppReleaseP
   ChiefMessagesQuery, CreateRoleKindInput, CreateUnitWithStaffInput, DeactivateRoleKindInput, DecideAppRequestInput, EditCompanyInput, EditOrganizationTextInput,
   EntityRef, HoldStaffingRegistrationInput, HumanTaskReviewInput, InitiateUnitHandoffInput, ListAppRequestsQuery, OfficeAttentionCursor, OfficeRef, OfficeServiceOptions, OfficeWorkerBinding, PrivateChannelSeed,
   ProvisionTenantInput, PublishPositionBriefInput, PublishRoleKindInput, PublishStaffingRegistrationInput, ReadStaffingRegistrationInput, ReconfirmAppRequestInput, RenameOrganizationInput, SendChiefMessageInput,
-  SubmitAppRequestInput, TransferEmployeePositionInput, UpdatePositionAppsInput, UpdatePositionSkillsInput } from '../contracts.js';
+  SubmitAppRequestInput, TransferEmployeePositionInput, UpdatePositionAppsInput } from '../contracts.js';
 import { currentApprovalNotice, decideAppRequest, listAppRequests, listTenantEffectiveApps, readAppRequest, readEmployeeEffectiveApps,
   reconfirmAppRequest, submitAppRequest } from './app-requests.js';
 import { dueReminderIsCurrent, expireReminders } from './calendar.js';
-import { listChiefMessages, sendChiefMessage } from './chat.js';
+import { chiefFeed, listChiefMessages, sendChiefMessage } from './chat.js';
 import { configurePrivateChannels } from './channels.js';
 import { changeUnitCharter, currentCharterNotice, unitCharter, type CharterCommand } from './charters.js';
 import { employeePrincipal, HUMAN, OfficeDb, OfficeError, requireOffice, text, type EmployeeRow } from './database.js';
-import { getEmployeeWork, grantCleanupRole, listAuditConversations, listTasks, overviewTasks, readAuditMessages, readTask,
+import { getEmployeeWork, grantCleanupRole, listAuditConversations, listEmployeeSchedule, listTasks, overviewTasks, readAuditMessages, readTask,
   recordHumanVerification, revokeCleanupRole, submitAuthorizedCleanupAction,
   type AuditConversationsQuery, type AuditMessagesQuery, type HumanCancellationInput, type TaskListQuery } from './human.js';
 import type { GrantCleanupInput, HumanVerificationInput } from './cleanup.js';
@@ -22,14 +22,14 @@ import { currentKnowledgeNotice } from './knowledge.js';
 import { listOwnerPublishedKnowledge, publishCompanyKnowledge, readOwnerPublishedKnowledge, type CompanyKnowledgeReleaseInput } from './knowledge.js';
 import { addEmployeeToPosition, addPositionWithStaff, changePositionRoleKind, createRoleKind, createUnitWithStaff,
   deactivateRoleKind, editCompany, editOwnerOrganizationText, getOrganization, getTrustedGuidance, holdStaffingRegistration, provisionTenant,
-  publishPositionBrief, publishRoleKindVersion, publishStaffingRegistration, readStaffingAuthority, readStaffingRegistration, renameOrganization, updatePositionApps, updatePositionSkills } from './organization.js';
+  publishPositionBrief, publishRoleKindVersion, publishStaffingRegistration, readStaffingAuthority, readStaffingRegistration, renameOrganization, updatePositionApps } from './organization.js';
 import { attentionViews, officeSnapshot, prepareAttentionDetails, privateMentionHome, openDetail,
   type AttentionDetail, type DetailNavigation, type Navigation, type PreparedAttentionView } from './projections.js';
 import { assertReference, getTask, getVisibleMessage } from './read-model.js';
 import { applyUnitHandoff, cancelUnitHandoff, enqueuePendingHandoffTasks, initiateUnitHandoff, listUnitHandoffs, readUnitHandoff } from './router-handoff.js';
 import { readModelHandoffSource, reviewHumanTask } from './tasks.js';
 import { acknowledgeAttention, acknowledgeProjection, bindWorkerInstance, discardUnstartedWorker,
-  pendingAttentions, prepareWorker, readPublishedAttention, readWorkerPublication, recordRelease, registerWorker, renewWorker,
+  pendingAttentions, prepareWorker, readPublishedAttention, readWorkerPublication, reconcileUnstartedWorker, recordRelease, registerWorker, renewWorker,
   getRegisteredWorker, requireCurrentInstallationBinding, workerActor,
   type AttentionViewClaim, type PublishedAttentionFilter } from './workers.js';
 
@@ -112,6 +112,7 @@ export function officeOperations(options: OfficeServiceOptions) {
       if (!target) return;
       let taskRevision: number | undefined;
       let message: AttentionDetail['message'];
+      let ownerMessage = false;
       let summary = 'Office has a current ' + row.kind.replace('_', ' ') + ' for you.';
       let hint = attentionHints[target.entity_type];
       if (row.kind === 'unit_published') {
@@ -120,6 +121,7 @@ export function officeOperations(options: OfficeServiceOptions) {
       }
       if (target.entity_type === 'message') {
         const original = getVisibleMessage(db, row.tenantId, target.id, principal);
+        ownerMessage = original.author === HUMAN;
         message = { conversationId: original.conversation_id, seq: original.seq };
         const name = original.author === HUMAN ? 'Owner' :
           db.employee(row.tenantId, original.author.slice('employee:'.length), false).name;
@@ -138,7 +140,7 @@ export function officeOperations(options: OfficeServiceOptions) {
         if (row.revision !== null && task.revision !== row.revision) return;
         taskRevision = task.revision;
       }
-      return { requestId, target, taskRevision, ...(message && { message }),
+      return { requestId, target, taskRevision, ownerMessage, ...(message && { message }),
         acceptedAt: row.acceptedAt, payload: { event: row.kind, summary, ...(hint && { hint }) } };
     } catch (error) {
       if (!(error instanceof OfficeError) || error.code !== 'NOT_FOUND') throw error;
@@ -171,8 +173,6 @@ export function officeOperations(options: OfficeServiceOptions) {
       db.write(() => publishPositionBrief(db, tenantId, options.spaceId, organizationPrincipal(tenantId, actor), positionId, input)),
     updatePositionApps: (tenantId: string, positionId: string, input: UpdatePositionAppsInput, actor?: OfficeWorkerBinding) =>
       db.write(() => updatePositionApps(db, tenantId, options.spaceId, organizationPrincipal(tenantId, actor), positionId, input)),
-    updatePositionSkills: (tenantId: string, positionId: string, input: UpdatePositionSkillsInput, actor?: OfficeWorkerBinding) =>
-      db.write(() => updatePositionSkills(db, tenantId, options.spaceId, organizationPrincipal(tenantId, actor), positionId, input)),
     submitAppRequest: (tenantId: string, input: SubmitAppRequestInput, actor?: OfficeWorkerBinding) =>
       db.write(() => submitAppRequest(db, tenantId, options.spaceId, organizationPrincipal(tenantId, actor), input)),
     reconfirmAppRequest: (tenantId: string, requestId: string, input: ReconfirmAppRequestInput, actor?: OfficeWorkerBinding) =>
@@ -252,7 +252,9 @@ export function officeOperations(options: OfficeServiceOptions) {
         enqueuePendingHandoffTasks(db, binding.tenantId, binding.employeeId, binding.grantId);
       }
     }),
-    sendChiefMessage: (tenantId: string, input: SendChiefMessageInput) => db.write(() => sendChiefMessage(db, tenantId, input)),
+    chiefFeed: (tenantId: string, after?: number) => db.read(() => chiefFeed(db, tenantId, after)),
+    sendChiefMessage: (tenantId: string, input: SendChiefMessageInput, binding?: string) =>
+      db.write(() => sendChiefMessage(db, tenantId, input, binding)),
     listChiefMessages: (tenantId: string, query?: ChiefMessagesQuery) => db.read(() => listChiefMessages(db, tenantId, query)),
     listTasks: (tenantId: string, query?: TaskListQuery) => db.read(() => listTasks(db, tenantId, query)),
     readTask: (tenantId: string, taskId: string) => db.read(() => readTask(db, tenantId, taskId)),
@@ -262,6 +264,7 @@ export function officeOperations(options: OfficeServiceOptions) {
       readModelHandoffSource(db, requireCurrentInstallationBinding(db, options.spaceId, binding), taskId)),
     overviewTasks: (tenantId: string) => db.read(() => overviewTasks(db, tenantId)),
     getEmployeeWork: (tenantId: string, employeeId: string) => db.read(() => getEmployeeWork(db, tenantId, employeeId)),
+    listEmployeeSchedule: (tenantId: string, employeeId: string) => db.read(() => listEmployeeSchedule(db, tenantId, employeeId)),
     listAuditConversations: (tenantId: string, query?: AuditConversationsQuery) =>
       db.read(() => listAuditConversations(db, tenantId, query)),
     readAuditMessages: (tenantId: string, conversationId: string, query?: AuditMessagesQuery) =>
@@ -350,7 +353,9 @@ export function officeOperations(options: OfficeServiceOptions) {
       const actor = requireCurrentInstallationBinding(db, options.spaceId, binding);
       return requestIds.slice(0, 100).flatMap(id => {
         const notice = currentAttention(id, actor);
-        return notice ? [{ requestId: id, acceptedAt: notice.acceptedAt, payload: notice.payload }] : [];
+        return notice ? [{ requestId: id, acceptedAt: notice.acceptedAt, payload: notice.payload,
+          ...(notice.ownerMessage && {ownerMessage: true}),
+          ...(notice.target.entity_type === 'task' && {taskId: notice.target.id}) }] : [];
       });
     }),
     setAttentionBatch: (bindingId: string, requestIds: readonly string[]) => {
@@ -368,6 +373,11 @@ export function officeOperations(options: OfficeServiceOptions) {
     discardUnstartedWorker: (bindingId: string) => {
       db.write(() => discardUnstartedWorker(db, options, bindingId));
       attentionBatches.delete(bindingId);
+    },
+    reconcileUnstartedWorker: (bindingId: string) => {
+      const outcome = db.write(() => reconcileUnstartedWorker(db, options, bindingId));
+      if (outcome.unstarted) attentionBatches.delete(bindingId);
+      return outcome;
     },
     onAppInstanceReleased: (proof: AppReleaseProof) => {
       const bindings = db.write(() => recordRelease(db, options, proof));
@@ -408,15 +418,6 @@ export function officeOperations(options: OfficeServiceOptions) {
     }),
     open_detail: (credential: string, registrationId: string, target: OfficeRef, details: readonly DetailNavigation[]) =>
       db.read(() => openDetail(db, workerActor(db, options, credential, registrationId), target, details)),
-    readWorkerSkillScope: (credential: string, registrationId: string) => db.read(() => {
-      const actor = workerActor(db, options, credential, registrationId);
-      const installation = db.installation(actor.tenant_id, actor.employee_id);
-      requireOffice(installation, 'INSTALLATION_UNAVAILABLE', 'Office Skill access requires the current installation.');
-      const guidance = getTrustedGuidance(db, actor.tenant_id, options.spaceId, actor.agent_id);
-      return { binding: { tenantId: actor.tenant_id, employeeId: actor.employee_id, agentId: actor.agent_id,
-        installationId: installation.installation_id, incarnationId: installation.incarnation_id, grantId: installation.grant_id },
-        registrationId, positionId: guidance.positionId, positionRevision: guidance.positionRevision, positionSkills: guidance.positionSkills };
-    }),
     conversation_window: (credential: string, registrationId: string, conversationId: string, window: ConversationWindow | undefined,
       anchor: EntityRef, direction: 'before' | 'after', count?: number) =>
       db.read(() => extendConversation(db, workerActor(db, options, credential, registrationId), conversationId,
@@ -442,6 +443,16 @@ export interface Request {
   id: number;
   method: OfficeMethod;
   args: unknown[];
+  locale?: import('../i18n/index.js').OfficeLocale;
 }
 
-export type Reply = { id: number; ok: true; result?: unknown } | { id: number; ok: false; code: string; message: string };
+export type Reply =
+  | { id: number; ok: true; result?: unknown }
+  | {
+      id: number;
+      ok: false;
+      code: string;
+      message: string;
+      messageKey?: string;
+      messageParams?: Record<string, string | number>;
+    };

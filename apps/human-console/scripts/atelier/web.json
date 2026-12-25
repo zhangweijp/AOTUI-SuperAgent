@@ -1,0 +1,17 @@
+{
+  "size": 384,
+  "stageMotionSize": 1024,
+  "fps": 12,
+  "portraitSize": 256,
+  "outfits": {
+    "tang":"tang/gesture", "uz-bukhara":"world/uz-bukhara",
+    "ming":"ming/gesture", "han":"han/gesture", "jin":"jin/gesture",
+    "gr-peplos":"world/gr-peplos", "ottoman-entari":"world/ottoman-entari",
+    "eg-linen":"world/eg-linen", "sc-highland":"world/sc-highland",
+    "in-nivi":"world/in-nivi", "mx-tehuana":"world/mx-tehuana",
+    "ir-safavid":"world/ir-safavid", "no-hardanger":"world/no-hardanger",
+    "rome-toga":"world/rome-toga", "ma-caftan":"world/ma-caftan",
+    "fr-court":"world/fr-court", "ua-poltava":"world/ua-poltava",
+    "pe-uncu":"world/pe-uncu", "it-florence":"world/it-florence","ng-agbada":"world/ng-agbada"
+  }
+}

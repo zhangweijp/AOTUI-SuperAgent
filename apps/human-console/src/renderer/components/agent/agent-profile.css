@@ -1,0 +1,494 @@
+/* 白瓷淡彩 2.1 · AgentProfileModal & Right Rail
+ * Concentric macOS superellipse radii (30px -> 16px -> 12px / 10px)
+ * Tonal surface hierarchy (白 -> 灰 -> 白) with zero wireframe borders.
+ */
+
+.agent-profile-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--modal-scrim);
+}
+
+.glass-sheet.agent-profile-modal {
+  width: min(960px, calc(100vw - 40px));
+  height: min(680px, calc(100dvh - 40px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--shell-inset);
+  border: none;
+  border-radius: var(--radius-panel);
+  background: var(--canvas-surface);
+  box-shadow: var(--glass-sheet-shadow);
+}
+
+.agent-profile-modal:focus {
+  outline: none;
+}
+
+.agent-profile-root {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.agent-profile-embedded {
+  width: 100%;
+  height: 100%;
+}
+
+.agent-profile-layout {
+  display: grid;
+  grid-template-columns: clamp(210px, 32%, 268px) minmax(0, 1fr);
+  gap: var(--shell-inset);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Left column: mist-gray first-level container (雾灰) */
+.agent-profile-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: none;
+  border-radius: var(--radius-card);
+  background: var(--canvas-surface-grouped);
+  overflow-y: auto;
+}
+
+/* Inner white porcelain stage (白瓷) */
+.agent-profile-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px 14px 18px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: var(--canvas-surface-elevated);
+}
+
+.agent-profile-side .agent-profile-stage {
+  flex: 1 0 auto;
+  padding: 8px 0 18px;
+  gap: 8px;
+}
+
+/* Let the controls take their natural height and fit the square HD frame
+   into the space above them, using the transparent side margins. */
+.agent-profile-side .agent-profile-stage > .cat-avatar {
+  container-type: size;
+  flex: 1 0 140px;
+  width: 100% !important;
+  height: auto !important;
+  align-items: center;
+  justify-content: center;
+  overflow: clip;
+}
+
+.agent-profile-side .agent-profile-stage > .cat-avatar :is(canvas, [data-garment-look]) {
+  flex: none;
+  /* The widest idle pose occupies about 65% of the square frame. */
+  max-width: min(100cqh, 140cqw);
+  height: auto !important;
+  aspect-ratio: 1;
+}
+
+.agent-profile-side .agent-profile-stage > .text-center {
+  padding-inline: 14px;
+}
+
+.agent-profile-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-profile-controls-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.agent-profile-action-btn {
+  min-height: 36px;
+  border-radius: var(--radius-row);
+}
+
+.agent-profile-action-btn:only-child {
+  grid-column: 1 / -1;
+}
+
+/* Right column: white outer frame with unified mist-gray body panel (白 -> 灰 -> 白) */
+.agent-profile-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.agent-profile-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 12px 2px;
+  overflow-x: auto;
+  white-space: nowrap;
+  border: none;
+  flex: none;
+}
+
+/* Unified mist-gray content container shared by all 5 tabs */
+.agent-profile-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  border: none;
+  border-radius: var(--radius-card);
+  background: var(--canvas-surface-grouped);
+  overscroll-behavior: contain;
+}
+
+.agent-profile-body.is-wardrobe {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.agent-wardrobe-layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.agent-wardrobe-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+/* Leave the embedded save control clear of the floating assistant. */
+.agent-profile-embedded .agent-wardrobe-footer {
+  padding-right: 44px;
+}
+
+.agent-wardrobe-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+/* Task view filter placed at top-right of mist-gray container (matches TasksPage) */
+.agent-task-filter {
+  background: var(--canvas-surface-elevated);
+  color: var(--text-primary);
+  padding: 5px 10px;
+  border-radius: var(--radius-row);
+}
+
+.agent-task-filter:hover {
+  background: var(--canvas-row-selected);
+}
+
+/* Optional grouped mist-gray container (used outside unified modal body) */
+.agent-profile-group {
+  border: none;
+  border-radius: var(--radius-card);
+  background: var(--canvas-surface-grouped);
+  padding: 12px;
+}
+
+/* White porcelain row card inside mist-gray panel */
+.agent-profile-row {
+  border: none;
+  border-radius: var(--radius-control);
+  background: var(--canvas-surface-elevated);
+  padding: 11px 13px;
+}
+
+/* Activity & reminder card: white porcelain directly inside mist-gray panel */
+.agent-activity-card {
+  border: none;
+  border-radius: var(--radius-control);
+  background: var(--canvas-surface-elevated);
+  padding: 13px 15px;
+}
+
+/* Mist-gray pill tag inside white activity card */
+.agent-activity-app-tag {
+  background: var(--canvas-surface-grouped);
+  color: var(--text-secondary);
+}
+
+/* Mist-gray code/preview block inside white activity card */
+.agent-activity-pre {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: var(--radius-row);
+  background: var(--canvas-surface-grouped);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow: auto;
+}
+
+/* Topbar switcher: prominent four-corner rounded rectangle (matches macOS concentric geometry) */
+.agent-profile-topbar .apple-segmented {
+  border-radius: 12px;
+  padding: 4px;
+  gap: 3px;
+}
+
+.agent-profile-topbar .apple-segmented-item {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  border-radius: 8px;
+}
+
+/* Harmonize right-rail segmented controls to four-corner rounded rectangles */
+:is(.conversation-rail, .conversation-detail-dialog) .apple-segmented {
+  border-radius: 10px;
+  padding: 3px;
+}
+
+:is(.conversation-rail, .conversation-detail-dialog) .apple-segmented-item {
+  border-radius: 7px;
+}
+
+/* Unified monochrome white/gray active state for topbar & right rail capsules */
+:is(.agent-profile-topbar, .conversation-rail, .conversation-detail-dialog) .apple-segmented-item[aria-selected='true'],
+:is(.agent-profile-topbar, .conversation-rail, .conversation-detail-dialog) .apple-segmented-item[data-active='true'] {
+  background: var(--segmented-thumb);
+  color: var(--text-heading);
+  font-weight: 600;
+}
+
+/* Harmonize embedded CatWardrobe inside tonal modal/embedded panel (white option containers, gray selection) */
+.agent-profile-root .cat-wardrobe-tabs,
+.agent-profile-root .cat-wardrobe-gender-switch {
+  background: var(--canvas-surface-elevated);
+  border-radius: var(--radius-control);
+}
+
+.agent-profile-root .cat-wardrobe-tab[data-active='true'],
+.agent-profile-root .cat-wardrobe-gender-btn[data-active='true'] {
+  background: var(--canvas-surface-grouped);
+  color: var(--text-heading);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.agent-profile-root .cat-wardrobe-surface {
+  border: none;
+  border-radius: var(--radius-control);
+  background: var(--canvas-surface-elevated);
+  padding: 8px;
+}
+
+.agent-profile-root .cat-wardrobe-chip,
+.agent-profile-root .cat-wardrobe-outfit-card {
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+}
+
+.agent-profile-root .cat-wardrobe-chip:hover,
+.agent-profile-root .cat-wardrobe-outfit-card:hover {
+  background: var(--canvas-row-hover);
+}
+
+.agent-profile-root .cat-wardrobe-chip[data-selected='true'],
+.agent-profile-root .cat-wardrobe-outfit-card[data-selected='true'] {
+  background: var(--canvas-surface-grouped);
+  color: var(--text-heading);
+  font-weight: 600;
+}
+
+.agent-wardrobe-action-btn {
+  min-height: 36px;
+  padding-inline: 16px;
+  font-size: 13px;
+  border-radius: var(--radius-row);
+  color: var(--text-heading);
+  font-weight: 600;
+}
+
+/* Right rail cards (ConversationRightRail) */
+.agent-rail-card {
+  border: none;
+  border-radius: var(--radius-card);
+  background: var(--canvas-surface-grouped);
+  padding: 14px;
+}
+
+.agent-rail-card + .agent-rail-card {
+  margin-top: 10px;
+}
+
+.agent-rail-profile-card {
+  padding: 8px;
+}
+
+.agent-rail-profile-card .agent-profile-stage {
+  padding: 4px 4px 12px;
+  gap: 4px;
+}
+
+.agent-rail-profile-card .cat-avatar {
+  width: min(100%, clamp(220px, 31dvh, 256px)) !important;
+  height: auto !important;
+  aspect-ratio: 1;
+}
+
+.agent-rail-profile-card .cat-avatar canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.agent-stage-name-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 2px 6px 2px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-heading);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-apple);
+}
+
+.agent-stage-name-btn:hover:not(:disabled) {
+  background: var(--canvas-row-hover);
+}
+
+.agent-stage-name-btn:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.agent-stage-name-chevron {
+  color: var(--text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-apple), color var(--duration-fast) var(--ease-apple);
+}
+
+.agent-stage-name-btn:hover:not(:disabled) .agent-stage-name-chevron {
+  color: var(--text-heading);
+  transform: translateX(2px);
+}
+
+.agent-rail-expand-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: var(--canvas-surface-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-apple),
+    color var(--duration-fast) var(--ease-apple);
+}
+
+.agent-rail-expand-btn:hover {
+  background: var(--canvas-row-selected);
+  color: var(--text-heading);
+}
+
+.agent-rail-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.agent-rail-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: var(--canvas-surface-elevated);
+  text-align: left;
+  font-size: 12px;
+  transition: background-color var(--duration-fast) var(--ease-apple);
+}
+
+button.agent-rail-row {
+  cursor: pointer;
+}
+
+button.agent-rail-row:hover {
+  background: var(--canvas-row-selected);
+}
+
+@supports (corner-shape: superellipse(1.26)) {
+  .agent-profile-modal,
+  .agent-profile-side,
+  .agent-profile-stage,
+  .agent-profile-body,
+  .agent-profile-group,
+  .agent-profile-row,
+  .agent-activity-card,
+  .agent-activity-pre,
+  .agent-profile-topbar .apple-segmented,
+  .agent-profile-topbar .apple-segmented-item,
+  .cat-wardrobe-tabs,
+  .cat-wardrobe-tab,
+  .cat-wardrobe-gender-switch,
+  .cat-wardrobe-gender-btn,
+  .cat-wardrobe-surface,
+  .agent-rail-card,
+  .agent-rail-row,
+  .agent-rail-expand-btn {
+    corner-shape: superellipse(1.26);
+  }
+}
+
+@container (max-width: 740px) {
+  .agent-profile-topbar .apple-segmented-item {
+    padding-inline: 9px;
+  }
+}
+
+@container (max-width: 570px) {
+  .agent-profile-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 45%) minmax(0, 1fr);
+  }
+}

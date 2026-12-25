@@ -1,3 +1,4 @@
+import type {ReasoningEffort} from '../contracts/api';
 import {
   isExhaustedProviderRetryBlocking,
   isRecoverableModelFailureBlocking,
@@ -14,6 +15,8 @@ import type {
   BlockingReason,
   BootstrapStatusResponse,
   CatalogModel,
+  ChannelChange,
+  ChannelStatus,
   ChiefMessageItem,
   ChiefMessagesQuery,
   CompanyKnowledgeReleaseResult,
@@ -26,7 +29,12 @@ import type {
   CursorPage,
   EditCompanyInput,
   EditOrganizationTextInput,
+  EmployeeActivitiesQuery,
+  EmployeeActivitiesResponse,
+  EmployeeScheduleResponse,
+  AgentActivityEntry,
   EmployeeInspectorResponse,
+  EmployeeModelSwitch, RequestModelSwitchInput, RequestModelSwitchResult,
   EmployeeProfileSummary,
   GovernanceHostSnapshot,
   GrantCleanupRoleInput,
@@ -34,6 +42,8 @@ import type {
   HostControlActionResult,
   HostRuntimeStatus,
   HumanApiClient,
+  LauncherChannelBrief,
+  MessagePlatform,
   ModelProfileSummary,
   NeedsYouItem,
   OrganizationSnapshot,
@@ -47,6 +57,7 @@ import type {
   SendChiefMessageResponse,
   SetInitialEmployeeModelInput,
   SetInitialEmployeeModelResult,
+  WorkspaceLauncherSummary,
   SubmitAuthorizedCleanupActionInput,
   TaskDetailResponse,
   TaskTreeFilter,
@@ -116,11 +127,18 @@ function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
     pendingAttentionCount: 0,
     associatedTasks: [
       {
-        taskId: 'task_inv_root',
-        title: '八张供应商发票差额复核与 SOP 汇总',
-        relation: 'chief_delivery',
-        status: 'accepted',
+        taskId: 'task_q4_root',
+        title: 'Q4 差旅报销抽检与异常归类',
+        relation: 'reviewer',
+        status: 'assigned',
         cancellationCleanupStatus: null,
+      },
+      {
+        taskId: 'task_cancel_demo',
+        title: '旧供应商银行回单批量对账（已撤回待核查）',
+        relation: 'cleanup_actor',
+        status: 'cancelled',
+        cancellationCleanupStatus: 'cleanup_pending',
       },
     ],
     asOf: '2026-12-10T12:42:00.000Z',
@@ -204,6 +222,58 @@ function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
     employmentStatus: 'active',
     modelProfile: profile,
     activity: executorActivity,
+  };
+
+  const sleeperActivity: AgentActivitySummary = {
+    employeeId: 'emp_ns_sleep',
+    agentId: 'agt_ns_sleep',
+    displayName: '陆晚星',
+    role: 'executor',
+    employmentStatus: 'active',
+    hostStatus: { primary: 'Dormant' },
+    blockingReason: 'none',
+    pendingAttentionCount: 0,
+    associatedTasks: [],
+    asOf: '2026-12-10T12:42:00.000Z',
+  };
+
+  const sleeperExec: EmployeeProfileSummary = {
+    employeeId: 'emp_ns_sleep',
+    agentId: 'agt_ns_sleep',
+    displayName: '陆晚星',
+    role: 'executor',
+    departmentId: 'dept_ns_fin',
+    departmentName: '财务复核部',
+    employmentStatus: 'active',
+    modelProfile: profile,
+    activity: sleeperActivity,
+  };
+
+  const errorActivity: AgentActivitySummary = {
+    employeeId: 'emp_ns_err',
+    agentId: 'agt_ns_err',
+    displayName: '顾辰安',
+    role: 'executor',
+    employmentStatus: 'active',
+    hostStatus: { primary: 'Resident', substate: 'HotIdle' },
+    blockingReason: 'provider_auth_or_config_error',
+    blockingDetail: 'PROVIDER_HTTP_401',
+    blockingSince: '2026-12-10T12:39:00.000Z',
+    pendingAttentionCount: 1,
+    associatedTasks: [],
+    asOf: '2026-12-10T12:42:00.000Z',
+  };
+
+  const errorExec: EmployeeProfileSummary = {
+    employeeId: 'emp_ns_err',
+    agentId: 'agt_ns_err',
+    displayName: '顾辰安',
+    role: 'executor',
+    departmentId: 'dept_ns_fin',
+    departmentName: '财务复核部',
+    employmentStatus: 'active',
+    modelProfile: profile,
+    activity: errorActivity,
   };
 
   const pOwner = { kind: 'human_owner' as const, displayName: '你（Owner）' };
@@ -787,6 +857,28 @@ function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
     })),
   };
 
+  const channelId = 'channel_ns_finance';
+  const threadId = 'thread_ns_freight';
+  const post: AuditMessageItem = {
+    conversationId: channelId, messageId: 'ns_freight_post', seq: 1, sender: pRouter,
+    content: '八张发票的运费需要单独说明，请补充合同依据。', createdAt: '2026-12-10T12:30:00.000Z',
+  };
+  const response: AuditMessageItem = {
+    conversationId: threadId, messageId: 'ns_freight_reply', seq: 1, sender: pExec,
+    content: '已按合同第 4.2 条补充 680 元运费说明。', createdAt: '2026-12-10T12:41:00.000Z',
+  };
+  const participants = [pChief, pRouter, pExec];
+  conversations.push({
+    conversationId: channelId, kind: 'channel', title: router.departmentName ?? '财务复核部',
+    participants, latestMessageSeq: 1, latestMessagePreview: post.content, latestActivityAt: post.createdAt, isChiefDirect: false,
+  }, {
+    conversationId: threadId, kind: 'thread', title: '运费复核', parentConversationId: channelId,
+    parentMessageId: post.messageId, linkedTask: {taskId: 'task_inv_root', title: '八张供应商发票复核'},
+    participants, latestMessageSeq: 1, latestMessagePreview: response.content, latestActivityAt: response.createdAt, isChiefDirect: false,
+  });
+  messagesByConversation[channelId] = [post];
+  messagesByConversation[threadId] = [response];
+
   const governance: GovernanceHostSnapshot = {
     hostOnline: true,
     hostEpoch: 4,
@@ -881,6 +973,56 @@ function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
         },
         pendingAttentionCount: 1,
       },
+      {
+        employeeId: sleeperExec.employeeId,
+        agentId: sleeperExec.agentId,
+        displayName: sleeperExec.displayName,
+        role: 'executor',
+        activity: sleeperActivity,
+        operationalControl: {
+          paused: false,
+          controlRevision: 1,
+          recoveryBlocked: false,
+          revocationConverging: false,
+        },
+        appGrants: [
+          {
+            installationId: 'inst_office_sleep',
+            appDefinitionId: 'aotui.office',
+            appName: 'Office',
+            grantId: 'grant_ns_sleep',
+            status: 'active',
+            updatedAt: '2026-12-10T09:10:05.000Z',
+          },
+        ],
+        lastCloseReport: null,
+        pendingAttentionCount: 0,
+      },
+      {
+        employeeId: errorExec.employeeId,
+        agentId: errorExec.agentId,
+        displayName: errorExec.displayName,
+        role: 'executor',
+        activity: errorActivity,
+        operationalControl: {
+          paused: false,
+          controlRevision: 1,
+          recoveryBlocked: false,
+          revocationConverging: false,
+        },
+        appGrants: [
+          {
+            installationId: 'inst_office_err',
+            appDefinitionId: 'aotui.office',
+            appName: 'Office',
+            grantId: 'grant_ns_err',
+            status: 'active',
+            updatedAt: '2026-12-10T09:10:05.000Z',
+          },
+        ],
+        lastCloseReport: null,
+        pendingAttentionCount: 1,
+      },
     ],
     asOf: '2026-12-10T12:42:00.000Z',
   };
@@ -969,7 +1111,7 @@ function makeTenantNorthstar(profile: ModelProfileSummary): TenantFixtureData {
   return {
     company,
     chief,
-    departments: [{ departmentId: 'dept_ns_fin', name: '财务复核部', router, executors: [executor] }],
+    departments: [{ departmentId: 'dept_ns_fin', name: '财务复核部', router, executors: [executor, sleeperExec, errorExec] }],
     chiefMessages,
     conversations,
     messagesByConversation,
@@ -1179,14 +1321,23 @@ function makeTenantOrion(profile: ModelProfileSummary): TenantFixtureData {
  * 实现与 LocalHumanApiClient 相同的契约接口，仅用于 AOTUI_FIXTURE_MODE=1 界面自检与单测；
  * 支持真实幂等操作键校验、A03 §4 报告/确认主体分离校验与多公司隔离。
  */
+const fixturePlatforms: readonly MessagePlatform[] = ['feishu', 'slack', 'telegram'];
+
+function makeEmptyChannel(): ChannelStatus {
+  return { revision: 0, configured: false, enabled: false, bound: false, connection: 'off', failed: false };
+}
+
 export class FixtureHumanApiClient implements HumanApiClient {
   readonly mode = 'fixture' as const;
 
   private hostOnline = true;
   private modelProfiles: ModelProfileSummary[];
+  private choices=new Map<string,EmployeeModelSwitch>();
   private untouchedAgents = new Set<string>();
   private modelBindings = new Map<string, { intent: string; result: SetInitialEmployeeModelResult }>();
   private tenants = new Map<string, TenantFixtureData>();
+  private channelsByTenant = new Map<string, Record<MessagePlatform, ChannelStatus>>();
+  private pairCodes = new Map<string, string>();
   private provisioningByKey = new Map<
     string,
     { inputHash: string; result: CompanyProvisioningResult }
@@ -1220,6 +1371,68 @@ export class FixtureHumanApiClient implements HumanApiClient {
     const or = makeTenantOrion(defaultProfile);
     this.tenants.set(ns.company.tenantId, ns);
     this.tenants.set(or.company.tenantId, or);
+    this.channelsByTenant.set(ns.company.tenantId, {
+      feishu: { revision: 2, configured: true, enabled: true, bound: true, connection: 'online', failed: false },
+      slack: { revision: 2, configured: true, enabled: true, bound: true, connection: 'online', failed: false },
+      telegram: makeEmptyChannel(),
+    });
+    this.channelsByTenant.set(or.company.tenantId, {
+      feishu: { revision: 2, configured: true, enabled: true, bound: true, connection: 'online', failed: false },
+      slack: makeEmptyChannel(),
+      telegram: makeEmptyChannel(),
+    });
+  }
+
+  private getChannelMap(tenantId: string): Record<MessagePlatform, ChannelStatus> {
+    this.getTenantOrThrow(tenantId);
+    let map = this.channelsByTenant.get(tenantId);
+    if (!map) {
+      map = { feishu: makeEmptyChannel(), slack: makeEmptyChannel(), telegram: makeEmptyChannel() };
+      this.channelsByTenant.set(tenantId, map);
+    }
+    return map;
+  }
+
+  async getChannel(tenantId: string, platform: MessagePlatform): Promise<ChannelStatus> {
+    return { ...this.getChannelMap(tenantId)[platform] };
+  }
+
+  async changeChannel(
+    tenantId: string,
+    platform: MessagePlatform,
+    input: ChannelChange,
+  ): Promise<ChannelStatus & { code?: string }> {
+    const map = this.getChannelMap(tenantId);
+    const cur = map[platform];
+    const pairKey = `${tenantId}:${platform}`;
+    if (input.revision !== cur.revision) {
+      throw new ApiClientError(409, { code: 'REVISION_CONFLICT', message: '渠道状态已更新，请重试。' });
+    }
+    let next: ChannelStatus = { ...cur, revision: cur.revision + 1 };
+    let code: string | undefined;
+    if (input.action === 'save') {
+      next = { revision: cur.revision + 1, configured: true, enabled: true, bound: false, connection: 'online', failed: false };
+    } else if (input.action === 'reconnect') {
+      next = { ...next, enabled: true, connection: cur.configured ? 'online' : 'off', failed: false };
+    } else if (input.action === 'disable') {
+      next = { ...next, enabled: false, bound: false, connection: 'off', expires: undefined, requestedAt: undefined };
+      this.pairCodes.delete(pairKey);
+    } else if (input.action === 'pair') {
+      code = `PAIR-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      this.pairCodes.set(pairKey, code);
+      next = { ...next, expires: Date.now() + 5 * 60_000, requestedAt: undefined };
+    } else if (input.action === 'confirm') {
+      this.pairCodes.delete(pairKey);
+      next = { ...next, bound: true, expires: undefined, requestedAt: undefined };
+    } else if (input.action === 'unbind') {
+      this.pairCodes.delete(pairKey);
+      next = { ...next, bound: false, expires: undefined, requestedAt: undefined };
+    } else if (input.action === 'retry' || input.action === 'received' || input.action === 'retryUnknown') {
+      next = { ...next, failed: false, uncertain: undefined, reviewKey: undefined };
+    }
+    map[platform] = next;
+    this.emitInvalidation(tenantId, ['overview']);
+    return { ...next, ...(code ? { code } : {}) };
   }
 
   private emitInvalidation(tenantId: string, resources: TenantInvalidationResource[]): void {
@@ -1250,35 +1463,160 @@ export class FixtureHumanApiClient implements HumanApiClient {
     return data;
   }
 
+  private webSettings:import('../contracts/api').WebSettings={
+    revision:0,search:'auto',fetch:'http',credential:'auto',denied:[],ready:false,employees:[],profiles:[],
+  };
+  async getWebSettings(){
+    const profiles=this.modelProfiles.filter(p=>p.status==='valid'&&
+      ((p.providerId==='deepseek'&&p.baseURL==='https://api.deepseek.com')||
+       (p.providerId==='deepseek-official'&&p.baseURL==='https://api.deepseek.com/anthropic/v1')))
+      .map(p=>({id:p.profileId,label:p.label||p.modelId}));
+    const employees = [...this.tenants.values()].flatMap(t => this.employees(t).map(e => ({
+      agentId: e.agentId, tenantId: t.company.tenantId, name: e.displayName,
+    })));
+    return {...this.webSettings,employees,profiles,autoProfile:profiles.length===1?profiles[0]?.id:undefined,
+      autoAmbiguous:profiles.length>1,ready:this.webSettings.credential==='auto'?profiles.length===1:this.webSettings.ready};
+  }
+  async updateWebSettings(input:import('../contracts/api').WebInput){
+    const {revision,credential,search,fetch,denied}=input;
+    if(revision!==this.webSettings.revision)throw new ApiClientError(409,{code:'REVISION_CONFLICT',message:'设置已更新。'});
+    this.webSettings={...this.webSettings,revision:revision+1,credential,search,fetch,denied,ready:!!credential};
+    return this.getWebSettings();
+  }
+  private runtimeSettings = {
+    revision: 0,
+    maxConcurrentRuns: 2,
+    maxWorkers: 6,
+    idleTimeoutSeconds: 30,
+  };
+  async getRuntimeSettings(): Promise<import('../contracts/api').RuntimeSettingsSnapshot> {
+    return {
+      ...this.runtimeSettings,
+      limits: {
+        maxConcurrentRuns: { min: 1, max: 16, default: 2 },
+        maxWorkers: { min: 2, max: 64, default: 6 },
+        idleTimeoutSeconds: { min: 10, max: 600, default: 30 },
+      },
+      capacity: {
+        maxConcurrentRuns: this.runtimeSettings.maxConcurrentRuns,
+        activeRuns: 0,
+        queuedRuns: 0,
+        maxWorkers: this.runtimeSettings.maxWorkers,
+        activeWorkers: 0,
+        hotIdleWorkers: 0,
+        overCapacity: false,
+      },
+    };
+  }
+  async saveRuntimeSettings(input: import('../contracts/api').SaveRuntimeSettingsInput): Promise<import('../contracts/api').RuntimeSettingsSnapshot> {
+    if (input.expectedRevision !== this.runtimeSettings.revision) {
+      throw new ApiClientError(409, { code: 'REVISION_CONFLICT', message: 'Runtime settings changed.' });
+    }
+    if (input.maxWorkers < input.maxConcurrentRuns) {
+      throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: 'maxWorkers must be >= maxConcurrentRuns.' });
+    }
+    this.runtimeSettings = {
+      revision: input.expectedRevision + 1,
+      maxConcurrentRuns: input.maxConcurrentRuns,
+      maxWorkers: input.maxWorkers,
+      idleTimeoutSeconds: input.idleTimeoutSeconds,
+    };
+    return this.getRuntimeSettings();
+  }
+
   async getBootstrapStatus(): Promise<BootstrapStatusResponse> {
+    const {fixtureModelProviders} = await import('./fixture-catalog');
+    const launcherSummaries: Record<string, WorkspaceLauncherSummary> = {};
+    for (const t of this.tenants.values()) {
+      if (t.company.status !== 'active') continue;
+      const chiefHost = t.governance.agents.find((a) => a.agentId === t.chief.agentId);
+      const execEmp = t.departments[0]?.executors[0];
+      const planProfile = t.chief.modelProfile;
+      const execProfile = execEmp?.modelProfile ?? planProfile;
+      const nonCancelled = Array.from(t.tasks.values())
+        .map((d) => d.task)
+        .filter((task) => task.status !== 'cancelled' && task.status !== 'accepted');
+      const channelMap = this.channelsByTenant.get(t.company.tenantId);
+      const connectedChannels: LauncherChannelBrief[] = channelMap
+        ? fixturePlatforms
+            .filter((p) => channelMap[p].enabled && (channelMap[p].connection === 'online' || channelMap[p].bound))
+            .map((p) => ({ platform: p, bound: channelMap[p].bound, connection: channelMap[p].connection }))
+        : [];
+      launcherSummaries[t.company.tenantId] = {
+        chiefEmployeeId: t.chief.employeeId,
+        chiefAgentId: t.chief.agentId,
+        chiefDisplayName: t.chief.displayName,
+        chiefActivity: chiefHost ? { ...chiefHost.activity } : { ...t.chief.activity },
+        chiefOperationalControl: chiefHost
+          ? { ...chiefHost.operationalControl }
+          : { paused: false, controlRevision: 1, recoveryBlocked: false, revocationConverging: false },
+        executionModel: execProfile
+          ? { profileId: execProfile.profileId, providerId: execProfile.providerId, modelId: execProfile.modelId, label: execProfile.label }
+          : null,
+        planningModel: planProfile
+          ? { profileId: planProfile.profileId, providerId: planProfile.providerId, modelId: planProfile.modelId, label: planProfile.label }
+          : null,
+        activeTaskCount: nonCancelled.length,
+        pendingReviewCount: nonCancelled.filter((task) => task.status === 'pending_review').length,
+        connectedChannels,
+      };
+    }
     return {
       hostOnline: this.hostOnline,
       hostVersion: '0.1.0-fixture',
       supportsRoleModelProfileIds: true,
-      managedNativeProviderIds: [],
+      managedNativeProviderIds: ['anthropic', 'google'],
+      modelProviders: fixtureModelProviders,
       hasValidModelProfile: this.modelProfiles.some((p) => p.status === 'valid'),
       modelProfiles: [...this.modelProfiles],
       companies: Array.from(this.tenants.values()).map((t) => t.company),
+      launcherSummaries,
       asOf: nowIso(),
     };
   }
 
   async getCatalogModels(routeId: string): Promise<{models: CatalogModel[]}> {
-    return { models: [{id:routeId+'-demo', name:'演示模型', contextWindow:8192, maxTokens:2048, reasoning:false, input:['text']}] };
+    const {fixtureRoutes, fixtureCatalogByRoute} = await import('./fixture-catalog');
+    if (!fixtureRoutes.has(routeId)) {
+      throw new ApiClientError(404, {code: 'NOT_FOUND', message: '未知模型目录。'});
+    }
+    return { models: fixtureCatalogByRoute[routeId] };
   }
 
   async discoverModels(input: DiscoverModelsInput): Promise<DiscoverModelsResponse> {
-    return { modelIds: [input.providerId + '-demo', input.providerId + '-demo-mini'], truncated: false };
+    const {fixtureRoutes, fixtureCatalogByRoute} = await import('./fixture-catalog');
+    if (input.sourceProfileId) {
+      const source = this.modelProfiles.find(profile => profile.profileId === input.sourceProfileId);
+      const norm = (u: string | null) => (u ?? '').trim().replace(/\/+$/, '');
+      if (!source || source.status !== 'valid' || source.providerId !== input.providerId || norm(source.baseURL) !== norm(input.baseURL)) {
+        throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '已保存的凭证与当前地址不匹配。' });
+      }
+    }
+    const route = fixtureRoutes.get(input.providerId);
+    if (!route || route.offlineOnly) {
+      throw new ApiClientError(422, {code: 'MODEL_LIST_UNSUPPORTED', message: '此接口不支持获取模型列表。'});
+    }
+    return { modelIds: fixtureCatalogByRoute[route.id].map(model => model.id), truncated: false };
   }
 
   async upsertModelProfile(input: UpsertModelProfileInput): Promise<UpsertModelProfileResponse> {
-    if (!input.providerId.trim() || !input.modelId.trim() || !input.baseURL.trim() || (!input.keepCredential && !input.apiKey.trim())) {
+    const norm = (u: string | null) => (u ?? '').trim().replace(/\/+$/, '');
+    const hasKey = typeof input.apiKey === 'string' && input.apiKey.trim().length > 0;
+    let hasSource = false;
+    if (input.credentialSourceProfileId) {
+      const source = this.modelProfiles.find(profile => profile.profileId === input.credentialSourceProfileId);
+      if (!source || source.status !== 'valid' || source.providerId !== input.providerId || norm(source.baseURL) !== norm(input.baseURL)) {
+        throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '已保存的凭证与当前地址不匹配。' });
+      }
+      hasSource = true;
+    }
+    if (!input.providerId.trim() || !input.modelId.trim() || !input.baseURL.trim() || (!input.keepCredential && !hasKey && !hasSource)) {
       throw new ApiClientError(400, {
         code: 'VALIDATION_ERROR',
         message: 'providerId、modelId、显式 baseURL 与 apiKey 均不能为空。',
       });
     }
-    const profileId = input.profileId?.trim() || `prof_${Date.now().toString(36)}`;
+    const profileId = input.profileId?.trim() || `prof_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const idx = this.modelProfiles.findIndex(profile => profile.profileId === profileId);
     const prior = this.modelProfiles[idx];
     if (input.expectedRevision !== undefined &&
@@ -1289,9 +1627,17 @@ export class FixtureHumanApiClient implements HumanApiClient {
         prior.baseURL !== input.baseURL || prior.modelId !== input.modelId)) {
       throw new ApiClientError(400, { code: 'VALIDATION_ERROR', message: '保留密钥时只能修改名称。' });
     }
+    const {fixtureRoutes, defaults} = await import('./fixture-catalog');
+    const efforts=input.reasoningEfforts===undefined?prior?.reasoningEfforts:input.reasoningEfforts??undefined;
+    const route = fixtureRoutes.get(input.providerId);
+    const builtin = route?.url && route.url === input.baseURL && efforts === undefined
+      ? defaults[route.id]?.[input.modelId] : undefined;
     const profile: ModelProfileSummary = {
-      profileId,
-      configurationRevision: input.keepCredential ? input.expectedRevision : (prior?.configurationRevision ?? 0) + 1,
+      ...builtin,
+      profileId,reasoningEfforts:efforts,
+      ...(efforts && {reasoningLevels:Object.keys(efforts) as ReasoningEffort[],
+        ...(Object.hasOwn(efforts,'off') && {defaultEffort:'off' as const})}),
+      configurationRevision: input.keepCredential && JSON.stringify(efforts)===JSON.stringify(prior?.reasoningEfforts) ? input.expectedRevision : (prior?.configurationRevision ?? 0) + 1,
       label: input.label?.trim() || `${input.providerId} · ${input.modelId}`,
       providerId: input.providerId.trim(),
       modelId: input.modelId.trim(),
@@ -1307,6 +1653,31 @@ export class FixtureHumanApiClient implements HumanApiClient {
     return {
       profile,
       hasValidModelProfile: true,
+      asOf: nowIso(),
+    };
+  }
+
+  async deleteModelProfile(
+    input: import('../contracts/api').DeleteModelProfileInput,
+  ): Promise<import('../contracts/api').DeleteModelProfileResponse> {
+    const idx = this.modelProfiles.findIndex(profile => profile.profileId === input.profileId);
+    if (idx < 0) {
+      throw new ApiClientError(404, { code: 'NOT_FOUND', message: '找不到对应的模型配置。' });
+    }
+    for (const tenant of this.tenants.values()) {
+      const employees = [
+        tenant.chief,
+        ...tenant.departments.flatMap(dept => [dept.router, ...dept.executors]),
+      ];
+      if (employees.some(emp => emp.modelProfile?.profileId === input.profileId)) {
+        throw new ApiClientError(409, { code: 'CONFLICT', message: '该模型配置正被使用，无法删除。' });
+      }
+    }
+    this.modelProfiles.splice(idx, 1);
+    return {
+      deleted: true,
+      profileId: input.profileId,
+      hasValidModelProfile: this.modelProfiles.some(profile => profile.status === 'valid'),
       asOf: nowIso(),
     };
   }
@@ -1664,7 +2035,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
     input: SendChiefMessageInput,
   ): Promise<SendChiefMessageResponse> {
     const t = this.getTenantOrThrow(tenantId);
-    if (!input.content.trim()) {
+    if (!input.content.trim() && !input.files?.length) {
       throw new ApiClientError(400, {
         code: 'VALIDATION_ERROR',
         message: '消息内容不能为空。',
@@ -1678,6 +2049,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       seq,
       sender: { kind: 'human_owner', displayName: '你' },
       content: input.content.trim(),
+      attachments: input.files?.map(file => ({ name: file.name, bytes: file.size })),
       createdAt,
       quotedContext: input.quotedContext
         ? { ...input.quotedContext, accessGrantCreated: false }
@@ -1717,7 +2089,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
       .filter((c) => {
         if (!q) return true;
         return (
-          c.participants.some((p) => p.displayName.toLowerCase().includes(q)) ||
+          c.title?.toLowerCase().includes(q) || c.participants.some((p) => p.displayName.toLowerCase().includes(q)) ||
           (c.latestMessagePreview?.toLowerCase().includes(q) ?? false)
         );
       })
@@ -2253,6 +2625,26 @@ export class FixtureHumanApiClient implements HumanApiClient {
     throw new ApiClientError(404, { code: 'NOT_FOUND', message: '演示环境不开放员工调岗。' });
   }
 
+  async requestModelSwitch(tenantId:string,employeeId:string,input:RequestModelSwitchInput):Promise<RequestModelSwitchResult> {
+    const {profile}=await this.getEmployeeInspector(tenantId,employeeId);
+    const state=profile.modelSwitch;
+    const target=this.modelProfiles.find(p=>p.profileId===input.modelProfileId && p.status==='valid');
+    if(!state || !target || input.expectedSwitchRevision!==state.switchRevision ||
+       state.controlRevision!==input.expectedControlRevision || state.currentProfileId!==input.currentProfileId ||
+       state.currentProfileRevision!==input.currentProfileRevision || target.configurationRevision!==input.expectedProfileRevision)
+      throw new ApiClientError(409,{code:'REVISION_CONFLICT',message:'模型配置已变化。'});
+    if(input.reasoningEffort && input.reasoningEffort!=='default' && !target.reasoningLevels?.includes(input.reasoningEffort))
+      throw new ApiClientError(400,{code:'VALIDATION_ERROR',message:'推理等级不可用。'});
+    const cancel=target.profileId===state.currentProfileId;
+    const status=cancel?'available':'pending';
+    this.choices.set(JSON.stringify([tenantId,employeeId]),{
+      ...state,switchRevision:state.switchRevision+1,status,
+      currentEffort:cancel?input.reasoningEffort??state.currentEffort:state.currentEffort,
+      targetEffort:cancel?undefined:input.reasoningEffort,targetProfileId:cancel?undefined:target.profileId,
+    });
+    return {status,modelProfileId:target.profileId};
+  }
+
   async getEmployeeInspector(
     tenantId: string,
     employeeId: string,
@@ -2269,6 +2661,12 @@ export class FixtureHumanApiClient implements HumanApiClient {
     return {
       profile: {
         ...emp,
+        ...(emp.employmentStatus==='active' && emp.modelProfile?.configurationRevision && {
+          modelSwitch:this.choices.get(JSON.stringify([tenantId,employeeId]))??{
+            status:'available',controlRevision:1,switchRevision:0,
+            currentProfileId:emp.modelProfile.profileId,currentProfileRevision:emp.modelProfile.configurationRevision,
+          },
+        }),
         ...(emp.employmentStatus === 'active' && { profileRevision: saved?.revision ?? 1 }),
         ...(modelControl && { initialModelControlRevision: modelControl.controlRevision }),
         bioOrInstructionsSummary: saved?.text ?? defaultEmployeeBio(emp.role),
@@ -2292,9 +2690,192 @@ export class FixtureHumanApiClient implements HumanApiClient {
     };
   }
 
+  async listEmployeeActivities(
+    tenantId: string,
+    employeeId: string,
+    query?: EmployeeActivitiesQuery,
+  ): Promise<EmployeeActivitiesResponse> {
+    const t = this.getTenantOrThrow(tenantId);
+    const allEmployees = [
+      t.chief,
+      ...t.departments.flatMap((d) => [
+        ...(d.router ? [d.router] : []),
+        ...d.executors,
+      ]),
+    ];
+    const emp = allEmployees.find((e) => e.employeeId === employeeId);
+    if (!emp) {
+      throw new ApiClientError(404, { code: 'NOT_FOUND', message: `未找到员工: ${employeeId}` });
+    }
+    const baseMs = Date.now();
+    const modelLabel = emp.modelProfile?.label ?? emp.modelProfile?.modelId ?? 'fixture-model';
+    const items: AgentActivityEntry[] = [
+      {
+        id: `op:${employeeId}:4`,
+        kind: 'tool_call',
+        requestId: `req:${employeeId}:2`,
+        operationId: `op:${employeeId}:4`,
+        toolCallId: 'call_4',
+        toolName: 'office-Conversation-send_message',
+        installationId: 'office',
+        status: 'succeeded',
+        argsPreview: JSON.stringify({ content: '已收到任务，正在同步财务与合同核对进度。', request_attention: true }),
+        resultPreview: JSON.stringify({ messageId: 'msg-demo-104', status: 'saved' }),
+        errorCode: null,
+        truncated: false,
+        redacted: false,
+        createdAt: new Date(baseMs - 90_000).toISOString(),
+        updatedAt: new Date(baseMs - 88_000).toISOString(),
+      },
+      {
+        id: `op:${employeeId}:3`,
+        kind: 'tool_call',
+        requestId: `req:${employeeId}:2`,
+        operationId: `op:${employeeId}:3`,
+        toolCallId: 'call_3',
+        toolName: 'office-Home-create_task',
+        installationId: 'office',
+        status: 'succeeded',
+        argsPreview: JSON.stringify({ title: '核对 Q4 供应商发票', assignee: emp.employeeId }),
+        resultPreview: JSON.stringify({ taskId: 'task-q4-01', revision: 1 }),
+        errorCode: null,
+        truncated: false,
+        redacted: false,
+        createdAt: new Date(baseMs - 140_000).toISOString(),
+        updatedAt: new Date(baseMs - 138_000).toISOString(),
+      },
+      {
+        id: `msg:${employeeId}:2`,
+        kind: 'agent_message',
+        requestId: `req:${employeeId}:2`,
+        finishReason: 'stop',
+        status: 'accepted',
+        modelProfileId: emp.modelProfile?.profileId ?? 'fixture-profile',
+        modelLabel,
+        text: '我已完成需求拆解：\n- 已创建子任务并指派负责人\n- 预计完成核验后向你提交正式成果',
+        truncated: false,
+        redacted: false,
+        createdAt: new Date(baseMs - 160_000).toISOString(),
+      },
+      {
+        id: `op:${employeeId}:2`,
+        kind: 'tool_call',
+        requestId: `req:${employeeId}:1`,
+        operationId: `op:${employeeId}:2`,
+        toolCallId: 'call_2',
+        toolName: 'office-Home-search',
+        installationId: 'office',
+        status: 'failed',
+        argsPreview: JSON.stringify({ query: 'PO-DEMO-999' }),
+        resultPreview: 'The requested object is unavailable.',
+        errorCode: 'NOT_FOUND',
+        truncated: false,
+        redacted: false,
+        createdAt: new Date(baseMs - 320_000).toISOString(),
+        updatedAt: new Date(baseMs - 318_000).toISOString(),
+      },
+      {
+        id: `op:${employeeId}:1`,
+        kind: 'tool_call',
+        requestId: `req:${employeeId}:0`,
+        operationId: `op:${employeeId}:1`,
+        toolCallId: 'call_1',
+        toolName: 'memory-SearchResults-read',
+        installationId: 'memory',
+        status: 'succeeded',
+        argsPreview: null,
+        resultPreview: null,
+        errorCode: null,
+        truncated: false,
+        redacted: true,
+        createdAt: new Date(baseMs - 520_000).toISOString(),
+        updatedAt: new Date(baseMs - 518_000).toISOString(),
+      },
+      {
+        id: `msg:${employeeId}:0`,
+        kind: 'agent_message',
+        requestId: `req:${employeeId}:0`,
+        finishReason: 'stop',
+        status: 'accepted',
+        modelProfileId: emp.modelProfile?.profileId ?? 'fixture-profile',
+        modelLabel,
+        text: null,
+        truncated: false,
+        redacted: true,
+        createdAt: new Date(baseMs - 540_000).toISOString(),
+      },
+    ];
+    const limit = Math.max(1, Math.min(100, query?.limit ?? 30));
+    const startIdx = query?.cursor ? Number(query.cursor) : 0;
+    const safeStart = Number.isInteger(startIdx) && startIdx >= 0 ? startIdx : 0;
+    const page = items.slice(safeStart, safeStart + limit);
+    const nextIdx = safeStart + page.length;
+    const hasMore = nextIdx < items.length;
+    return {
+      employeeId,
+      agentId: emp.agentId,
+      items: page,
+      nextCursor: hasMore ? String(nextIdx) : null,
+      hasMore,
+      asOf: nowIso(),
+    };
+  }
+
+  async getEmployeeSchedule(
+    tenantId: string,
+    employeeId: string,
+  ): Promise<EmployeeScheduleResponse> {
+    const t = this.getTenantOrThrow(tenantId);
+    const now = Date.now();
+    const taskList = Array.from(t.tasks.values()).map((d) => d.task);
+    const firstTask = taskList[0] ?? null;
+    const taskDeadlines = taskList
+      .filter((task) => task.dueAt && task.status !== 'accepted' && task.status !== 'cancelled' &&
+        (task.assignee.employeeId === employeeId || task.reviewer.employeeId === employeeId))
+      .map((task) => ({
+        source: 'task' as const,
+        taskId: task.taskId,
+        title: task.title,
+        assigneeId: task.assignee.employeeId ?? '',
+        assigneeName: task.assignee.displayName,
+        dueAt: task.dueAt!,
+        status: task.status,
+      }));
+    return {
+      employeeId,
+      calendarEnabled: true,
+      reminders: [
+        {
+          reminderId: `rem-due-${employeeId}`,
+          status: 'due',
+          revision: 2,
+          triggerAt: new Date(now - 15 * 60_000).toISOString(),
+          note: '复盘本周跨部门委托积压与审核等待情况。',
+          isDailyReview: true,
+          linkedTaskId: null,
+          linkedTaskTitle: null,
+        },
+        {
+          reminderId: `rem-sched-${employeeId}`,
+          status: 'scheduled',
+          revision: 1,
+          triggerAt: new Date(now + 2 * 3600_000).toISOString(),
+          note: '跟进供应商合同核验结果并确认交付清单。',
+          isDailyReview: false,
+          linkedTaskId: firstTask?.taskId ?? null,
+          linkedTaskTitle: firstTask?.title ?? null,
+        },
+      ],
+      taskDeadlines,
+      asOf: nowIso(),
+    };
+  }
+
   async getGovernanceSnapshot(tenantId: string): Promise<GovernanceHostSnapshot> {
     const t = this.getTenantOrThrow(tenantId);
-    return { ...t.governance, asOf: nowIso() };
+    return { ...t.governance, agents: t.governance.agents.map(agent => ({
+      ...agent, activity: { ...agent.activity }, operationalControl: { stopped: false, ...agent.operationalControl },
+    })), asOf: nowIso() };
   }
 
   async executeHostControl(
@@ -2309,19 +2890,51 @@ export class FixtureHumanApiClient implements HumanApiClient {
     const now = nowIso();
     agent.operationalControl.controlRevision += 1;
 
-    if (input.action === 'pause') {
+    if (input.action === 'stop') {
+      agent.operationalControl.stopped = true;
+      agent.operationalControl.paused = true;
+      agent.activity.hostStatus = { primary: 'Dormant' };
+      agent.activity.blockingReason = 'admin_paused';
+    } else if (input.action === 'pause') {
       agent.operationalControl.paused = true;
       agent.operationalControl.pauseReason = input.reason;
       agent.activity.blockingReason = 'admin_paused';
       agent.activity.blockingDetail = input.reason;
       agent.activity.blockingSince = now;
-    } else if (input.action === 'resume') {
+    } else if (input.action === 'resume' || input.action === 'start') {
+      agent.operationalControl.stopped = false;
       agent.operationalControl.paused = false;
       agent.operationalControl.pauseReason = null;
+      if (agent.activity.hostStatus.primary === 'ResourceBlocked') {
+        agent.activity.hostStatus = { primary: 'Dormant' };
+      }
       if (
         agent.activity.blockingReason === 'admin_paused' ||
+        agent.activity.blockingReason === 'resource_blocked' ||
         isExhaustedProviderRetryBlocking(agent.activity) ||
         isRecoverableModelFailureBlocking(agent.activity)
+      ) {
+        agent.activity.blockingReason = 'none';
+        agent.activity.blockingDetail = null;
+        agent.activity.blockingSince = null;
+        agent.activity.nextRetryAt = null;
+      }
+    } else if (input.action === 'restart') {
+      agent.operationalControl.stopped = false;
+      agent.operationalControl.paused = false;
+      agent.operationalControl.pauseReason = null;
+      agent.lastCloseReport = {
+        resourcesReleased: true,
+        unresolvedInvocationCount: 0,
+        failureCount: 0,
+        closedAt: now,
+        summary: '已关闭旧运行环境并重新启动',
+      };
+      agent.activity.hostStatus = { primary: 'Dormant' };
+      if (
+        agent.activity.blockingReason === 'admin_paused' ||
+        agent.activity.blockingReason === 'resource_blocked' ||
+        isExhaustedProviderRetryBlocking(agent.activity)
       ) {
         agent.activity.blockingReason = 'none';
         agent.activity.blockingDetail = null;
@@ -2359,7 +2972,7 @@ export class FixtureHumanApiClient implements HumanApiClient {
 
     agent.activity.asOf = now;
     this.emitInvalidation(tenantId, ['governance_host', 'overview', 'organization']);
-    return { agent: { ...agent }, asOf: now };
+    return { agent: { ...agent, activity: { ...agent.activity }, operationalControl: { ...agent.operationalControl } }, asOf: now };
   }
 
   async listWatchdogReports(
