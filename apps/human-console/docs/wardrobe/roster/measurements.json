@@ -1,0 +1,1006 @@
+{
+  "standing": [
+    {
+      "id": "han",
+      "top": 93,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "jin",
+      "top": 94,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "tang",
+      "top": 88,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "ming",
+      "top": 54,
+      "sole": 1039,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "sc-highland",
+      "top": 139,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "ir-safavid",
+      "top": 139,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "rome-toga",
+      "top": 139,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "fr-court",
+      "top": 139,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "pe-uncu",
+      "top": 139,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "ng-agbada",
+      "top": 139,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "gr-peplos",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "ottoman-entari",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "eg-linen",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "in-nivi",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "mx-tehuana",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "no-hardanger",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "ma-caftan",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "ua-poltava",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "it-florence",
+      "top": 139,
+      "sole": 1041,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    },
+    {
+      "id": "uz-bukhara",
+      "top": 139,
+      "sole": 1040,
+      "iris": 226.81203007518798,
+      "changed": 399,
+      "height": 615
+    }
+  ],
+  "clips": {
+    "eg-linen/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "eg-linen/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "eg-linen/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "eg-linen/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "eg-linen/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "eg-linen/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "fr-court/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "fr-court/idle_breathe.mp4": [
+      28,
+      18,
+      14,
+      4,
+      4
+    ],
+    "fr-court/idle_coffee.mp4": [
+      40,
+      17,
+      14,
+      4,
+      4
+    ],
+    "fr-court/idle_stretch.mp4": [
+      37,
+      5,
+      14,
+      4,
+      4
+    ],
+    "fr-court/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "fr-court/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "gr-peplos/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "gr-peplos/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "gr-peplos/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "gr-peplos/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "gr-peplos/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "gr-peplos/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "han/error_panic.mp4": [
+      33,
+      52,
+      20,
+      4,
+      4
+    ],
+    "han/idle_breathe.mp4": [
+      28,
+      31,
+      13,
+      4,
+      4
+    ],
+    "han/idle_coffee.mp4": [
+      40,
+      31,
+      13,
+      4,
+      4
+    ],
+    "han/idle_stretch.mp4": [
+      37,
+      30,
+      13,
+      4,
+      4
+    ],
+    "han/sleeping_nap.mp4": [
+      37,
+      107,
+      20,
+      4,
+      4
+    ],
+    "han/working_typing.mp4": [
+      30,
+      53,
+      20,
+      4,
+      4
+    ],
+    "in-nivi/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "in-nivi/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "in-nivi/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "in-nivi/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "in-nivi/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "in-nivi/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "ir-safavid/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "ir-safavid/idle_breathe.mp4": [
+      28,
+      18,
+      14,
+      4,
+      4
+    ],
+    "ir-safavid/idle_coffee.mp4": [
+      40,
+      17,
+      14,
+      4,
+      4
+    ],
+    "ir-safavid/idle_stretch.mp4": [
+      37,
+      5,
+      14,
+      4,
+      4
+    ],
+    "ir-safavid/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "ir-safavid/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "it-florence/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "it-florence/idle_breathe.mp4": [
+      28,
+      18,
+      14,
+      4,
+      4
+    ],
+    "it-florence/idle_coffee.mp4": [
+      40,
+      17,
+      14,
+      4,
+      4
+    ],
+    "it-florence/idle_stretch.mp4": [
+      37,
+      5,
+      14,
+      4,
+      4
+    ],
+    "it-florence/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "it-florence/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "jin/error_panic.mp4": [
+      33,
+      52,
+      20,
+      4,
+      4
+    ],
+    "jin/idle_breathe.mp4": [
+      28,
+      31,
+      14,
+      4,
+      4
+    ],
+    "jin/idle_coffee.mp4": [
+      40,
+      32,
+      14,
+      4,
+      4
+    ],
+    "jin/idle_stretch.mp4": [
+      37,
+      30,
+      14,
+      4,
+      4
+    ],
+    "jin/sleeping_nap.mp4": [
+      37,
+      105,
+      20,
+      4,
+      4
+    ],
+    "jin/working_typing.mp4": [
+      30,
+      53,
+      20,
+      4,
+      4
+    ],
+    "ma-caftan/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "ma-caftan/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "ma-caftan/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "ma-caftan/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "ma-caftan/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "ma-caftan/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "ming/error_panic.mp4": [
+      33,
+      34,
+      20,
+      4,
+      4
+    ],
+    "ming/idle_breathe.mp4": [
+      28,
+      17,
+      14,
+      4,
+      4
+    ],
+    "ming/idle_coffee.mp4": [
+      40,
+      15,
+      14,
+      4,
+      4
+    ],
+    "ming/idle_stretch.mp4": [
+      37,
+      13,
+      14,
+      4,
+      4
+    ],
+    "ming/sleeping_nap.mp4": [
+      37,
+      92,
+      20,
+      4,
+      4
+    ],
+    "ming/working_typing.mp4": [
+      30,
+      35,
+      20,
+      4,
+      4
+    ],
+    "mx-tehuana/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "mx-tehuana/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "mx-tehuana/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "mx-tehuana/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "mx-tehuana/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "mx-tehuana/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "ng-agbada/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "ng-agbada/idle_breathe.mp4": [
+      28,
+      18,
+      14,
+      4,
+      4
+    ],
+    "ng-agbada/idle_coffee.mp4": [
+      40,
+      17,
+      14,
+      4,
+      4
+    ],
+    "ng-agbada/idle_stretch.mp4": [
+      37,
+      5,
+      14,
+      4,
+      4
+    ],
+    "ng-agbada/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "ng-agbada/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "no-hardanger/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "no-hardanger/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "no-hardanger/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "no-hardanger/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "no-hardanger/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "no-hardanger/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "ottoman-entari/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "ottoman-entari/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "ottoman-entari/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "ottoman-entari/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "ottoman-entari/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "ottoman-entari/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "pe-uncu/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "pe-uncu/idle_breathe.mp4": [
+      28,
+      18,
+      14,
+      4,
+      4
+    ],
+    "pe-uncu/idle_coffee.mp4": [
+      40,
+      17,
+      14,
+      4,
+      4
+    ],
+    "pe-uncu/idle_stretch.mp4": [
+      37,
+      5,
+      14,
+      4,
+      4
+    ],
+    "pe-uncu/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "pe-uncu/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "rome-toga/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "rome-toga/idle_breathe.mp4": [
+      28,
+      18,
+      14,
+      4,
+      4
+    ],
+    "rome-toga/idle_coffee.mp4": [
+      40,
+      17,
+      14,
+      4,
+      4
+    ],
+    "rome-toga/idle_stretch.mp4": [
+      37,
+      5,
+      14,
+      4,
+      4
+    ],
+    "rome-toga/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "rome-toga/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "sc-highland/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "sc-highland/idle_breathe.mp4": [
+      28,
+      18,
+      14,
+      4,
+      4
+    ],
+    "sc-highland/idle_coffee.mp4": [
+      40,
+      17,
+      14,
+      4,
+      4
+    ],
+    "sc-highland/idle_stretch.mp4": [
+      37,
+      5,
+      14,
+      4,
+      4
+    ],
+    "sc-highland/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "sc-highland/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "tang/error_panic.mp4": [
+      33,
+      51,
+      20,
+      4,
+      4
+    ],
+    "tang/idle_breathe.mp4": [
+      28,
+      29,
+      13,
+      4,
+      4
+    ],
+    "tang/idle_coffee.mp4": [
+      40,
+      30,
+      13,
+      4,
+      4
+    ],
+    "tang/idle_stretch.mp4": [
+      37,
+      28,
+      13,
+      4,
+      4
+    ],
+    "tang/sleeping_nap.mp4": [
+      37,
+      99,
+      20,
+      4,
+      4
+    ],
+    "tang/working_typing.mp4": [
+      30,
+      50,
+      20,
+      4,
+      4
+    ],
+    "ua-poltava/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "ua-poltava/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "ua-poltava/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "ua-poltava/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "ua-poltava/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "ua-poltava/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ],
+    "uz-bukhara/error_panic.mp4": [
+      33,
+      25,
+      22,
+      4,
+      4
+    ],
+    "uz-bukhara/idle_breathe.mp4": [
+      28,
+      18,
+      15,
+      4,
+      4
+    ],
+    "uz-bukhara/idle_coffee.mp4": [
+      40,
+      17,
+      15,
+      4,
+      4
+    ],
+    "uz-bukhara/idle_stretch.mp4": [
+      37,
+      5,
+      15,
+      4,
+      4
+    ],
+    "uz-bukhara/sleeping_nap.mp4": [
+      37,
+      87,
+      22,
+      4,
+      4
+    ],
+    "uz-bukhara/working_typing.mp4": [
+      30,
+      26,
+      22,
+      4,
+      4
+    ]
+  }
+}
