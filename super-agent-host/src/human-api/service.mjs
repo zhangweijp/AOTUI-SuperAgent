@@ -1,7 +1,9 @@
+import {containsPairingCode} from '../im/messages.mjs';
 import { companySummary, createCompanies, hasOfficeGrant, now } from './companies.mjs';
 import { apiError } from './http.mjs';
 import { publicProfile } from '../model/profiles.mjs';
 import { prepareHandoff, readHandoffSource } from '../model/handoff.mjs';
+import { localizedApiError, tHost } from '../i18n/index.mjs';
 
 function queryValues(query) {
   const result = { ...query };
@@ -27,7 +29,7 @@ function organizationFields(input, allowed, revisions = []) {
 }
 
 const section = (data, asOf) => ({ availability: 'ok', data, asOf });
-const unavailable = (asOf) => ({ availability: 'unavailable', data: null, asOf, error: { code: 'STORAGE_UNAVAILABLE', message: '此数据源暂不可用。' } });
+const unavailable = (asOf) => ({ availability: 'unavailable', data: null, asOf, error: { code: 'STORAGE_UNAVAILABLE', message: tHost('service.sourceUnavailable'), messageKey: 'service.sourceUnavailable' } });
 
 function taskBrief(row) {
   return { taskId: row.taskId, title: row.title, status: row.status, assigneeId: row.assignee.employeeId, assigneeName: row.assignee.displayName,
@@ -83,7 +85,7 @@ function humanTask(detail) {
     cancellationRecord: detail.cancellationRecord && { ...detail.cancellationRecord, entries: links(detail.cancellationRecord.entries, 'links') } };
 }
 
-export function createHumanService({ store, office, events, vault, scheduler, staffing }) {
+export function createHumanService({ store, office, events, vault, scheduler, web, attachments, staffing, runtimeSettings, initIm }) {
   const system = createCompanies({ store, office, vault, events });
   const supportsModelSwitch=typeof scheduler?.modelSwitchState==='function' &&
     typeof scheduler.requestModelSwitch==='function';
@@ -97,7 +99,7 @@ export function createHumanService({ store, office, events, vault, scheduler, st
     typeof office.readModelHandoffSource==='function';
   async function handoff({tenantId,employeeId,taskId}, body, submit=false) {
     system.company(tenantId);
-    if (!supportsHandoff) throw apiError('NOT_FOUND','此 Host 无法核对只读交接。');
+    if (!supportsHandoff) throw localizedApiError('NOT_FOUND', 'service.handoffUnsupported');
     const org = await office.readOrganization(tenantId);
     const member = org.employees.find(row=>row.active && row.employeeId===employeeId);
     if (!member) throw apiError('NOT_FOUND','Employee unavailable.');
@@ -108,7 +110,7 @@ export function createHumanService({ store, office, events, vault, scheduler, st
         ...(submit ? ['approval'] : [])];
       if (Object.keys(body).some(key=>!allowed.includes(key)) || !body.task ||
           submit && (typeof body.approval!=='string'|| !/^[0-9a-f]{64}$/.test(body.approval)))
-        throw apiError('VALIDATION_ERROR','请选择当前任务和已核对的交接片段。');
+        throw localizedApiError('VALIDATION_ERROR', 'service.handoffSelectExcerpt');
       if (submit) {
         const receipt=store.modelHandoffReceipt(tenantId,body.operationKey,input);
         if (receipt) return receipt;
@@ -120,7 +122,7 @@ export function createHumanService({ store, office, events, vault, scheduler, st
       const state = current();
       if (!state?.canHandoff || body && (state.modelProfileId!==body.modelProfileId ||
           state.targetProfileRevision!==body.expectedProfileRevision || state.controlRevision!==body.expectedControlRevision))
-        throw apiError('REVISION_CONFLICT','员工、模型或交接资格已变化，请重新读取。');
+        throw localizedApiError('REVISION_CONFLICT', 'service.handoffEligibilityChanged');
     };
     requireReady();
     const agent = store.getAgent(agentId);
@@ -132,7 +134,7 @@ export function createHumanService({ store, office, events, vault, scheduler, st
     const {preview,check} = await prepareHandoff({store,office,vault},agent,employeeId,body);
     requireReady();
     if (!check() || submit && body.approval!==preview.approval)
-      throw apiError('REVISION_CONFLICT','原批准的材料、目标或预算已变化，请重新预览。');
+      throw localizedApiError('REVISION_CONFLICT', 'service.handoffPreviewChanged');
     if (!submit) return preview;
     const result = store.validateModelCutover({...input,tenantId,content:preview.content},availableModel,
       scheduler.modelCutoverQuiescent(agentId),input);
@@ -171,7 +173,7 @@ export function createHumanService({ store, office, events, vault, scheduler, st
   const supportsRoleKinds=office && ['createRoleKind','publishRoleKindVersion','deactivateRoleKind','changePositionRoleKind']
     .every(method=>Object.hasOwn(office,method) && typeof office[method]==='function');
   const supportsPositionBrief=office && Object.hasOwn(office,'publishPositionBrief') && typeof office.publishPositionBrief==='function';
-  const supportsOrganizationChanges=office?.supportsOrganizationChanges === true && ['hasPendingRestriction', 'transferEmployeePosition', 'updatePositionApps', 'updatePositionSkills',
+  const supportsOrganizationChanges=office?.supportsOrganizationChanges === true && ['hasPendingRestriction', 'transferEmployeePosition', 'updatePositionApps',
     'listUnitHandoffs', 'readUnitHandoff', 'initiateUnitHandoff', 'applyUnitHandoff', 'cancelUnitHandoff', 'listAppRequests', 'decideAppRequest']
     .every(method=>Object.hasOwn(office,method) && typeof office[method]==='function');
   const supportsCompanyKnowledgeRelease=office && ['listOwnerPublishedKnowledge','readOwnerPublishedKnowledge','publishCompanyKnowledge']
@@ -184,11 +186,11 @@ export function createHumanService({ store, office, events, vault, scheduler, st
   }
   function requireStablePosition(agentId) {
     if (scheduler.isChangingPosition?.(agentId)) {
-      throw apiError('CONFLICT', '该员工的岗位正在变更，请先核对当前任职。');
+      throw localizedApiError('CONFLICT', 'service.positionChanging');
     }
   }
   function officeCall(method, ...args) {
-    if (typeof office[method] !== 'function') throw apiError('HOST_UNAVAILABLE', 'Office 数据源暂不可用。');
+    if (typeof office[method] !== 'function') throw localizedApiError('HOST_UNAVAILABLE', 'service.officeUnavailable');
     return office[method](...args);
   }
   async function officeWrite(method, tenantId, ...args) {
@@ -196,6 +198,12 @@ export function createHumanService({ store, office, events, vault, scheduler, st
     events.invalidate(tenantId);
     scheduler.wake();
     return committed;
+  }
+  const submitOwner = (tenant, message, binding) => officeWrite('sendChiefMessage',tenant,message,binding);
+  const im = initIm?.(submitOwner);
+  function channel() {
+    if (!im) throw localizedApiError('HOST_UNAVAILABLE', 'service.imSettingsUnavailable');
+    return im;
   }
   function requireOrganizationChanges() {
     if (!supportsOrganizationChanges) throw apiError('NOT_FOUND', 'Organization changes are unavailable.');
@@ -211,17 +219,17 @@ export function createHumanService({ store, office, events, vault, scheduler, st
     if (!employee) throw apiError('NOT_FOUND', 'Employee unavailable.');
     return employee;
   }
-  function updatePositionEquipment(tenantId, positionId, input, field, method) {
+  function updatePositionApps(tenantId, positionId, input) {
     requireOrganizationChanges();
-    organizationFields(input, ['operationKey', 'expectedRevision', field], ['expectedRevision']);
-    if (!Array.isArray(input[field]) || input[field].some(id => typeof id !== 'string')) {
+    organizationFields(input, ['operationKey', 'expectedRevision', 'apps'], ['expectedRevision']);
+    if (!Array.isArray(input.apps) || input.apps.some(id => typeof id !== 'string')) {
       throw apiError('VALIDATION_ERROR', 'Choose a list of configured identifiers.');
     }
-    return officeWrite(method, tenantId, positionId, input);
+    return officeWrite('updatePositionApps', tenantId, positionId, input);
   }
   async function activity(tenantId, employee, work) {
     const assignment = work ?? await officeCall('getEmployeeWork', tenantId, employee.employeeId);
-    if (!Array.isArray(assignment.associatedTasks)) throw apiError('HOST_UNAVAILABLE', '当前任务责任不可用。');
+    if (!Array.isArray(assignment.associatedTasks)) throw localizedApiError('HOST_UNAVAILABLE', 'service.tasksUnavailable');
     const state = scheduler.activity(employee);
     const modelProfileId = state.blockingReason === 'provider_auth_or_config_error'
       ? store.getAgent(employee.agentId)?.modelProfileId : undefined;
@@ -247,13 +255,15 @@ export function createHumanService({ store, office, events, vault, scheduler, st
   }
   function hostState(employee, currentActivity) {
     const agent = store.getAgent(employee.agentId);
-    if (!agent) throw apiError('STORAGE_UNAVAILABLE', '员工与 Host 身份绑定缺失。');
+    if (!agent) throw localizedApiError('STORAGE_UNAVAILABLE', 'service.bindingMissing');
     const modelCutoverPending = supportsModelCutover &&
       store.modelCutoverState(agent.tenantId,agent.agentId,false)?.status==='awaiting_source_approval';
     return { employeeId: employee.employeeId, agentId: agent.agentId, displayName: employee.name, role: employeeRoleLabel(employee),
       activity: currentActivity, operationalControl: { paused: agent.paused, pauseReason: agent.pauseReason,
         controlRevision: agent.controlRevision, recoveryBlocked: agent.recoveryBlocked, recoveryBlockReason: agent.recoveryBlockReason,
         revocationConverging: agent.revocationConverging,
+        ...(scheduler.isRestarting?.(agent.agentId) && { restarting: true }),
+        pendingRecoveryCount: currentActivity.pendingRecoveryCount ?? store.listRecoveryItems?.(agent.agentId, 100)?.length ?? 0,
         ...(modelCutoverPending && {modelCutoverPending:true}) }, pendingAttentionCount: agent.pendingAttentionCount,
       name: employee.name, positionId: employee.positionId, positionName: employee.positionName,
       unitId: employee.unitId, unitName: employee.unitName, roleKindId: employee.roleKindId,
@@ -264,21 +274,137 @@ export function createHumanService({ store, office, events, vault, scheduler, st
       appGrants: store.listInstallations(agent.agentId).map(i => ({ installationId: i.installationId, appDefinitionId: i.appDefinitionId,
         appName: i.appDefinitionId, grantId: i.grantId, status: i.grantStatus, installationEnabled: i.enabled, updatedAt: i.updatedAt })) };
   }
+  function briefModel(profileId) {
+    if (!profileId) return null;
+    const found = store.getModelProfile(profileId);
+    if (!found) return null;
+    return { profileId: found.profileId, providerId: found.providerId, modelId: found.modelId, label: found.label };
+  }
+  async function buildLauncherSummary(company) {
+    const tenantId = company.tenantId;
+    const [orgRes, workRes] = await Promise.allSettled([
+      office.readOrganization(tenantId),
+      Promise.resolve().then(() => officeCall('overviewTasks', tenantId)),
+    ]);
+    if (orgRes.status !== 'fulfilled') return null;
+    const org = orgRes.value;
+    const chief = org.employees?.find(e => e.isCompanyHead && e.active);
+    const chiefAgent = chief && store.getAgent(chief.agentId);
+    if (!chief || !chiefAgent) return null;
+    const rawActivity = scheduler.activity(chief);
+    const blockedProfileId = rawActivity.blockingReason === 'provider_auth_or_config_error'
+      ? chiefAgent.modelProfileId : undefined;
+    const chiefActivity = {
+      ...rawActivity,
+      ...(blockedProfileId && { modelProfileId: blockedProfileId }),
+      role: 'chief',
+      associatedTasks: [],
+    };
+    const modelCutoverPending = supportsModelCutover &&
+      store.modelCutoverState(chiefAgent.tenantId, chiefAgent.agentId, false)?.status === 'awaiting_source_approval';
+    const chiefOperationalControl = {
+      paused: chiefAgent.paused,
+      pauseReason: chiefAgent.pauseReason,
+      controlRevision: chiefAgent.controlRevision,
+      recoveryBlocked: chiefAgent.recoveryBlocked,
+      recoveryBlockReason: chiefAgent.recoveryBlockReason,
+      revocationConverging: chiefAgent.revocationConverging,
+      ...(modelCutoverPending && { modelCutoverPending: true }),
+    };
+    const planningProfileId = chiefAgent.modelProfileId ?? company.staffingModels?.router;
+    const executorEmp = org.employees.find(e => !e.isCompanyHead && !(e.managedUnitIds?.length) && e.active);
+    const execProfileId = (executorEmp && store.getAgent(executorEmp.agentId)?.modelProfileId)
+      ?? company.staffingModels?.executor ?? planningProfileId;
+    const planningModel = briefModel(planningProfileId);
+    const executionModel = briefModel(execProfileId);
+    let activeTaskCount = 0;
+    let pendingReviewCount = 0;
+    if (workRes.status === 'fulfilled') {
+      const nonCancelled = (workRes.value?.activeTasks ?? []).filter(t => t.status !== 'cancelled');
+      activeTaskCount = nonCancelled.length;
+      pendingReviewCount = nonCancelled.filter(t => t.status === 'pending_review').length;
+    }
+    const connectedChannels = [];
+    if (im) {
+      for (const platform of ['feishu', 'slack', 'telegram']) {
+        try {
+          const st = await im.status(tenantId, platform);
+          if (st && st.enabled && (st.connection === 'online' || st.bound)) {
+            connectedChannels.push({ platform, bound: Boolean(st.bound), connection: st.connection });
+          }
+        } catch {
+          /* Unavailable channel must not break bootstrap-status. */
+        }
+      }
+    }
+    return {
+      chiefEmployeeId: chief.employeeId,
+      chiefAgentId: chief.agentId,
+      chiefDisplayName: chief.name,
+      chiefActivity,
+      chiefOperationalControl,
+      executionModel,
+      planningModel,
+      activeTaskCount,
+      pendingReviewCount,
+      connectedChannels,
+    };
+  }
   return {
     ...system,
+    async bootstrap() {
+      const base = await system.bootstrap();
+      const launcherSummaries = {};
+      const activeCompanies = base.companies.filter(c => c.status === 'active');
+      await Promise.all(activeCompanies.map(async company => {
+        try {
+          const summary = await buildLauncherSummary(company);
+          if (summary) launcherSummaries[company.tenantId] = summary;
+        } catch {
+          /* Degrade gracefully per tenant. */
+        }
+      }));
+      return { ...base, launcherSummaries };
+    },
+    webSettings:()=>web.settings(),
+    updateWebSettings:(_params,_query,body)=>web.save(body),
     async createDepartment({tenantId},query,input) {
       if (!('approval' in input) && !('mode' in input)) return system.createDepartment({tenantId},query,input);
       organizationFields(input,['operationKey','mode','approval']);
       if (input.mode!=='owner_delegate' || !input.approval) throw apiError('VALIDATION_ERROR','Choose an approved submission.');
       return requireStaffing(tenantId).executeApproved(tenantId,input.approval,input.operationKey);
     },
-    chiefList: ({ tenantId }, query) => officeCall('listChiefMessages', tenantId, queryValues(query)),
-    chiefSend: ({ tenantId }, _q, body) => officeWrite('sendChiefMessage', tenantId, body),
+    slackStatus: ({tenantId}) => channel().status(tenantId,'slack'),
+    slackChange: ({tenantId},_query,input) => channel().change(tenantId,input,'slack'),
+    telegramStatus: ({tenantId}) => channel().status(tenantId,'telegram'),
+    telegramChange: ({tenantId},_query,input) => channel().change(tenantId,input,'telegram'),
+    feishuStatus: ({tenantId}) => channel().status(tenantId),
+    feishuChange: ({tenantId},_query,input) => channel().change(tenantId,input),
+    chiefList: async ({ tenantId }, query) => {
+      const page = await officeCall('listChiefMessages', tenantId, queryValues(query));
+      const items = attachments ? await attachments.display(tenantId,page.items) : page.items;
+      try { return {...page,items:im?.display(tenantId,items) ?? items}; }
+      catch { return {...page,items}; }
+    },
+    chiefSend: async ({ tenantId }, _q, body) => {
+      if (containsPairingCode(body.content) || containsPairingCode(body.quotedContext?.excerpt) || (Array.isArray(body.names) && body.names.some(containsPairingCode)))
+        throw localizedApiError('VALIDATION_ERROR', 'service.pairCodeOnlyDm');
+      if (/^(feishu|slack|telegram)-/.test(body.operationKey) || ['binding','source','channel','platform'].some(k=>Object.hasOwn(body,k)))
+        throw localizedApiError('VALIDATION_ERROR', 'service.desktopOnlyMessage');
+      if (!Object.hasOwn(body,'files')) return submitOwner(tenantId,body);
+      if (!attachments || !Array.isArray(body.files) || body.quotedContext) throw localizedApiError('VALIDATION_ERROR', 'service.invalidFileMessage');
+      const message = await attachments.prepare(tenantId,body);
+      const receipt = await submitOwner(tenantId,message);
+      return {...receipt, message:(await attachments.display(tenantId,[receipt.message]))[0]};
+    },
     conversations: ({ tenantId }, query) => officeCall('listAuditConversations', tenantId, queryValues(query)),
     auditMessages: ({ tenantId, conversationId }, query) => officeCall('readAuditMessages', tenantId, conversationId, queryValues(query)),
     tasks: ({ tenantId }, query) => officeCall('listTasks', tenantId, queryValues(query)),
     task: async ({ tenantId, taskId }) => humanTask(await officeCall('readTask', tenantId, taskId)),
-    reviewHumanTask: ({ tenantId, taskId }, _q, body) => officeWrite('reviewHumanTask', tenantId, taskId, body),
+    reviewHumanTask: ({ tenantId, taskId }, _q, body) => {
+      if (containsPairingCode(body.feedback)) throw localizedApiError('VALIDATION_ERROR', 'service.noPairCodeInFeedback');
+      return officeWrite('reviewHumanTask', tenantId, taskId, body);
+    },
     readUnitCharter: ({ tenantId, unitId }) => officeCall('readUnitCharter', tenantId, unitId),
     changeUnitCharter: ({ tenantId, unitId }, _q, body) => officeWrite('changeUnitCharter', tenantId, unitId, body),
     grantCleanup: async ({ tenantId, taskId }, _q, body) => humanTask(await officeWrite('grantCleanupRole', tenantId, taskId, body)),
@@ -488,8 +614,7 @@ export function createHumanService({ store, office, events, vault, scheduler, st
       events.invalidate(tenantId, ['overview', 'organization', 'governance_host']);
       return result;
     },
-    updatePositionApps: ({ tenantId, positionId }, _q, body) => updatePositionEquipment(tenantId, positionId, body, 'apps', 'updatePositionApps'),
-    updatePositionSkills: ({ tenantId, positionId }, _q, body) => updatePositionEquipment(tenantId, positionId, body, 'skills', 'updatePositionSkills'),
+    updatePositionApps: ({ tenantId, positionId }, _q, body) => updatePositionApps(tenantId, positionId, body),
     transferEmployeePosition({ tenantId, employeeId }, _q, body) {
       requireOrganizationChanges();
       const optionalRevisions = ['expectedSourcePositionRevision', 'expectedTargetPositionRevision'];
@@ -563,23 +688,24 @@ export function createHumanService({ store, office, events, vault, scheduler, st
     validateModelCutover: (scope,_q,body)=>changeModelCutover(scope,body,'validate'),
     async requestModelSwitch({tenantId,employeeId}, _q, body) {
       system.company(tenantId);
-      if (!supportsModelSwitch) throw apiError('NOT_FOUND','当前 Host 不支持下轮切换模型。');
+      if (!supportsModelSwitch) throw localizedApiError('NOT_FOUND', 'service.modelSwitchUnsupported');
       const {operationKey,expectedControlRevision,expectedSwitchRevision,currentProfileId,currentProfileRevision,
-        modelProfileId,expectedProfileRevision}=body;
+        modelProfileId,expectedProfileRevision,reasoningEffort}=body;
       if (Object.keys(body).some(key=>!['operationKey','expectedControlRevision','expectedSwitchRevision',
-        'currentProfileId','currentProfileRevision','modelProfileId','expectedProfileRevision'].includes(key)) ||
+        'currentProfileId','currentProfileRevision','modelProfileId','expectedProfileRevision','reasoningEffort'].includes(key)) ||
+          (reasoningEffort!==undefined && !['default','off','minimal','low','medium','high','xhigh','max'].includes(reasoningEffort)) ||
           ![currentProfileId,modelProfileId].every(id=>typeof id==='string' && id.trim()===id && id.length>0 &&
             Buffer.byteLength(id)<=512 && !/[\x00-\x1f\x7f]/.test(id)) ||
           ![expectedControlRevision,currentProfileRevision,expectedProfileRevision].every(revision=>Number.isSafeInteger(revision)&&revision>0) ||
           !Number.isSafeInteger(expectedSwitchRevision) || expectedSwitchRevision<0)
-        throw apiError('VALIDATION_ERROR','请核对当前员工和双方模型配置的版本。');
+        throw localizedApiError('VALIDATION_ERROR', 'service.checkModelVersions');
       const org=await office.readOrganization(tenantId);
       const member=org.employees.find(row=>row.active&&row.employeeId===employeeId);
       const agent=member&&store.getAgent(member.agentId);
       if (agent?.tenantId!==tenantId) throw apiError('NOT_FOUND','Employee unavailable.');
       requireStablePosition(agent.agentId);
       const result=scheduler.requestModelSwitch(agent,{employeeId,operationKey,expectedControlRevision,expectedSwitchRevision,
-        currentProfileId,currentProfileRevision,modelProfileId,expectedProfileRevision});
+        currentProfileId,currentProfileRevision,modelProfileId,expectedProfileRevision,reasoningEffort});
       events.invalidate(tenantId,['overview','organization','governance_host']);
       return {status:result.status,modelProfileId:result.modelProfileId};
     },
@@ -594,19 +720,76 @@ export function createHumanService({ store, office, events, vault, scheduler, st
       events.invalidate(tenantId,['overview','organization','governance_host']);
       return result;
     },
+    async employeeActivities({ tenantId, employeeId }, query) {
+      system.company(tenantId);
+      validIdentifier(employeeId, 'employee ID');
+      const parsed = queryValues(query);
+      const org = await office.readOrganization(tenantId);
+      const employee = org.employees.find(e => e.employeeId === employeeId);
+      if (!employee) throw apiError('NOT_FOUND', 'Employee unavailable.');
+      return store.listAgentActivities({
+        tenantId,
+        employeeId,
+        agentId: employee.agentId,
+        cursor: parsed.cursor,
+        limit: parsed.limit ?? 30,
+      });
+    },
+    async employeeSchedule({ tenantId, employeeId }) {
+      system.company(tenantId);
+      validIdentifier(employeeId, 'employee ID');
+      const org = await office.readOrganization(tenantId);
+      const employee = org.employees.find(e => e.employeeId === employeeId);
+      if (!employee) throw apiError('NOT_FOUND', 'Employee unavailable.');
+      return officeCall('listEmployeeSchedule', tenantId, employeeId);
+    },
     async governance({ tenantId }) {
       const org = await office.readOrganization(tenantId);
       return { hostOnline: true, hostEpoch: store.hostEpoch, storageHealth: store.health().status, capacity: scheduler.capacity(),
         agents: await Promise.all(org.employees.map(async employee => hostState(employee, await activity(tenantId, employee)))), asOf: now() };
     },
+    getRuntimeSettings() {
+      if (!runtimeSettings) throw apiError('HOST_UNAVAILABLE', 'Runtime settings unavailable.');
+      return runtimeSettings.get();
+    },
+    saveRuntimeSettings(_p, _q, body) {
+      if (!runtimeSettings) throw apiError('HOST_UNAVAILABLE', 'Runtime settings unavailable.');
+      return runtimeSettings.save(body);
+    },
     async control({ tenantId }, _q, body) {
       const org = await office.readOrganization(tenantId);
       const employee = org.employees.find(e => e.agentId === body.agentId);
       if (!employee) throw apiError('NOT_FOUND', 'Employee unavailable.');
-      requireStablePosition(employee.agentId);
-      store.setControl({ ...body, tenantId });
-      await scheduler.control(employee, body);
-      events.invalidate(tenantId, ['overview','organization','governance_host']);
+      if (['resume', 'restart'].includes(body.action) && !employee.active) {
+        throw localizedApiError('CONFLICT', 'service.inactiveCannotStart');
+      }
+      if (body.action === 'pause') {
+        if (scheduler.isScopedChangeActive?.(employee.agentId)) {
+          throw localizedApiError('CONFLICT', 'service.positionChanging');
+        }
+      } else {
+        requireStablePosition(employee.agentId);
+      }
+      if (body.action === 'restart' && (body.installationId != null || body.grantId != null)) {
+        throw apiError('VALIDATION_ERROR', 'Restart does not accept an installation or grant target.');
+      }
+      const { replayed } = store.setControl({ ...body, tenantId }, { withReplay: true });
+      if (!replayed) {
+        if (['pause', 'resume', 'restart'].includes(body.action)) {
+          if (typeof scheduler.applyControl === 'function') {
+            scheduler.applyControl(employee, body);
+          } else {
+            void scheduler.control(employee, body).catch(() => {});
+          }
+          events.invalidate(tenantId, ['overview', 'organization', 'governance_host']);
+        } else {
+          try {
+            await scheduler.control(employee, body);
+          } finally {
+            events.invalidate(tenantId, ['overview', 'organization', 'governance_host']);
+          }
+        }
+      }
       return { agent: hostState(employee, await activity(tenantId, employee)), asOf: now() };
     },
     watchdog({ tenantId }, query) { return store.watchdogReports(tenantId, queryValues(query)); },

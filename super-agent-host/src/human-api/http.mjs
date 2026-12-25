@@ -1,5 +1,7 @@
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { runWithOfficeLocale } from '@aotui/office-app/service';
+import { localizedApiError, parseAcceptLanguage, runWithLocale, setDefaultLocale, tHost } from '../i18n/index.mjs';
 
 const statusCodes = {
   MODEL_LIST_AUTH:422, MODEL_LIST_LIMIT:429, MODEL_LIST_UNAVAILABLE:502, MODEL_LIST_UNSUPPORTED:422, VALIDATION_ERROR:400, FORBIDDEN:403, NOT_FOUND:404, CONFLICT:409, REVISION_CONFLICT:409,
@@ -14,32 +16,58 @@ const domainErrors = { HOST_INVALID_INPUT:'VALIDATION_ERROR', INVALID_INPUT:'VAL
   CLEANUP_GRANT_EXISTS:'CONFLICT', CLEANUP_ACTION_UNAVAILABLE:'CONFLICT', TASK_ACTION_UNAVAILABLE:'CONFLICT',
   INVALID_OBSERVATION:'VALIDATION_ERROR', ALREADY_DELIVERED:'CONFLICT', TASK_CLOSED:'CONFLICT',
   INVALID_CURSOR:'VALIDATION_ERROR', INSUFFICIENT_PERMISSION:'FORBIDDEN', OFFICE_WORKER_EXITED:'STORAGE_UNAVAILABLE',
+  RESOURCE_DRAIN_UNCONFIRMED:'CONFLICT',
   OFFICE_POSITION_UNAVAILABLE:'CONFLICT', OFFICE_SCHEMA_VERSION:'CONFLICT', OFFICE_SPACE_IDENTITY:'CONFLICT',
   OFFICE_SPACE_INVALID:'CONFLICT', TENANT_ALREADY_EXISTS:'CONFLICT', AGENT_ALREADY_BOUND:'CONFLICT',
   HOST_SCHEMA_MISMATCH:'CONFLICT', HOST_SPACE_IDENTITY:'CONFLICT' };
-export function apiError(code, message) { return Object.assign(new Error(message), { code }); }
+export function apiError(code, message, messageKey, messageParams) {
+  const err = Object.assign(new Error(message), { code });
+  if (messageKey) err.messageKey = messageKey;
+  if (messageParams) err.messageParams = messageParams;
+  return err;
+}
 
-async function readBody(req) {
-  if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) throw apiError('VALIDATION_ERROR','Expected a JSON request.');
+async function readBody(req, action) {
+  const type = req.headers['content-type'] ?? '';
+  const multipart = action === 'chiefSend' && /^multipart\/form-data;/i.test(type);
+  if (!multipart && !type.toLowerCase().startsWith('application/json')) throw localizedApiError('VALIDATION_ERROR', 'http.expectedJson');
+  const maxBytes = multipart ? 32 * 1024 * 1024 + 256 * 1024 : 256 * 1024;
   const chunks = []; let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > 256 * 1024) throw apiError('VALIDATION_ERROR','Request body is too large.');
+    if (bytes > maxBytes) throw localizedApiError('VALIDATION_ERROR', multipart ? 'http.filesTooLarge' : 'http.bodyTooLarge');
     chunks.push(chunk);
   }
   let value;
-  try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw apiError('VALIDATION_ERROR','Invalid JSON.'); }
+  if (multipart) {
+    let form;
+    try {
+      form = await new Response(Buffer.concat(chunks),{headers:{'content-type':type}}).formData();
+      value = JSON.parse(form.get('message'));
+      value.files = form.getAll('file');
+    } catch { throw localizedApiError('VALIDATION_ERROR', 'http.invalidFileMessage'); }
+    if (value.files.reduce((size,file) => size + file.size,0) > 32 * 1024 * 1024)
+      throw localizedApiError('VALIDATION_ERROR', 'http.filesTooLarge');
+  } else {
+    try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw localizedApiError('VALIDATION_ERROR', 'http.invalidJson'); }
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.operationKey !== 'string' || value.operationKey.trim() !== value.operationKey || !value.operationKey.length || /[\x00-\x1f\x7f]/.test(value.operationKey) || value.operationKey.length > 200) {
-    throw apiError('VALIDATION_ERROR','A bounded operationKey is required.');
+    throw localizedApiError('VALIDATION_ERROR', 'http.missingOperationKey');
   }
   return value;
 }
 
 const routes = [
+  ['GET','system/web-settings','webSettings'],['POST','system/web-settings','updateWebSettings'],
+  ['GET','system/runtime-settings','getRuntimeSettings'],['POST','system/runtime-settings','saveRuntimeSettings'],
   ['GET','system/bootstrap-status','bootstrap'], ['POST','system/model-profiles','modelProfile'],
+  ['POST','system/model-profiles/:profileId/delete','deleteModelProfile'],
   ['GET','system/model-catalog/:routeId','catalogModels'],
   ['POST','system/model-profiles/discover','discoverModels'],
   ['POST','companies','createCompany'], ['GET','companies/provisioning/:operationKey','provisioning'],
+  ['GET','tenants/:tenantId/slack','slackStatus'], ['POST','tenants/:tenantId/slack','slackChange'],
+  ['GET','tenants/:tenantId/telegram','telegramStatus'], ['POST','tenants/:tenantId/telegram','telegramChange'],
+  ['GET','tenants/:tenantId/feishu','feishuStatus'], ['POST','tenants/:tenantId/feishu','feishuChange'],
   ['GET','tenants/:tenantId/overview','overview'], ['GET','tenants/:tenantId/chief/messages','chiefList'],
   ['POST','tenants/:tenantId/chief/messages','chiefSend'], ['GET','tenants/:tenantId/conversations','conversations'],
   ['GET','tenants/:tenantId/conversations/:conversationId/audit-messages','auditMessages'],
@@ -50,6 +78,8 @@ const routes = [
   ['POST','tenants/:tenantId/tasks/:taskId/human-verifications','verifyCleanup'],
   ['POST','tenants/:tenantId/tasks/:taskId/cleanup-actions','actCleanup'],
   ['GET','tenants/:tenantId/organization','organization'], ['GET','tenants/:tenantId/organization/employees/:employeeId','employee'],
+  ['GET','tenants/:tenantId/organization/employees/:employeeId/activities','employeeActivities'],
+  ['GET','tenants/:tenantId/organization/employees/:employeeId/schedule','employeeSchedule'],
   ['GET','tenants/:tenantId/organization/units/:unitId/charter','readUnitCharter'],
   ['POST','tenants/:tenantId/organization/units/:unitId/charter','changeUnitCharter'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/initial-model','setInitialEmployeeModel'],
@@ -61,7 +91,6 @@ const routes = [
   ['POST','tenants/:tenantId/organization/positions/:positionId/role-kind','changePositionRoleKind'],
   ['POST','tenants/:tenantId/organization/positions/:positionId/brief','publishPositionBrief'],
   ['POST','tenants/:tenantId/organization/positions/:positionId/apps','updatePositionApps'],
-  ['POST','tenants/:tenantId/organization/positions/:positionId/skills','updatePositionSkills'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/position-transfer','transferEmployeePosition'],
   ['GET','tenants/:tenantId/organization/employees/:employeeId/staffing-authorization','readStaffingPolicy'],
   ['POST','tenants/:tenantId/organization/employees/:employeeId/staffing-authorization','configureStaffingPolicy'],
@@ -92,9 +121,9 @@ const routes = [
 ].map(([method, path, action]) => ({ method, parts:path.split('/'), action }));
 
 function match(method, pathname) {
-  if (!pathname.startsWith('/api/v1/')) throw apiError('NOT_FOUND','Route not found.');
+  if (!pathname.startsWith('/api/v1/')) throw localizedApiError('NOT_FOUND', 'http.routeNotFound');
   let parts;
-  try { parts = pathname.slice(8).split('/').map(decodeURIComponent); } catch { throw apiError('VALIDATION_ERROR','Invalid request path.'); }
+  try { parts = pathname.slice(8).split('/').map(decodeURIComponent); } catch { throw localizedApiError('VALIDATION_ERROR', 'http.invalidPath'); }
   for (const { method: verb, parts: template, action } of routes) {
     if (verb !== method || parts.length !== template.length) continue;
     const params = {};
@@ -104,7 +133,7 @@ function match(method, pathname) {
       params[part.slice(1)] = parts[i]; return true;
     })) return { action, params };
   }
-  throw apiError('NOT_FOUND','Route not found.');
+  throw localizedApiError('NOT_FOUND', 'http.routeNotFound');
 }
 
 export async function listenHumanApi({ api, events, port = 0, allowedOrigins = [] }) {
@@ -112,34 +141,44 @@ export async function listenHumanApi({ api, events, port = 0, allowedOrigins = [
   const privateToken = Buffer.from(token);
   const trustedOrigins = new Set(['null', ...allowedOrigins]);
   const server = createServer(async (req, res) => {
-    try {
-      const bind = server.address();
-      if (!bind || req.headers.host !== `127.0.0.1:${bind.port}`) throw apiError('FORBIDDEN','Invalid local endpoint.');
-      const origin = req.headers.origin;
-      if (origin) {
-        if (!trustedOrigins.has(origin)) throw apiError('FORBIDDEN','Untrusted application origin.');
-        res.setHeader('access-control-allow-origin', origin); res.setHeader('vary','Origin');
+    const requestedLocale = parseAcceptLanguage(req.headers['accept-language']);
+    await runWithLocale(requestedLocale ?? undefined, () => runWithOfficeLocale(requestedLocale ?? undefined, async () => {
+      try {
+        const bind = server.address();
+        if (!bind || req.headers.host !== `127.0.0.1:${bind.port}`) throw localizedApiError('FORBIDDEN', 'http.invalidHost');
+        const origin = req.headers.origin;
+        if (origin) {
+          if (!trustedOrigins.has(origin)) throw localizedApiError('FORBIDDEN', 'http.untrustedOrigin');
+          res.setHeader('access-control-allow-origin', origin); res.setHeader('vary','Origin');
+        }
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'access-control-allow-methods':'GET, POST, OPTIONS', 'access-control-allow-headers':'Content-Type, X-AOTUI-Local-Token, Last-Event-ID, Accept-Language' }); res.end(); return;
+        }
+        const supplied = Buffer.from(String(req.headers['x-aotui-local-token'] ?? ''));
+        if (supplied.length !== privateToken.length || !timingSafeEqual(supplied, privateToken)) throw localizedApiError('FORBIDDEN', 'http.sessionRequired');
+        if (requestedLocale) setDefaultLocale(requestedLocale);
+        const url = new URL(req.url, 'http://127.0.0.1');
+        const { action, params } = match(req.method, url.pathname);
+        if (params.tenantId) await api.authorizeTenant(params.tenantId);
+        if (action === 'events') { events.subscribe(params.tenantId, req.headers['last-event-id'], res); return; }
+        const body = req.method === 'POST' ? await readBody(req, action) : undefined;
+        const result = await api[action](params, Object.fromEntries(url.searchParams), body);
+        const status = action === 'createCompany' && result.status !== 'ready' ? 202 : 200;
+        res.writeHead(status, { 'content-type':'application/json; charset=utf-8','cache-control':'no-store' }); res.end(JSON.stringify(result));
+      } catch (error) {
+        const publicCode = error?.publicCode ?? error?.code;
+        const code = Object.hasOwn(statusCodes,publicCode) ? publicCode : domainErrors[publicCode] ?? 'INTERNAL_ERROR';
+        const message = code === 'INTERNAL_ERROR' ? tHost('http.internalError') : error.message;
+        const payload = {
+          code: code === 'OPERATION_KEY_CONFLICT' ? 'IDEMPOTENCY_CONFLICT' : code,
+          message,
+          ...(code !== 'INTERNAL_ERROR' && typeof error?.messageKey === 'string' ? { messageKey: error.messageKey } : {}),
+          ...(code !== 'INTERNAL_ERROR' && error?.messageParams && typeof error.messageParams === 'object' ? { messageParams: error.messageParams } : {}),
+        };
+        if (!res.headersSent) res.writeHead(statusCodes[code] ?? 500, { 'content-type':'application/json; charset=utf-8','cache-control':'no-store' });
+        res.end(JSON.stringify({ error: payload }));
       }
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204, { 'access-control-allow-methods':'GET, POST, OPTIONS', 'access-control-allow-headers':'Content-Type, X-AOTUI-Local-Token, Last-Event-ID' }); res.end(); return;
-      }
-      const supplied = Buffer.from(String(req.headers['x-aotui-local-token'] ?? ''));
-      if (supplied.length !== privateToken.length || !timingSafeEqual(supplied, privateToken)) throw apiError('FORBIDDEN','Trusted desktop session required.');
-      const url = new URL(req.url, 'http://127.0.0.1');
-      const { action, params } = match(req.method, url.pathname);
-      if (params.tenantId) await api.authorizeTenant(params.tenantId);
-      if (action === 'events') { events.subscribe(params.tenantId, req.headers['last-event-id'], res); return; }
-      const body = req.method === 'POST' ? await readBody(req) : undefined;
-      const result = await api[action](params, Object.fromEntries(url.searchParams), body);
-      const status = action === 'createCompany' && result.status !== 'ready' ? 202 : 200;
-      res.writeHead(status, { 'content-type':'application/json; charset=utf-8','cache-control':'no-store' }); res.end(JSON.stringify(result));
-    } catch (error) {
-      const publicCode = error?.publicCode ?? error?.code;
-      const code = Object.hasOwn(statusCodes,publicCode) ? publicCode : domainErrors[publicCode] ?? 'INTERNAL_ERROR';
-      const message = code === 'INTERNAL_ERROR' ? 'Local service could not complete this request.' : error.message;
-      if (!res.headersSent) res.writeHead(statusCodes[code] ?? 500, { 'content-type':'application/json; charset=utf-8','cache-control':'no-store' });
-      res.end(JSON.stringify({ error: { code: code === 'OPERATION_KEY_CONFLICT' ? 'IDEMPOTENCY_CONFLICT' : code, message } }));
-    }
+    }));
   });
   await new Promise((resolve,reject) => { server.once('error',reject); server.listen(port,'127.0.0.1',resolve); });
   const apiUrl = `http://127.0.0.1:${server.address().port}/api/v1`;

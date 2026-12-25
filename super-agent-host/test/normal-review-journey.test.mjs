@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
-import { startHostProcess } from '../src/launcher/index.mjs';
+import { launch, closeHost, until } from './fixtures/real-host.mjs';
 import { provisionHostSpace } from '../src/storage/index.mjs';
 import { gradeOffice } from '../../scripts/acceptance/grade-office.mjs';
 import { businessGoal, invoices } from '../../scripts/acceptance/invoice-materials.mjs';
@@ -54,46 +52,6 @@ function assertRoleContext(packet,guidance,allGuidance) {
   }
   assert.doesNotMatch(wireText('user'),/view_id="(?:static-)?my_role"/);
   assert.ok(allGuidance.every(needle=>!wireText('user').includes(needle)));
-}
-
-async function launch(root, descriptor, packagedApp) {
-  const backend=packagedApp && join(await realpath(packagedApp),'Contents','Resources','backend');
-  const owner = startHostProcess({ root,
-    ...(backend ? {entry:join(backend,'super-agent-host','src','daemon.mjs'),execPath:join(backend,'node','bin','node')}
-      : {entry:fileURLToPath(new URL('../src/daemon.mjs',import.meta.url))}),
-    args:['--data-dir',root,'--descriptor',descriptor],stdio:['ignore','ignore','inherit','ipc'] });
-  try {
-    await bounded(new Promise((ok,no) => {
-      owner.child.on('message',message => { if (message.type === 'aotui.ready') ok(); });
-      owner.exited.then(() => no(Error('Host exited before ready')),no);
-    }), 'product Host ready');
-    const { apiUrl,token } = JSON.parse(await readFile(descriptor));
-    return { owner, async api(path, body, expectedStatus) {
-      const response = await fetch(apiUrl + '/' + path,{method:body ? 'POST' : 'GET',
-        headers:{'x-aotui-local-token':token,'content-type':'application/json'},...(body && {body:JSON.stringify(body)})});
-      const data = await response.json();
-      if (expectedStatus === undefined) assert.ok(response.ok,path+' '+JSON.stringify(data));
-      else assert.equal(response.status,expectedStatus,path+' '+JSON.stringify(data));
-      return data;
-    } };
-  } catch (error) { await closeHost(owner); throw error; }
-}
-
-async function closeHost(owner) {
-  if (owner.child.connected) owner.child.send({type:'aotui.shutdown'});
-  try { assert.equal((await bounded(owner.exited,'actual Host exit',15000)).code,0); }
-  catch (error) { if (owner.child.exitCode === null) owner.child.kill('SIGKILL'); await owner.exited; throw error; }
-}
-
-async function until(read,predicate,description,ms=12000) {
-  const stop = Date.now()+ms;
-  let value;
-  do {
-    value = await read();
-    if (predicate(value)) return value;
-    await delay(70);
-  } while (Date.now()<stop);
-  assert.fail(description+' '+JSON.stringify(value));
 }
 
 // Observe the actual product ledgers. Business mutations always enter via the human API or a sampled Native tool.
@@ -431,33 +389,33 @@ test('the default company replies first, resumes confirmed work after two restar
     const {message: secondQuestion} = await request('chief/messages', { operationKey: 'follow-up-question', content: incoming });
     const currentChief = async () => (await request('governance/host')).agents.find(row=>row.agentId===chief.agentId);
     await until(currentChief, agent=>agent.pendingAttentionCount===2, 'second question accepted during the first model request');
-    await johnny.open('Home','Owner');
+    const [lookup] = await johnny.step('Home','search',()=>({query:'Sofia',entity_types:['employee']}));
     const continuation = await johnny.take();
     assert.ok(continuation.view('Conversation','Owner').body.includes(incoming), 'the live view must include the second question');
-    assert.deepEqual(continuation.noteIds.filter(id=>!firstPacket.noteIds.includes(id)),[],
-      'the second notice must wait until the tool conversation finishes');
+    assert.equal(continuation.notes.length,1,'the next model request must end with the new Owner notice');
+    assert.match(continuation.notes[0],/From Owner\./);
+    assert.ok(!continuation.notes[0].includes(incoming),'keep the authorized body in the Office view');
+    assert.equal(continuation.wire.messages.at(-1).role,'user');
+    assert.ok(continuation.wire.messages.some(m=>m.role==='tool' && m.tool_call_id===lookup.tool_call_id &&
+      m.content===lookup.content),'the previous tool result stays paired with its call');
+    assert.equal((await currentChief()).pendingAttentionCount,1,'sending alone cannot acknowledge the second question');
     await johnny.step('Conversation','send_message',()=>({ operation_key:'direct-answer',
       content:'Johnny currently supervises Tom. Sofia heads organization design.',request_attention:false }),{ name:'Owner' });
-    await until(currentChief, agent=>agent.pendingAttentionCount===1, 'second notice still pending after both questions were answered');
-    const endedChainAt = performance.now();
-    await johnny.finish();
-    await johnny.demand('Owner');
-    const independent = await johnny.take();
-    const timeToRead = Math.round(performance.now() - endedChainAt);
-    assert.ok(independent.view('Conversation','Owner').body.includes('Sofia heads organization design.'));
-    assert.equal(new Set(independent.noteIds.filter(id=>!firstPacket.noteIds.includes(id))).size,1);
+    await until(currentChief, agent=>agent.pendingAttentionCount===0, 'the second notice handed off within the tool chain');
+    const nextPacket = await johnny.take();
+    assert.deepEqual(nextPacket.notes,[],'accepted notices must not replay');
+    assert.ok(nextPacket.view('Conversation','Owner').body.includes('Sofia heads organization design.'));
     await johnny.finish();
     await until(currentChief, agent=>agent.pendingAttentionCount===0 && agent.activity.hostStatus.primary==='Dormant',
       'the second notice handed off once and the Chief released',40000);
-    assert.equal(model.trace.filter(entry=>entry.startsWith('Johnny received ')).length,4);
+    assert.equal(model.trace.filter(entry=>entry.startsWith('Johnny received ')).length,3);
     const answered = (await request('chief/messages')).items;
     assert.equal(answered.length,3);
     assert.equal(answered[1].messageId,secondQuestion.messageId);
     assert.equal(answered[2].conversationId,question.conversationId);
     assert.equal(answered[2].deliveredForRootTaskId,null);
     assert.deepEqual((await request('tasks')).items,[]);
-    t.diagnostic(JSON.stringify({ alreadyAnswered: { extraRequests: 1, inputBytes: independent.inputBytes, timeToReadMs: timeToRead,
-      additionalReplies: 0, released: true } }));
+    t.diagnostic(JSON.stringify({ ownerDuringToolChain: { extraRequests: 0, additionalReplies: 0, released: true } }));
 
     async function reopenAfterReceipt(receipt) {
       const interrupted = await johnny.take();

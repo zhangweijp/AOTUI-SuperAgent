@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { fail, hashValue } from './files.mjs';
-import { applyModelSwitch, checkOriginalModelAdmission, currentGrant, currentProviderRetry, currentSession, modelValidationAuthorization, pendingCrashFacts, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
+import { applyModelSwitch, checkOriginalModelAdmission, currentGrant, currentProviderRetry, currentSession, maxAttentionAttempts, modelValidationAuthorization, pendingCrashFacts, providerRefusalPolicy, providerScope, runnableAgent } from './registry.mjs';
 import { armWorkerDispatch, checkOriginalTerminal, terminalStatus } from './runtime-receipts.mjs';
 import { conflict, id, invalid, json, pageSize, unavailable, uniqueIds } from './validation.mjs';
 
+export const withheldHistory = 'Prior interaction withheld after an application authorization change.';
 export const historicalAttention = 'Earlier work began in response to authorized application attention.';
 
 function publicHistory({ messages, anchor, hasAttention, crashOperations, ...row }) {
@@ -66,7 +67,7 @@ function normalizedOps(operations, parts, finishReason) {
   return ops;
 }
 
-function publish(db, req, messages) {
+export function publish(db, req, messages) {
   const body = json(req.anchor ? [JSON.parse(req.anchor), ...messages] : messages, 512 * 1024);
   const old = db.prepare('SELECT * FROM interactionUnits WHERE requestId=?').get(req.requestId);
   if (old) {
@@ -80,12 +81,25 @@ function publish(db, req, messages) {
   const seq = session.publicationSeq + 1;
   if (!Number.isSafeInteger(seq)) conflict('Session publication sequence exhausted.');
   db.prepare('INSERT INTO interactionUnits VALUES(?,?,?,?)').run(req.sessionId, seq, req.requestId, body);
+  const needsRecovery = Boolean(db.prepare('SELECT 1 FROM activeRecoveryItems WHERE requestId=? LIMIT 1').get(req.requestId));
   db.prepare('UPDATE sessions SET publicationSeq=?,continuation=? WHERE sessionId=?').run(
     seq,
-    req.finishReason === 'tool-calls' ? 'followup_pending' : 'idle',
+    needsRecovery ? 'recovery_required' : req.finishReason === 'tool-calls' ? 'followup_pending' : 'idle',
     req.sessionId,
   );
   return { requestId: req.requestId, sessionId: req.sessionId, publicationSeq: seq };
+}
+
+// Only the last published business reply can supply a different summary route.
+function lastAnswer(db,sessionId) {
+  return db.prepare(`SELECT q.modelProfileId,q.profileRevision FROM interactionUnits u
+    JOIN modelRequests q USING(requestId) WHERE u.sessionId=? AND q.sessionId=u.sessionId
+    AND q.purpose='business' AND q.status='accepted' ORDER BY u.publicationSeq DESC LIMIT 1`).get(sessionId);
+}
+export function summaryOwner(db,req) {
+  if (req.purpose!=='compaction') return false;
+  const owner=lastAnswer(db,req.sessionId);
+  return owner?.modelProfileId===req.modelProfileId && owner.profileRevision===req.profileRevision;
 }
 
 function recheckRequest(db, req, epoch, allowValidation = false) {
@@ -98,14 +112,14 @@ function recheckRequest(db, req, epoch, allowValidation = false) {
   if (
     agent.controlRevision !== req.controlRevision ||
     profile?.revision !== req.profileRevision ||
-    agent.modelProfileId !== req.modelProfileId
+    (agent.modelProfileId !== req.modelProfileId && !summaryOwner(db,req))
   ) {
     conflict('The original request authorization or model configuration has changed.');
   }
   return validation;
 }
 
-export const maxAttentionAttempts = 3;
+export { maxAttentionAttempts };
 const retryLimitCode = 'HOST_PROVIDER_RETRY_LIMIT';
 
 function refusal(db, req, h) {
@@ -193,6 +207,25 @@ export function migrateProviderRetries(db, fromVersion) {
   }
 }
 
+export function refundPausedCandidateAttempts(db, req) {
+  if (req.purpose !== 'business') return false;
+  const pausedByUser =
+    db.prepare(`SELECT 1 FROM controlChanges c JOIN managementOps m USING(scope, operationKey)
+      WHERE c.agentId=? AND c.kind='pause'
+      AND json_extract(m.result,'$.controlRevision')=? LIMIT 1`)
+      .get(req.agentId, req.controlRevision + 1) ||
+    db.prepare('SELECT 1 FROM agents WHERE agentId=? AND paused=1 AND controlRevision=?')
+      .get(req.agentId, req.controlRevision + 1);
+  if (!pausedByUser) return false;
+  db.prepare(`UPDATE attention SET attempts=attempts-1,
+    blockedReason=CASE WHEN providerAttempts>0 THEN 'provider_retrying' ELSE NULL END,
+    retryAtMs=NULL
+    WHERE agentId=? AND status='Pending' AND attempts>0 AND blockedReason='attempt_in_flight'
+    AND attentionId IN (SELECT attentionId FROM requestMembers WHERE requestId=? AND covered=0)`)
+    .run(req.agentId, req.requestId);
+  return true;
+}
+
 export function releaseCandidateAttempts(db, requestId) {
   db.prepare(
     `UPDATE attention SET blockedReason=CASE WHEN attempts>=? THEN 'context_blocked' ELSE 'retry_scheduled' END,
@@ -201,8 +234,8 @@ export function releaseCandidateAttempts(db, requestId) {
   ).run(maxAttentionAttempts, maxAttentionAttempts, Date.now() + 1000, requestId);
 }
 
-export function journalMethods({ read, write, finish, hostEpoch, observe }) {
-  function createRequest(db, { agentId, requestId = randomUUID(), attentionIds = [], purpose = 'business' }, isolated) {
+export function journalMethods({ read, write, finish, hostEpoch, observe, emitActivity }) {
+  function createRequest(db, { agentId, requestId = randomUUID(), attentionIds = [], purpose = 'business' }, isolated, summaryRoute) {
     id(requestId, 'requestId');
     const candidates = uniqueIds(attentionIds, 'attentionId');
     if (!['business', 'compaction'].includes(purpose) || (purpose !== 'business' && candidates.length))
@@ -220,8 +253,11 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       conflict('A send for this Agent and purpose is already in flight.');
     if (purpose === 'business' && session.continuation === 'awaiting_results')
       conflict('The previous Tool response still owns the session.');
-    if (!isolated) checkOriginalModelAdmission(db,agent,session,hostEpoch,candidates);
-    const profile = db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(agent.modelProfileId);
+    if (!isolated && (purpose==='business' || !summaryRoute)) checkOriginalModelAdmission(db,agent,session,hostEpoch,candidates);
+    const profile = db.prepare('SELECT * FROM modelProfiles WHERE profileId=?').get(summaryRoute?.modelProfileId ?? agent.modelProfileId);
+    if (summaryRoute && (profile?.revision!==summaryRoute.profileRevision ||
+        !summaryOwner(db,{...summaryRoute,sessionId:session.sessionId,purpose})))
+      conflict('The original answering model changed.');
     db.prepare(
       `INSERT INTO modelRequests(requestId,sessionId,hostEpoch,agentId,modelProfileId,profileRevision,controlRevision,purpose,status,armedAtMs)
           VALUES(?,?,?,?,?,?,?,?,'send_armed',?)`,
@@ -279,6 +315,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         attentionIds = [],
         validationId = null,
         modelSwitch = null,
+        summaryRoute,
       } = input;
       [agentId, requestId, runId, permitId, sessionId, inputDigest].forEach((v) => id(v));
       if (
@@ -326,8 +363,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         if (!req) {
           if (attemptOrdinal !== 1) conflict('The first admitted attempt must have ordinal one.');
           if (modelSwitch)
-            appliedControlRevision=applyModelSwitch(db,agent,session,hostEpoch,profileRevision,modelSwitch);
-          createRequest(db, { agentId, requestId, attentionIds: candidates, purpose },isolated);
+            appliedControlRevision=applyModelSwitch(db,agent,session,hostEpoch,profileRevision,{...modelSwitch,runId,permitId});
+          createRequest(db, { agentId, requestId, attentionIds: candidates, purpose },isolated,summaryRoute);
           if (isolated) {
             const proof={...isolated.proof,validation:{...isolated.validation,requestId}};
             db.prepare('UPDATE sessions SET modelCutover=? WHERE sessionId=?').run(json(proof),sessionId);
@@ -414,7 +451,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         anchorText,
         json(recoveryMembers),
       ]);
-      return write((db) => {
+      let notifyActivity = null;
+      const result = write((db) => {
         const req = original(db, requestId);
         const isolated = recheckRequest(db, req, hostEpoch, true);
         if (isolated && (finishReason!=='stop' || ops.length || covered.length || recoveryMembers.length ||
@@ -470,11 +508,16 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           const op = db
             .prepare('SELECT * FROM activeRecoveryItems WHERE operationId=?')
             .get(id(member.operationId));
+          const settledSameEpoch = op && op.hostEpoch === hostEpoch && op.requestId !== requestId && Boolean(
+            db.prepare(`SELECT 1 FROM modelRequests q JOIN runSettlements h
+              ON h.hostEpoch=q.hostEpoch AND h.agentId=q.agentId AND h.runId=q.runId AND h.permitId=q.permitId
+              WHERE q.requestId=?`).get(op.requestId),
+          );
           if (
             !op ||
             op.agentId !== req.agentId ||
             op.hostEpoch !== member.hostEpoch ||
-            op.hostEpoch >= hostEpoch ||
+            (op.hostEpoch >= hostEpoch && !settledSameEpoch) ||
             op.status !== member.status ||
             (member.factVersion !== undefined && op.factVersion !== member.factVersion)
           )
@@ -526,12 +569,17 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           );
           if (ops.length === 0)
             publish(db, { ...req, finishReason, anchor: anchorText }, [{ role: 'assistant', content: parts }]);
+          const owner = db.prepare('SELECT tenantId FROM agents WHERE agentId=?').get(req.agentId);
+          if (owner) notifyActivity = { tenantId: owner.tenantId, agentId: req.agentId };
         }
         return { requestId, operations: opsFor(db, requestId) };
       });
+      if (notifyActivity) emitActivity?.(notifyActivity);
+      return result;
     },
     armOperation({ operationId, matchingCapture, targetBinding, workerDispatch }) {
-      return write((db) => {
+      let notifyActivity = null;
+      const result = write((db) => {
         const op = db.prepare('SELECT * FROM operations WHERE operationId=?').get(id(operationId));
         if (!op || op.hostEpoch !== hostEpoch || op.status !== 'intended')
           conflict('The original Tool intent is no longer dispatchable.');
@@ -564,6 +612,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           operationId,
         );
         observe?.(db, op, 'E', 'intent_or_unobserved_attempt', matchingCapture);
+        const owner = db.prepare('SELECT tenantId FROM agents WHERE agentId=?').get(op.agentId);
+        if (owner) notifyActivity = { tenantId: owner.tenantId, agentId: op.agentId };
         return {
           operationId,
           requestId: op.requestId,
@@ -572,6 +622,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           hostEpoch,
         };
       });
+      if (notifyActivity) emitActivity?.(notifyActivity);
+      return result;
     },
     recordOperationFact({
       operationId,
@@ -603,7 +655,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       const ref = reference === null ? null : json(reference, 8192);
       const body = result === null ? null : json(result, 256 * 1024);
       const digest = hashValue([status, source, ref, body, attempted]);
-      return finish((db) => {
+      let notifyActivity = null;
+      const recorded = finish((db) => {
         const op = db.prepare('SELECT * FROM operations WHERE operationId=?').get(operationId);
         if (!op) unavailable();
         let worker;
@@ -654,6 +707,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           db.prepare("UPDATE sessions SET continuation='recovery_required' WHERE sourceRequestId=?").run(
             op.requestId,
           );
+        const owner = db.prepare('SELECT tenantId FROM agents WHERE agentId=?').get(op.agentId);
+        if (owner) notifyActivity = { tenantId: owner.tenantId, agentId: op.agentId };
         return {
           operationId,
           factId,
@@ -662,6 +717,8 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           recordRef: 'execution:' + row.lastInsertRowid,
         };
       });
+      if (notifyActivity) emitActivity?.(notifyActivity);
+      return recorded;
     },
     recordToolDelivery({ operationId, executionRecordRef, part }) {
       id(operationId);
@@ -733,6 +790,9 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         ]);
       });
     },
+    lastAnswerRoute(agentId) {
+      return read(db=>lastAnswer(db,currentSession(db,id(agentId)).sessionId));
+    },
     getModelRequest(requestId) {
       return read((db) => {
         const req = original(db, requestId);
@@ -776,9 +836,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           'incomplete-or-failed',
           'cleanup-incomplete',
         ].includes(kind) ||
-        ![attempts, committedBatchRefs, unresolvedOperationIds, cleanup, omittedEvidence].every(
-          (a) => Array.isArray(a) && a.length <= 256,
-        )
+        ![attempts, committedBatchRefs, unresolvedOperationIds, cleanup, omittedEvidence].every(Array.isArray)
       )
         invalid('Invalid Run settlement.');
       const body = json(input, 256 * 1024),
@@ -890,7 +948,11 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
             const observed=refusal(db,req,input);
             if(observed && reqs.every(r=>r.status!=='accepted')) applyRefusal(db,req,observed);
             db.prepare("UPDATE modelRequests SET status='interrupted' WHERE requestId=?").run(req.requestId);
-            releaseCandidateAttempts(db, req.requestId);
+            // Only the Owner's pause of this in-flight run returns the reserved
+            // attempt. Restarts must not reset attempts and bypass failure limits.
+            if (!(kind === 'denied-or-cancelled' && !observed && refundPausedCandidateAttempts(db, req))) {
+              releaseCandidateAttempts(db, req.requestId);
+            }
           }
         }
         const recordRef = randomUUID();
@@ -923,7 +985,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
       return read((db) =>
         db
           .prepare(
-            `SELECT u.sessionId,u.publicationSeq,u.requestId,r.anchor,
+            `SELECT u.sessionId,u.publicationSeq,u.requestId,r.anchor,r.modelProfileId,r.profileRevision,
         EXISTS(SELECT 1 FROM requestMembers m WHERE m.requestId=u.requestId AND m.covered=1) AS hasAttention,
         (SELECT json_group_array(h.operationId) FROM crashHandoffs h WHERE h.requestId=u.requestId) AS crashOperations,
         CASE WHEN
@@ -940,7 +1002,7 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
         WHERE s.agentId=? AND s.archivedAtMs IS NULL AND u.publicationSeq>?
         ORDER BY u.publicationSeq LIMIT ?`,
           )
-          .all(JSON.stringify([{ role: 'user', content: 'Prior interaction withheld after an application authorization change.' }]), id(agentId), after, pageSize(limit))
+          .all(JSON.stringify([{ role: 'user', content: withheldHistory }]), id(agentId), after, pageSize(limit))
           .map(publicHistory),
       );
     },
@@ -968,6 +1030,304 @@ export function journalMethods({ read, write, finish, hostEpoch, observe }) {
           .all(agentId ?? null, agentId ?? null, pageSize(limit))
           .map((row) => ({ ...row, reference: row.reference && JSON.parse(row.reference) })),
       );
+    },
+    listAgentActivities({ tenantId, employeeId, agentId, cursor, limit = 30 }) {
+      id(tenantId, 'tenantId');
+      id(employeeId, 'employeeId');
+      id(agentId, 'agentId');
+      const take = pageSize(limit);
+      const scope = hashValue(['agent_activities', tenantId, employeeId, agentId]);
+      let anchor = null;
+      if (cursor !== undefined) {
+        if (typeof cursor !== 'string' || !cursor || cursor.length > 1024) {
+          fail('INVALID_CURSOR', 'Invalid activity cursor.', 400);
+        }
+        let decoded;
+        try { decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')); }
+        catch { fail('INVALID_CURSOR', 'Invalid activity cursor.', 400); }
+        if (
+          !Array.isArray(decoded) ||
+          decoded.length !== 4 ||
+          decoded[0] !== scope ||
+          !Number.isSafeInteger(decoded[1]) ||
+          decoded[1] < 0 ||
+          typeof decoded[2] !== 'string' ||
+          !decoded[2] ||
+          !Number.isSafeInteger(decoded[3]) ||
+          decoded[3] < -1
+        ) {
+          fail('INVALID_CURSOR', 'The cursor does not belong to this employee activity stream.', 400);
+        }
+        anchor = { sortAtMs: decoded[1], requestId: decoded[2], entryOrdinal: decoded[3] };
+      }
+
+      const clipText = (value, max) => {
+        if (value === undefined || value === null) return { text: null, truncated: false };
+        let str;
+        if (typeof value === 'string') {
+          str = value;
+        } else {
+          try { str = JSON.stringify(value); }
+          catch { str = String(value); }
+        }
+        const chars = Array.from(str);
+        if (chars.length <= max) return { text: str, truncated: false };
+        return { text: chars.slice(0, max).join(''), truncated: true };
+      };
+
+      const unwrapFactResult = (rawJson) => {
+        if (!rawJson) return { resultValue: null, errorCode: null };
+        let parsed;
+        try { parsed = JSON.parse(rawJson); }
+        catch { return { resultValue: rawJson, errorCode: null }; }
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          if (parsed.status === 'completed' && parsed.result && typeof parsed.result === 'object') {
+            const inner = parsed.result;
+            if (inner.success === false) {
+              const code = typeof inner.error?.code === 'string' ? inner.error.code : null;
+              return { resultValue: inner.error?.message ?? inner.error ?? inner, errorCode: code };
+            }
+            return { resultValue: inner.data !== undefined ? inner.data : inner, errorCode: null };
+          }
+          if ((parsed.status === 'rejected' || parsed.status === 'unknown') && parsed.issue && typeof parsed.issue === 'object') {
+            const code = typeof parsed.issue.code === 'string' ? parsed.issue.code : null;
+            return { resultValue: parsed.issue.message ?? parsed.issue, errorCode: code };
+          }
+          if (typeof parsed.code === 'string' && typeof parsed.message === 'string' && Object.keys(parsed).length <= 4) {
+            return { resultValue: parsed.message, errorCode: parsed.code };
+          }
+          if (parsed.success === false && parsed.error && typeof parsed.error === 'object') {
+            const code = typeof parsed.error.code === 'string' ? parsed.error.code : null;
+            return { resultValue: parsed.error.message ?? parsed.error, errorCode: code };
+          }
+        }
+        return { resultValue: parsed, errorCode: null };
+      };
+
+      const isRevokedRequestStmt = (db) => db.prepare(`
+        SELECT 1 WHERE
+          EXISTS(SELECT 1 FROM operations o JOIN grants g ON g.grantId=o.grantId
+            JOIN installations i ON i.incarnationId=g.incarnationId
+            WHERE o.requestId=? AND (g.status<>'active' OR i.enabled=0 OR i.uninstalledAt IS NOT NULL))
+          OR EXISTS(SELECT 1 FROM requestMembers m JOIN attention a USING(attentionId) JOIN grants g USING(grantId)
+            JOIN installations i ON i.incarnationId=g.incarnationId
+            WHERE m.requestId=? AND m.covered=1 AND (g.status<>'active' OR i.enabled=0 OR i.uninstalledAt IS NOT NULL))
+          OR EXISTS(SELECT 1 FROM crashHandoffs h JOIN operations o USING(operationId) JOIN grants g USING(grantId)
+            JOIN installations i ON i.incarnationId=g.incarnationId
+            WHERE h.requestId=? AND (g.status<>'active' OR i.enabled=0 OR i.uninstalledAt IS NOT NULL))
+        LIMIT 1
+      `);
+
+      const firstRevokedSeqStmt = (db) => db.prepare(`
+        SELECT MIN(r.originalPublicationSeq) AS minSeq
+        FROM modelRequests r
+        WHERE r.sessionId=? AND r.agentId=? AND r.purpose='business' AND r.status='accepted' AND r.originalPublicationSeq IS NOT NULL AND (
+          EXISTS(SELECT 1 FROM operations o JOIN grants g ON g.grantId=o.grantId
+            JOIN installations i ON i.incarnationId=g.incarnationId
+            WHERE o.requestId=r.requestId AND (g.status<>'active' OR i.enabled=0 OR i.uninstalledAt IS NOT NULL))
+          OR EXISTS(SELECT 1 FROM requestMembers m JOIN attention a USING(attentionId) JOIN grants g USING(grantId)
+            JOIN installations i ON i.incarnationId=g.incarnationId
+            WHERE m.requestId=r.requestId AND m.covered=1 AND (g.status<>'active' OR i.enabled=0 OR i.uninstalledAt IS NOT NULL))
+          OR EXISTS(SELECT 1 FROM crashHandoffs h JOIN operations o USING(operationId) JOIN grants g USING(grantId)
+            JOIN installations i ON i.incarnationId=g.incarnationId
+            WHERE h.requestId=r.requestId AND (g.status<>'active' OR i.enabled=0 OR i.uninstalledAt IS NOT NULL))
+        )
+      `);
+
+      return read((db) => {
+        const owner = db.prepare('SELECT tenantId FROM agents WHERE agentId=?').get(agentId);
+        if (!owner || owner.tenantId !== tenantId) unavailable();
+
+        const directRevoked = isRevokedRequestStmt(db);
+        const sessionRevokedFloor = firstRevokedSeqStmt(db);
+        const revokedFloorCache = new Map();
+        const opStmt = db.prepare(
+          'SELECT operationId, ordinal, toolCallId, publicToolName, installationId, status, armedAtMs FROM operations WHERE requestId=? ORDER BY ordinal DESC',
+        );
+        const lastFactStmt = db.prepare(
+          'SELECT status, result, atMs FROM operationFacts WHERE operationId=? ORDER BY seq DESC LIMIT 1',
+        );
+        const reqBatchStmt = db.prepare(`
+          SELECT r.requestId, r.sessionId, r.modelProfileId, r.finishReason, r.status,
+                 r.armedAtMs, r.acceptedAtMs, r.originalPublicationSeq, r.parts, r.mode,
+                 p.label AS modelLabel, p.modelId AS modelId,
+                 COALESCE(r.acceptedAtMs, r.armedAtMs) AS sortAtMs
+          FROM modelRequests r
+          LEFT JOIN modelProfiles p ON p.profileId = r.modelProfileId
+          WHERE r.sessionId IN (SELECT sessionId FROM sessions WHERE agentId = ?)
+            AND r.agentId = ?
+            AND r.purpose = 'business'
+            AND r.status = 'accepted'
+            AND (r.mode IS NULL OR r.mode <> 'managementOnly')
+            AND NOT EXISTS (
+              SELECT 1 FROM sessions s
+              WHERE s.sessionId = r.sessionId
+                AND json_extract(s.modelCutover, '$.validation.requestId') = r.requestId
+            )
+            AND (? IS NULL OR COALESCE(r.acceptedAtMs, r.armedAtMs) < ? OR (COALESCE(r.acceptedAtMs, r.armedAtMs) = ? AND r.requestId < ?) OR (? = 1 AND COALESCE(r.acceptedAtMs, r.armedAtMs) = ? AND r.requestId = ?))
+          ORDER BY sortAtMs DESC, r.requestId DESC
+          LIMIT ?
+        `);
+
+        const batchSize = Math.min(50, Math.max(20, take));
+        const collected = [];
+        let cursorMs = anchor ? anchor.sortAtMs : null;
+        let cursorReqId = anchor ? anchor.requestId : null;
+        let inclusive = anchor ? 1 : 0;
+
+        while (collected.length < take + 1) {
+          const rows = reqBatchStmt.all(
+            agentId,
+            agentId,
+            cursorMs,
+            cursorMs,
+            cursorMs,
+            cursorReqId,
+            inclusive,
+            cursorMs,
+            cursorReqId,
+            batchSize,
+          );
+          if (!rows.length) break;
+
+          for (const r of rows) {
+            if (!revokedFloorCache.has(r.sessionId)) {
+              const row = sessionRevokedFloor.get(r.sessionId, agentId);
+              revokedFloorCache.set(r.sessionId, row?.minSeq ?? null);
+            }
+            const floorSeq = revokedFloorCache.get(r.sessionId);
+            const isRedacted = Boolean(
+              directRevoked.get(r.requestId, r.requestId, r.requestId) ||
+              (floorSeq !== null && r.originalPublicationSeq !== null && r.originalPublicationSeq >= floorSeq),
+            );
+
+            let parts = [];
+            if (r.parts) {
+              try {
+                const parsed = JSON.parse(r.parts);
+                if (Array.isArray(parsed)) parts = parsed;
+              } catch { parts = []; }
+            }
+
+            const callArgsById = new Map();
+            const textSegments = [];
+            for (const part of parts) {
+              if (!part || typeof part !== 'object') continue;
+              if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+                textSegments.push(part.text.trim());
+              } else if ((part.type === 'tool-call' || part.type === 'tool_call') && typeof part.toolCallId === 'string') {
+                callArgsById.set(part.toolCallId, part.input !== undefined ? part.input : part.args);
+              }
+            }
+
+            const ops = opStmt.all(r.requestId);
+            for (const op of ops) {
+              if (
+                anchor &&
+                !(
+                  r.sortAtMs < anchor.sortAtMs ||
+                  (r.sortAtMs === anchor.sortAtMs && r.requestId < anchor.requestId) ||
+                  (r.sortAtMs === anchor.sortAtMs && r.requestId === anchor.requestId && op.ordinal < anchor.entryOrdinal)
+                )
+              ) {
+                continue;
+              }
+              const fact = lastFactStmt.get(op.operationId);
+              let argsPreview = null;
+              let resultPreview = null;
+              let errorCode = null;
+              let truncated = false;
+              if (!isRedacted) {
+                const rawArgs = callArgsById.get(op.toolCallId);
+                const argsClip = clipText(rawArgs, 1024);
+                argsPreview = argsClip.text;
+                const unwrapped = unwrapFactResult(fact?.result ?? null);
+                const resClip = clipText(unwrapped.resultValue, 1024);
+                resultPreview = resClip.text;
+                errorCode = unwrapped.errorCode;
+                truncated = argsClip.truncated || resClip.truncated;
+              }
+              const createdAtMs = op.armedAtMs ?? r.acceptedAtMs ?? r.armedAtMs;
+              const updatedAtMs = fact?.atMs ?? createdAtMs;
+              collected.push({
+                _sortAtMs: r.sortAtMs,
+                _requestId: r.requestId,
+                _entryOrdinal: op.ordinal,
+                item: {
+                  id: 'op:' + op.operationId,
+                  kind: 'tool_call',
+                  requestId: r.requestId,
+                  operationId: op.operationId,
+                  toolCallId: op.toolCallId,
+                  toolName: op.publicToolName,
+                  installationId: op.installationId ?? null,
+                  status: op.status,
+                  argsPreview,
+                  resultPreview,
+                  errorCode,
+                  truncated,
+                  redacted: isRedacted,
+                  createdAt: new Date(createdAtMs).toISOString(),
+                  updatedAt: new Date(updatedAtMs).toISOString(),
+                },
+              });
+            }
+
+            if (textSegments.length > 0) {
+              const entryOrdinal = -1;
+              if (
+                !anchor ||
+                r.sortAtMs < anchor.sortAtMs ||
+                (r.sortAtMs === anchor.sortAtMs && r.requestId < anchor.requestId) ||
+                (r.sortAtMs === anchor.sortAtMs && r.requestId === anchor.requestId && entryOrdinal < anchor.entryOrdinal)
+              ) {
+                const joined = textSegments.join('\n\n');
+                const clipped = isRedacted ? { text: null, truncated: false } : clipText(joined, 2000);
+                collected.push({
+                  _sortAtMs: r.sortAtMs,
+                  _requestId: r.requestId,
+                  _entryOrdinal: entryOrdinal,
+                  item: {
+                    id: 'msg:' + r.requestId,
+                    kind: 'agent_message',
+                    requestId: r.requestId,
+                    finishReason: r.finishReason ?? null,
+                    status: 'accepted',
+                    modelProfileId: r.modelProfileId,
+                    modelLabel: r.modelLabel ?? r.modelId ?? null,
+                    text: clipped.text,
+                    truncated: clipped.truncated,
+                    redacted: isRedacted,
+                    createdAt: new Date(r.sortAtMs).toISOString(),
+                  },
+                });
+              }
+            }
+            if (collected.length >= take + 1) break;
+          }
+
+          if (rows.length < batchSize) break;
+          const tail = rows.at(-1);
+          cursorMs = tail.sortAtMs;
+          cursorReqId = tail.requestId;
+          inclusive = 0;
+        }
+
+        const hasMore = collected.length > take;
+        const page = collected.slice(0, take);
+        const last = page.at(-1);
+        const nextCursor = hasMore && last
+          ? Buffer.from(JSON.stringify([scope, last._sortAtMs, last._requestId, last._entryOrdinal])).toString('base64url')
+          : null;
+        return {
+          employeeId,
+          agentId,
+          items: page.map((entry) => entry.item),
+          nextCursor,
+          hasMore,
+          asOf: new Date().toISOString(),
+        };
+      });
     },
   };
 }

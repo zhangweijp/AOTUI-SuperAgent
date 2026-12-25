@@ -124,7 +124,7 @@ export function createStaffingApp({ store, office, vault, events }) {
           const body=authority.creation;
           await office.createUnitWithStaff(tenantId,{...shared,unitId,parentUnitId:body.parentUnitId,
             name:body.unitName,overview:body.unitOverview,charterBody:body.charterBody,positionName:body.positionName,
-            positionBrief:body.positionBrief,roleKindId:body.roleKindId,apps:input.apps,skills:body.skills,approval:authority.approval},actor);
+            positionBrief:body.positionBrief,roleKindId:body.roleKindId,apps:input.apps,approval:authority.approval},actor);
         } else if ('positionId' in input) {
           await office.addEmployeeToPosition(tenantId, { ...shared, expectedPositionRevision: authority.positionRevision }, actor);
         } else {

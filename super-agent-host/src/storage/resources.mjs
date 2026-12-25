@@ -55,6 +55,26 @@ export function resourceMethods({ read, write, finish, hostEpoch }) {
         return getResource(db, resourceRunId);
       });
     },
+    reserveRejectedStart(input) {
+      const { agentId, installationId, incarnationId, grantId, ownership } = input;
+      if (!['in_process_worker', 'external'].includes(ownership))
+        invalid('Specify the trusted executor ownership profile.');
+      for (const value of [agentId, installationId, incarnationId, grantId]) id(value);
+      return finish((db) => {
+        if (!db.prepare('SELECT 1 FROM agents WHERE agentId=?').get(agentId)) unavailable();
+        const inst = db.prepare('SELECT 1 FROM installations WHERE agentId=? AND installationId=? AND incarnationId=?')
+          .get(agentId, installationId, incarnationId);
+        const grant = db.prepare('SELECT 1 FROM grants WHERE grantId=? AND incarnationId=?')
+          .get(grantId, incarnationId);
+        if (!inst || !grant) unavailable();
+        const resourceRunId = randomUUID();
+        db.prepare(
+          `INSERT INTO resourceRuns(resourceRunId,hostEpoch,agentId,installationId,incarnationId,grantId,ownership,status,createdAtMs)
+          VALUES(?,?,?,?,?,?,?,'reserved',?)`,
+        ).run(resourceRunId, hostEpoch, agentId, installationId, incarnationId, grantId, ownership, Date.now());
+        return getResource(db, resourceRunId);
+      });
+    },
     bindResourceInstance({ resourceRunId, runtimeInstanceId }) {
       id(runtimeInstanceId);
       return write((db) => {
@@ -213,6 +233,15 @@ export function resourceMethods({ read, write, finish, hostEpoch }) {
           .prepare('SELECT resourceRunId FROM resourceRuns WHERE agentId=? ORDER BY hostEpoch,createdAtMs')
           .all(id(agentId))
           .map((r) => getResource(db, r.resourceRunId)),
+      );
+    },
+    hasUnreleasedResource(incarnationId) {
+      return read((db) =>
+        Boolean(
+          db
+            .prepare("SELECT 1 FROM resourceRuns WHERE incarnationId=? AND status<>'released' LIMIT 1")
+            .get(id(incarnationId)),
+        ),
       );
     },
     recordResourceClose({ resourceRunId, runtimeInstanceId, report }) {

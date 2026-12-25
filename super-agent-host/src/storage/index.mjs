@@ -359,8 +359,16 @@ function makeStore(space, bound, lock, main, attentionOptions, secret, observe) 
       fail('HOST_STORAGE_UNAVAILABLE', 'Unable to verify the durable Host operation. New admissions are sealed.');
     }
   }
+  const activityListeners = new Set();
+  const emitActivity = (event) => {
+    if (!event?.tenantId || !event?.agentId || closed) return;
+    for (const listener of activityListeners) {
+      try { listener(event); } catch { /* Activity notifications are best-effort UI hints. */ }
+    }
+  };
   const internal = {
     observe,
+    emitActivity,
     hostEpoch: bound.hostEpoch,
     read: (fn) => access(fn, false, false),
     write: (fn) => access(fn, true, true),
@@ -387,6 +395,11 @@ function makeStore(space, bound, lock, main, attentionOptions, secret, observe) 
     ...recoveryMethods(internal),
     ...checkpointMethods(internal),
     ...watchdog.methods,
+    onActivity(listener) {
+      if (typeof listener !== 'function') throw new TypeError('Activity listener must be a function.');
+      activityListeners.add(listener);
+      return () => { activityListeners.delete(listener); };
+    },
     health() {
       return internal.read((db) => ({
         status: 'healthy',
@@ -421,6 +434,7 @@ function makeStore(space, bound, lock, main, attentionOptions, secret, observe) 
         db.prepare('UPDATE hostRuns SET storageClosedAtMs=? WHERE hostEpoch=?').run(Date.now(), bound.hostEpoch);
       });
       try {
+        activityListeners.clear();
         watchdog.stop();
         main.close();
         lock.close();

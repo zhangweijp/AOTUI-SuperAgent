@@ -496,7 +496,7 @@ test('Chief and Owner execute one approved department through the same durable a
     charterBody: 'Compare receipts and invoices. Never authorize payment.', headName: 'Ada',
     positionName: 'Audit lead', positionBrief: 'Review receipts and record exceptions.',
     roleKindId: organization.employees.find(e => e.displayName === 'Router').roleKindId,
-    apps: ['office'], skills: [],
+    apps: ['office'],
   };
   await setPolicy(1, ['office'], 4, { createUnitParentIds: [parentUnitId] });
   await demand('start-evaluation');
@@ -556,10 +556,18 @@ test('Owner plan approval survives a real Host restart and exposes only the miss
   await actor.open('Home', 'Owner');
   const origin = p => p.ref('Conversation', 'Owner message ' + message.seq, 'Owner');
   const refs = ['assignee', 'origin_message'];
-  await actor.step('Home', 'create_task', p => ({
+  const plan = p => ({
     operation_key: 'draft-plan', plan: true, title, brief: 'Review alternatives and scope.',
     assignee: p.ref('Home', 'My employee reference for personal commitments'), origin_message: origin(p),
-  }), { refs });
+  });
+  const offered=(await actor.take()).wire.tools.find(tool=>tool.function.name==='office-Home-create_task');
+  assert.match(offered.function.description,/omit scope and approval/i);
+  const [rejected]=await actor.step('Home','create_task',p=>({...plan(p),scope:{objects:['invoice-1','invoice-2']}}),
+    {refs,error:'INVALID_INPUT'});
+  assert.match(rejected.content,/omit scope and approval/i);
+  assert.doesNotMatch(rejected.content,/FORBIDDEN/);
+  assert.equal((await request('tasks')).items.length,0);
+  await actor.step('Home','create_task',plan,{refs});
   await actor.open('Home', title);
   const scope = { objects: ['invoice-1', 'invoice-2'] };
   const [result] = await actor.step('TaskDetail', 'submit_work', () => ({

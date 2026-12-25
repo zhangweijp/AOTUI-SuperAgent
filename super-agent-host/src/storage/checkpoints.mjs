@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { maxAttentionAttempts } from './journal.mjs';
+import { maxAttentionAttempts, summaryOwner } from './journal.mjs';
 import { conflict, id, invalid, json } from './validation.mjs';
 
 function active(db, agentId) {
@@ -66,7 +66,7 @@ export function checkpointMethods({ read, write, hostEpoch }) {
       return write((db) => {
         const s = db
           .prepare(
-            'SELECT s.*,a.controlRevision,a.enabled,p.revision AS profileRevision FROM sessions s JOIN agents a USING(agentId) JOIN modelProfiles p ON p.profileId=a.modelProfileId WHERE s.agentId=? AND s.sessionId=? AND s.archivedAtMs IS NULL',
+            'SELECT s.*,a.controlRevision,a.enabled,a.modelProfileId,p.revision AS profileRevision FROM sessions s JOIN agents a USING(agentId) JOIN modelProfiles p ON p.profileId=a.modelProfileId WHERE s.agentId=? AND s.sessionId=? AND s.archivedAtMs IS NULL',
           )
           .get(id(agentId), id(sessionId));
         if (
@@ -84,7 +84,7 @@ export function checkpointMethods({ read, write, hostEpoch }) {
             !r ||
             r.sessionId !== sessionId ||
             r.controlRevision !== s.controlRevision ||
-            r.profileRevision !== s.profileRevision ||
+            ((r.modelProfileId!==s.modelProfileId || r.profileRevision !== s.profileRevision) && !summaryOwner(db,r)) ||
             r.checkpointId !== baseCheckpointId ||
             r.purpose !== 'compaction' ||
             r.status !== 'accepted'
@@ -97,7 +97,7 @@ export function checkpointMethods({ read, write, hostEpoch }) {
               .get(id(confirmedOverflow.requestId));
             if (!prior || prior.purpose!=='business' || prior.status!=='send_armed' || prior.hostEpoch!==hostEpoch ||
               r.hostEpoch!==hostEpoch || !r.runId || !r.permitId || prior.runId!==r.runId || prior.permitId!==r.permitId ||
-              prior.sessionId!==s.sessionId || prior.controlRevision!==s.controlRevision || prior.profileRevision!==s.profileRevision ||
+              prior.sessionId!==s.sessionId || prior.controlRevision!==s.controlRevision || prior.modelProfileId!==s.modelProfileId || prior.profileRevision!==s.profileRevision ||
               prior.originalPublicationSeq!==s.publicationSeq || prior.checkpointId!==baseCheckpointId ||
               prior.inputDigest!==confirmedOverflow.inputDigest)
               conflict('The confirmed context refusal does not match the original in-flight business send.');

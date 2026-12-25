@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { createSkillReader } from '../src/agent/skills.mjs';
+import { hashValue } from '../src/storage/files.mjs';
+import { createHostSkills } from '../src/agent/skills.mjs';
+import { createPersonalSkills } from '../src/agent/personal-skills.mjs';
+import { createHash } from 'node:crypto';
 import { createReviewDepartment } from './fixtures/office-company.mjs';
 import { bounded, scriptedActors } from './fixtures/office-scripted-actors.mjs';
 
@@ -18,95 +21,27 @@ async function writeSkill(directory, name, scope) {
   return dirname(path);
 }
 
-test('selects only current approved Skill sources and rejects stale package and file references', async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), 'aotui-skill-sources-')));
-  try {
-    const positionRoot = join(dir, 'position');
-    const projectA = join(dir, 'project-a');
-    const projectB = join(dir, 'project-b');
-    const projectSkills = root => join(root, '.agents', 'skills');
-    await writeSkill(positionRoot, 'review', 'POSITION');
-    await writeSkill(positionRoot, 'unassigned', 'UNASSIGNED');
-    const packA = await writeSkill(projectSkills(projectA), 'review', 'PROJECT A');
-    const packB = await writeSkill(projectSkills(projectB), 'review', 'PROJECT B');
-    await writeSkill(projectSkills(projectA), 'invoice', 'PROJECT SUPPLEMENT');
-    const other = join(dir, 'outside');
-    await mkdir(other);
-    await writeFile(join(other, 'private.md'), 'SYNTHETIC OUTSIDE MARKER');
-    await mkdir(join(packB, 'references'));
-    await writeFile(join(packB, 'references', 'rules.md'), 'ORIGINAL RULES');
-    await symlink(other, join(packB, 'outside'));
-    await symlink(join(other, 'private.md'), join(packA, 'private.md'));
-
-    const employee = 'fixture-employee';
-    let access = { stamp: 'position-v1:grant-a', positionRoot, positionSkills: ['review', '../outside'] };
-    const skills = createSkillReader(actor => actor === employee ? access : null);
-    const [base, ...others] = await skills.list(employee);
-    assert.deepEqual(others, []);
-    assert.equal(base.source, 'position');
-    assert.match((await skills.read(employee, base)).body, /POSITION body/);
-    await assert.rejects(skills.read('different-employee', base), { code: 'SKILL_UNAVAILABLE' });
-
-    access = { ...access, stamp: 'position-v1:grant-a:project-a-1', projectRoot: projectA };
-    const inventory = await skills.list(employee);
-    assert.deepEqual(inventory.map(({ id, source }) => [id, source]), [['invoice', 'project'], ['review', 'project']]);
-    const a = inventory.find(item => item.id === 'review');
-    assert.equal(a.description, 'Synthetic PROJECT A summary.');
-    await assert.rejects(skills.read(employee, base), { code: 'SKILL_REFERENCE_STALE' });
-    assert.match((await skills.read(employee, a)).body, /PROJECT A body/);
-    await assert.rejects(skills.read(employee, { ...a, path: 'private.md' }), { code: 'SKILL_UNAVAILABLE' });
-
-    access = { ...access, stamp: 'position-v1:grant-a:project-b-1', projectRoot: projectB };
-    await assert.rejects(skills.read(employee, a), { code: 'SKILL_REFERENCE_STALE' });
-    const [b] = await skills.list(employee);
-    assert.match((await skills.read(employee, b)).body, /PROJECT B body/);
-    for (const path of ['../private.md', join(other, 'private.md'), 'outside/private.md']) {
-      await assert.rejects(skills.read(employee, { ...b, path }), { code: 'SKILL_UNAVAILABLE' });
-    }
-    const path = 'references/rules.md';
-    const original = await skills.read(employee, { ...b, path });
-    assert.equal(original.body, 'ORIGINAL RULES');
-    assert.equal(original.isCurrent(), true);
-    await writeFile(join(packB, path), 'REVISED RULES');
-    assert.equal(original.isCurrent(), false);
-    await assert.rejects(skills.read(employee, { ...b, path, fileRevision: original.file.revision }), { code: 'SKILL_REFERENCE_STALE' });
-    assert.equal((await skills.read(employee, { ...b, path })).body, 'REVISED RULES');
-    await writeSkill(projectSkills(projectB), 'review', 'PROJECT B REVISED');
-    await assert.rejects(skills.read(employee, b), { code: 'SKILL_REFERENCE_STALE' });
-
-    access = { ...access, stamp: 'position-v2:grant-a:project-a-2', projectRoot: projectA };
-    await assert.rejects(skills.read(employee, a), { code: 'SKILL_REFERENCE_STALE' });
-    access = { ...access, stamp: 'position-v3:grant-a', projectRoot: undefined, positionSkills: [] };
-    assert.deepEqual(await skills.list(employee), []);
-    await assert.rejects(skills.read(employee, base), { code: 'SKILL_REFERENCE_STALE' });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('does not return Skill contents when access changes while a read is pending', async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), 'aotui-skill-revocation-')));
-  try {
-    await writeSkill(dir, 'review', 'AUTHORIZED');
-    const access = { stamp: 'office:grant-before', positionRoot: dir, positionSkills: ['review'] };
-    const [selected] = await createSkillReader(() => access).list('employee');
-    let checks = 0;
-    const skills = createSkillReader(() => ++checks === 1 ? access : null);
-    await assert.rejects(skills.read('employee', selected), { code: 'SKILL_UNAVAILABLE' });
-    assert.equal(checks, 2);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('the desktop sends only Skills from the currently authorized position or project', { timeout: 65000 }, async t => {
+test('the desktop sends only Skills from the current workspace and ignores legacy position settings', { timeout: 65000 }, async t => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'aotui-skill-desktop-')));
   const root = join(dir, 'space'), descriptor = join(dir, 'endpoint.json');
   const model = scriptedActors(), { chief, router, executor } = model;
   model.server.listen(0, '127.0.0.1');
   await once(model.server, 'listening');
-  const host = spawn(process.execPath, [fileURLToPath(new URL('../src/desktop-launch.mjs', import.meta.url)),
-    '--data-dir', root, '--descriptor', descriptor], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const app = process.env.AOTUI_DESKTOP_TEST_APP;
+  const backend = app && join(app,'Contents','Resources','backend');
+  const entry = backend ? join(backend,'super-agent-host','src','desktop-launch.mjs') :
+    fileURLToPath(new URL('../src/desktop-launch.mjs', import.meta.url));
+  // Public probes can exercise the same per-origin IPC route as the Electron launcher.
+  const route = process.env.AOTUI_SKILL_PUBLIC_SMOKE === '1' && process.env.AOTUI_SKILL_TEST_PROXY;
+  const routed = new Set();
+  const host = spawn(backend ? join(backend,'node','bin','node') : process.execPath, [entry,
+    '--data-dir', root, '--descriptor', descriptor, ...(route ? ['--desktop-proxy'] : [])],
+    { stdio: ['ignore', 'pipe', 'inherit', ...(route ? ['ipc'] : [])] });
+  if (route) host.on('message', message=>{
+    if (message?.type!=='aotui.proxy.resolve') return;
+    routed.add(message.origin);
+    host.send({type:'aotui.proxy.result',id:message.id,rules:route});
+  });
   const exited = once(host, 'exit');
   try {
     await Promise.race([once(host.stdout, 'data', { signal: AbortSignal.timeout(12000) }), exited.then(() => {
@@ -128,8 +63,16 @@ test('the desktop sends only Skills from the currently authorized position or pr
       employeeNames: { companyHead: 'Chief', orgDesignHead: 'Sofia', generalExecutor: 'Tom' } });
     const post = (path, body) => request('tenants/' + company.tenantId + '/' + path, body);
     const department = await createReviewDepartment(post, { operationKey: 'review-department', name: 'Review', headName: 'Router', modelProfileId });
+    // Drain the department notice before sending an unrelated Owner message.
+    // Otherwise a second Chief turn can occupy the slot needed for Router's follow-up.
+    await chief.demand('Published department');
+    await chief.finish();
     const employee = await post('organization/employees', { operationKey: 'skills-reviewer', unitId: department.unitId,
-      modelProfileId, name: 'Executor', positionName: 'Reviewer', positionBrief: 'Check synthetic evidence.', skills: ['review'] });
+      modelProfileId, name: 'Executor', positionName: 'Reviewer', positionBrief: 'Check synthetic evidence.' });
+    const employeeDirectory = join(root, 'skills','agents',hashValue(company.tenantId),hashValue(employee.agentId),'skills');
+    const deadline = Date.now()+5000;
+    while (!await lstat(employeeDirectory).catch(()=>false) && Date.now()<deadline) await delay(40);
+    assert.deepEqual(await readdir(employeeDirectory),[]);
     const positionRoot = join(dir, 'position'), projectA = join(dir, 'project-a'), projectB = join(dir, 'project-b');
     await writeSkill(positionRoot, 'review', 'POSITION');
     await writeSkill(positionRoot, 'other', 'UNASSIGNED');
@@ -158,27 +101,43 @@ test('the desktop sends only Skills from the currently authorized position or pr
     }
 
     await assign('first');
-    await executor.step('Home', 'browse_skills', () => ({}));
+    let serial = 0;
+    async function tool(name,args) {
+      const packet = await executor.take(), id = 'skill-' + ++serial;
+      assert.ok(packet.wire.tools.some(t => t.function.name === name), name);
+      executor.release(packet,[{id,name,args}]);
+      const following = await executor.take();
+      const result = following.wire.messages.find(m=>m.role==='tool' && m.tool_call_id===id);
+      assert.ok(result, 'Missing receipt for ' + name);
+      return result.content;
+    }
     const initial = await executor.take();
-    assert.match(initial.view('Skills').body, /PROJECT A summary/);
-    assert.doesNotMatch(JSON.stringify(initial.wire), /PROJECT A body|UNASSIGNED summary/);
-
+    const text = packet => packet.wire.messages.filter(m=>m.role==='user').map(m=>m.content).join('\n');
     const skill = packet => {
-      const view = packet.view('Skills');
-      const address = view.body.match(/\[review\]\(([^):]+):SkillRef\)/)?.[1];
-      assert.ok(address);
-      return view.app_id + '.' + view.view_id + '.' + address;
+      const ref = text(packet).match(/([0-9a-f]{32}) \| workspace \| review \|/)?.[1];
+      assert.ok(ref,'current review ref');
+      return ref;
     };
-    await selectProject(projectB);
-    await executor.step('Skills', 'read_skill', packet => ({ skill: skill(packet) }), { refs: ['skill'], error: 'SKILL_REFERENCE_STALE' });
-    await executor.step('Home', 'browse_skills', () => ({}));
-    assert.match((await executor.take()).view('Skills').body, /PROJECT B summary/);
-    await executor.step('Skills', 'read_skill', packet => ({ skill: skill(packet) }), { refs: ['skill'] });
+    assert.match(text(initial), /PROJECT A summary/);
+    assert.doesNotMatch(JSON.stringify(initial.wire), /PROJECT A body|UNASSIGNED summary|browse_skills|office-Skills/);
+    assert.ok(!JSON.stringify(initial.wire).includes(projectA));
+    for (const name of ['list_skills','search_skills','read_skill','install_skill','renew_skill','uninstall_skill'])
+      assert.ok(initial.wire.tools.some(tool=>tool.function.name===name), name);
+    // The Host must derive the task from the accepted Office notice, not from model arguments.
+    const task=(await post('tasks')).items.find(row=>row.title==='Check approved records first');
+    assert.ok(task?.taskId);
+    await selectProject({root:dir,cwd:'project-a',tasks:{[task.taskId]:'project-b'}});
+    assert.match(await tool('read_skill',{ref:skill(initial)}), /SKILL_REFERENCE_STALE/);
+    assert.match(text(await executor.take()), /PROJECT B summary/);
+    assert.match(await tool('list_skills',{}), /PROJECT B summary/);
+    assert.match(await tool('search_skills',{scope:'local',query:'review'}), /PROJECT B summary/);
+    const ref = skill(await executor.take());
+    assert.doesNotMatch(await tool('read_skill',{ref}), /PROJECT B body/);
     const opened = await executor.take();
     assert.ok(opened.wire.messages.some(message => message.role === 'user' && message.content.includes('PROJECT B body')));
     assert.ok(opened.wire.messages.filter(message => message.role === 'system').every(message => !message.content.includes('PROJECT B body')));
     assert.doesNotMatch(JSON.stringify(opened.wire), /PROJECT A body|POSITION body/);
-    await executor.step('Skills', 'read_skill', packet => ({ skill: skill(packet), path: 'rules.md' }), { refs: ['skill'] });
+    assert.doesNotMatch(await tool('read_skill',{ref,path:'rules.md'}), /CURRENT FILE MARKER/);
     const fileTurn = await executor.take();
     assert.ok(fileTurn.wire.messages.some(message => message.role === 'user' && message.content.includes('CURRENT FILE MARKER')));
     await executor.finish();
@@ -193,39 +152,64 @@ test('the desktop sends only Skills from the currently authorized position or pr
     }
     await waitForIdle();
 
-    await selectProject(projectA);
+    // A new assignment must use the default again without changing any settings.
     await assign('second');
     const next = await executor.take();
     assert.doesNotMatch(JSON.stringify(next.wire), /PROJECT B body|CURRENT FILE MARKER/);
-    await executor.step('Home', 'browse_skills', () => ({}));
-    assert.match((await executor.take()).view('Skills').body, /PROJECT A summary/);
+    assert.match(text(next), /PROJECT A summary/);
     await executor.finish();
     await waitForIdle();
 
     await selectProject(undefined);
-    await assign('position');
-    await executor.step('Home', 'browse_skills', () => ({}));
-    assert.match((await executor.take()).view('Skills').body, /POSITION summary/);
-    await executor.step('Skills', 'read_skill', packet => ({ skill: skill(packet) }), { refs: ['skill'] });
-    assert.ok((await executor.take()).wire.messages.some(message => message.role === 'user' && message.content.includes('POSITION body')));
-    await executor.finish();
-    await waitForIdle();
-
     const organization = await post('organization');
     assert.equal(organization.supportsOrganizationChanges, true);
     const current = organization.positions.find(position => position.positionId === employee.positionId);
-    const path = 'organization/positions/' + current.positionId + '/skills';
-    const removal = { operationKey: 'remove-position-skill', expectedRevision: current.revision, skills: [] };
-    const removed = await post(path, removal);
-    assert.deepEqual(removed.skills, []);
-    assert.equal(removed.revision, current.revision + 1);
-    assert.deepEqual(await post(path, removal), removed);
-    await assign('removed');
+    assert.ok(current && !Object.hasOwn(current, 'skills'));
+    const retired = await fetch(apiUrl + '/tenants/' + company.tenantId + '/organization/positions/' + current.positionId + '/skills', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-aotui-local-token': token },
+      body: JSON.stringify({ operationKey: 'removed-route', expectedRevision: current.revision, skills: ['review'] }),
+    });
+    assert.equal(retired.status, 404);
+    await assign('no-workspace');
     assert.doesNotMatch(JSON.stringify((await executor.take()).wire), /POSITION body|UNASSIGNED summary/);
-    await executor.step('Home', 'browse_skills', () => ({}));
+    assert.match(await tool('list_skills',{}), /"total":0/);
     const unassigned = await executor.take();
-    assert.match(unassigned.view('Skills').body, /No Skills are currently configured/);
+    assert.doesNotMatch(JSON.stringify(unassigned.wire), /POSITION summary|POSITION body|UNASSIGNED summary/);
     assert.ok(!unassigned.wire.tools.some(tool => tool.function.name === 'office-Skills-read_skill'));
+    if (process.env.AOTUI_SKILL_PUBLIC_SMOKE === '1') {
+      const claw=process.env.AOTUI_SKILL_SMOKE_MARKET==='clawhub';
+      const search=JSON.parse(await tool('search_skills',{scope:'market',limit:3,
+        ...(claw ? {market:'clawhub',query:'pdf'} : {query:'weekly report'})}));
+      assert.ok(Array.isArray(search.items),'Public search failed: '+JSON.stringify(search));
+      if (route) assert.ok(routed.has(claw?'https://clawhub.ai':'https://api.skillhub.cn'));
+      const candidate=search.items.find(item=>claw
+        ? item.id==='pdf' && item.origin==='clawhub.ai/awspace'
+        : item.id==='weekly-report-pro' && item.origin==='skillhub.cn/@user_c5e5dc86');
+      assert.ok(candidate);
+      const install=JSON.parse(await tool('install_skill',{candidate_ref:candidate.candidate_ref,duration_days:1,operation_key:'add'}));
+      assert.ok(install.lease_id, 'Public package installation failed: '+JSON.stringify(install));
+      const installed=JSON.parse(await tool('list_skills',{})).items[0];
+      assert.ok(installed,'Expected an active installation after the public package receipt.');
+      const link=join(employeeDirectory,installed.lease_id);
+      assert.ok((await lstat(link)).isSymbolicLink());
+      assert.equal(dirname(await realpath(link)),join(root,'skills','packages'));
+      assert.equal(installed.source,'personal');
+      assert.equal(installed.version,candidate.version);
+      assert.equal(installed.origin,candidate.origin);
+      assert.equal(installed.lease_id,install.lease_id);
+      const read=JSON.parse(await tool('read_skill',{ref:installed.ref}));
+      assert.equal(read.selected,installed.id);
+      assert.match(text(await executor.take()),/Selected skill[.]/);
+      const renew=JSON.parse(await tool('renew_skill',{lease_id:installed.lease_id,expected_revision:installed.revision,
+        duration_days:1,operation_key:'extend'}));
+      assert.equal(Date.parse(renew.expires_at)-Date.parse(install.expires_at),86400000);
+      await tool('uninstall_skill',{lease_id:installed.lease_id,expected_revision:renew.revision,operation_key:'remove'});
+      assert.equal(JSON.parse(await tool('list_skills',{})).total,0);
+      assert.deepEqual(await readdir(employeeDirectory),[]);
+      assert.deepEqual(await readdir(join(root,'skills','packages')),[]);
+      assert.doesNotMatch(text(await executor.take()),/Selected skill[.]/);
+      t.diagnostic('Public market → ' + candidate.id + ' @ ' + candidate.version + ' → read, renew, remove completed.');
+    }
     await executor.finish();
   } catch (error) {
     t.diagnostic(JSON.stringify(model.trace));
@@ -240,4 +224,56 @@ test('the desktop sends only Skills from the currently authorized position or pr
     await rm(dir, { recursive: true, force: true });
     assert.equal(code, 0);
   }
+});
+
+test('bounded directory, personal alternates, expiry and independent task captures for one Agent',async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'skill-sources-')));
+  const directory=join(root,'A','.agents','skills');
+  const second=join(root,'B','.agents','skills');
+  const agent={tenantId:'tenant',agentId:'agent'};
+  let now=Date.now();
+  const personal=createPersonalSkills(root,{now:()=>now});
+  const store={getSession:()=>({sessionId:'session'})};
+  const skills=createHostSkills(root,store,{personal});
+  t.after(async()=>{skills.close();await rm(root,{recursive:true,force:true});});
+  const tasks={first:'A',second:'B'};
+  await writeFile(join(root,'skill-sources.json'),JSON.stringify({projects:{agent:{root,tasks}}}),{mode:0o600});
+  for(let n=0;n<100;n++) await writeSkill(directory,'skill-'+String(n).padStart(3,'0'),'A-'+n);
+  await writeSkill(second,'skill-000','B');
+  const body='---\ndescription: Alternate\n---\n'+'🍒'.repeat(6000)+'END-PAGE';
+  const pkg={origin:'test',slug:'skill-000',version:'v1',description:'Alternate',files:{'SKILL.md':body},
+    digest:createHash('sha256').update(JSON.stringify([['SKILL.md',body]])).digest('hex')};
+  await personal.install({...agent,isCurrent:()=>true},{duration_days:1,candidate_ref:'example',operation_key:'one'},async()=>pkg);
+  const source=taskId=>skills.source(agent,()=>({taskId,sessionId:'session',continuation:true,isCurrent:()=>true}));
+  const a=source('first'), b=source('second');
+  const [one,two]=await Promise.all([a.getContext(),b.getContext()]);
+  const invoke=async(snapshot,publicToolName,args)=>
+    (await snapshot.executeManagedTool({toolCallId:'id',publicToolName},args)).result;
+  const listing=one.messages[0].content;
+  assert.ok(listing.length<=1200);
+  assert.ok(listing.split('\n').filter(l=>l.includes(' | ')).length<=12);
+  assert.match(listing,/workspace \| skill-000/);
+  assert.doesNotMatch(listing,/🍒|Alternate|body/);
+  assert.match(two.messages[0].content,/B summary/);
+  const page=(await invoke(one,'list_skills',{limit:20,offset:80})).result;
+  assert.equal(page.total,101);
+  assert.equal(page.next_offset,100);
+  const matches=(await invoke(one,'search_skills',{scope:'local',query:'skill-000'})).result.items;
+  assert.deepEqual(matches.map(m=>m.source),['workspace','personal']);
+  const ref=matches[1].ref;
+  assert.equal((await invoke(two,'read_skill',{ref})).error.code,'SKILL_REFERENCE_STALE');
+  const read=await invoke(one,'read_skill',{ref});
+  assert.equal(read.result.next_offset,6000);
+  const start=await a.getContext();
+  assert.match(JSON.stringify(start.messages),/🍒/);
+  assert.doesNotMatch(JSON.stringify(start.messages),/END-PAGE/);
+  await invoke(start,'read_skill',{ref,offset:6000});
+  const end=await a.getContext();
+  assert.match(JSON.stringify(end.messages),/END-PAGE/);
+  assert.doesNotMatch(JSON.stringify((await b.getContext()).messages),/END-PAGE|🍒/);
+  now+=86400000;
+  assert.equal(end.isPresentationCurrent(),false);
+  assert.doesNotMatch(JSON.stringify((await a.getContext()).messages),/END-PAGE|🍒|Personal installations/);
+  assert.equal((await invoke(end,'read_skill',{ref})).error.code,'SKILL_REFERENCE_STALE');
+  assert.equal((await invoke(await a.getContext(),'list_skills',{})).result.total,100);
 });

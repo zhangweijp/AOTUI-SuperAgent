@@ -1,0 +1,159 @@
+{
+  "http": {
+    "expectedJson": "Expected a JSON request.",
+    "filesTooLarge": "单次发送文件总大小不能超过 32 MB。",
+    "bodyTooLarge": "Request body is too large.",
+    "invalidFileMessage": "文件消息格式不正确。",
+    "invalidJson": "Invalid JSON.",
+    "missingOperationKey": "A bounded operationKey is required.",
+    "routeNotFound": "Route not found.",
+    "invalidPath": "Invalid request path.",
+    "invalidHost": "Invalid local endpoint.",
+    "untrustedOrigin": "Untrusted application origin.",
+    "sessionRequired": "Trusted desktop session required.",
+    "internalError": "Local service could not complete this request."
+  },
+  "catalog": {
+    "names": {
+      "moonshotai-cn": "月之暗面 Kimi · 中国",
+      "moonshotai": "Moonshot AI · 国际",
+      "minimax-cn": "MiniMax · 中国",
+      "minimax": "MiniMax · 国际",
+      "zai-coding-cn": "智谱 GLM Coding · 中国",
+      "zai": "Z.AI GLM Coding · 国际",
+      "qwen-token-plan-individual-cn": "通义千问 Qwen Token Plan · 中国个人版",
+      "qwen-token-plan-cn": "通义千问 Qwen Token Plan · 中国团队版",
+      "qwen-token-plan-individual": "Qwen Token Plan · 国际个人版",
+      "qwen-token-plan": "Qwen Token Plan · 国际团队版",
+      "xiaomi": "小米 MiMo",
+      "xiaomi-token-plan-cn": "小米 MiMo Token Plan · 中国",
+      "xiaomi-token-plan-sgp": "小米 MiMo Token Plan · 新加坡",
+      "xiaomi-token-plan-ams": "小米 MiMo Token Plan · 阿姆斯特丹",
+      "ant-ling": "蚂蚁 Ling",
+      "compatible": "自定义 · OpenAI 兼容 / 其他协议"
+    },
+    "unavailable": {
+      "github-copilot": "需要 GitHub Copilot 登录和令牌交换",
+      "openai-codex": "需要 ChatGPT 登录和 Codex 专用接口",
+      "radius": "需要 Pi Messages 协议",
+      "google-ai-ultra": "需要 Google 登录和 Interactions 协议",
+      "typesafe": "仅提供分类模型"
+    },
+    "notes": {
+      "azure": "使用资源的 API Key，模型 ID 请填写部署名称。",
+      "amazon-bedrock": "使用 Bedrock API Key，需选择所在区域支持 Chat Completions 的模型。",
+      "google-vertex": "仅支持 Express 模式 API Key 和该模式可用的 Gemini 模型。",
+      "mistral": "使用 Chat Completions 接口。"
+    }
+  },
+  "companies": {
+    "unreadable": "公司资料暂不可读",
+    "invalidStaffingRecord": "增员记录无效，请核对原操作。",
+    "preservedRetry": "已保留原操作。请核对相关部门、岗位、模型和应用授权后续办。",
+    "invalidInitialAllocation": "建司记录的初始配置无效，请核对原操作。",
+    "continueAfterCheck": "核对原操作键后可继续创建公司。"
+  },
+  "service": {
+    "sourceUnavailable": "此数据源暂不可用。",
+    "handoffUnsupported": "此 Host 无法核对只读交接。",
+    "handoffSelectExcerpt": "请选择当前任务和已核对的交接片段。",
+    "handoffEligibilityChanged": "员工、模型或交接资格已变化，请重新读取。",
+    "handoffPreviewChanged": "原批准的材料、目标或预算已变化，请重新预览。",
+    "positionChanging": "该员工的岗位正在变更，请先核对当前任职。",
+    "officeUnavailable": "Office 数据源暂不可用。",
+    "imSettingsUnavailable": "消息渠道设置暂时无法读取，请检查本地存储。",
+    "tasksUnavailable": "当前任务责任不可用。",
+    "bindingMissing": "员工与 Host 身份绑定缺失。",
+    "pairCodeOnlyDm": "请仅在对应机器人的私聊中发送配对码。",
+    "desktopOnlyMessage": "请通过桌面发送普通消息。",
+    "invalidFileMessage": "文件消息格式不正确。",
+    "noPairCodeInFeedback": "请勿在退修意见中填写配对码。",
+    "modelSwitchUnsupported": "当前 Host 不支持下轮切换模型。",
+    "checkModelVersions": "请核对当前员工和双方模型配置的版本。",
+    "inactiveCannotStart": "已停用员工不能启动或重启。"
+  },
+  "registry": {
+    "isolatedModel": "新模型仍与旧数据隔离。请批准新的安全输入，或恢复原配置。",
+    "profileInUse": "此配置已被模型请求使用或保留用于会话恢复，不能原位变更相应接收设置。请新建模型配置。",
+    "profileLockedReasoning": "该配置仍有运行中的请求或已被会话恢复锁定，请稍后修改推理等级。",
+    "stateChanged": "员工控制、会话或授权已变化，请重新确认模型选择。",
+    "profileChanged": "模型配置已变化，请重新确认模型选择。",
+    "controlRevUpdated": "员工控制版本已更新，请重新核对。",
+    "positionUnconfirmed": "无法确认当前岗位，不得复用历史会话。",
+    "positionMismatch": "已生效的岗位记录不一致。",
+    "cannotSwitchSession": "无法安全切换到当前岗位的独立会话。",
+    "mustPauseBeforeInitial": "首次调用前须暂停员工且确认旧资源已释放。",
+    "unsupportedReasoning": "当前模型不支持此推理等级。",
+    "cannotSwitchModel": "当前员工无法切换模型。",
+    "targetUnverified": "目标配置或凭据不可用，请检查模型配置。",
+    "originalUnsettled": "原模型仍有未结算或待核对的工作。",
+    "mustPauseBeforeCutover": "须暂停员工并确认资源和原工作均已收敛；当前不允许开始模型切换。",
+    "cannotVerifyOriginal": "无法核对可安全返回的原模型配置。",
+    "cannotVerifyRestore": "无法确认原会话与原模型配置仍可安全恢复。",
+    "restartingWaitClose": "正在重启，等待旧运行环境关闭",
+    "profileNotFound": "找不到对应的模型配置。",
+    "profileInUseDelete": "该模型配置正被 SuperAgent 或历史会话使用，暂不能删除。"
+  },
+  "scheduler": {
+    "targetChanged": "新模型配置或凭据已变化，请重新选择模型。",
+    "cannotVerifyTarget": "无法核实接收方或容量，未发送。",
+    "credentialChanged": "目标配置凭据已变化，请重新选择模型。",
+    "cannotVerifyRequest": "无法核实完整业务请求，未发送。",
+    "cannotContinueRequest": "目标模型无法接续当前请求，请重试或选择容量更大的模型。"
+  },
+  "modelSwitch": {
+    "profileUnavailable": "模型配置不可用。",
+    "credentialUnavailable": "目标模型凭据不可用。",
+    "proofChanged": "目标配置、凭据或容量已变化，请重新选择模型。",
+    "incompatibleRequest": "当前请求的编码、工具或输出上限与新模型不兼容，未发送。",
+    "contextExceeded": "完整请求的输入上界为 {{estimated}}，预留 {{maxOutputTokens}} 输出后最多容纳 {{inputLimit}}。请改选更大的模型或继续当前模型。"
+  },
+  "modelHandoff": {
+    "unverifiedLimits": "未核实目标模型的有效上下文、编码或输出限制，无法发送。",
+    "budgetExceeded": "预计输入上界为 {{estimated}}，预留输出后仅余 {{inputLimit}}。请缩小所选片段后重新预览。",
+    "invalidExcerpt": "请选择当前要求中一段非空原文，最多 4,096 字节。",
+    "excerptChanged": "原文、版本或材料范围已变化，请重新选择。"
+  },
+  "reasoning": {
+    "unsupported": "该接口不支持自定义推理等级。",
+    "requireNonOff": "请至少声明一个非 Off 推理等级。",
+    "unsupportedKey": "该协议不支持所选推理等级或映射。",
+    "missingWireValue": "请填写推理等级对应的请求值。"
+  },
+  "attachments": {
+    "noChief": "当前没有可接收文件的负责人。",
+    "invalidFile": "请选择有效文件。",
+    "tooLong": "文件名和消息合计过长，请分开发送。"
+  },
+  "web": {
+    "invalid": "请检查联网设置及 DeepSeek 凭据。",
+    "revisionConflict": "设置已更新，请重新打开搜索设置。"
+  },
+  "im": {
+    "settingsChanged": "设置已变化，请刷新后重试。",
+    "invalidToken": "请完整填写令牌，检查是否含有空格。",
+    "webhookConfigured": "机器人已设置 Webhook，请先在原服务解除。",
+    "pollingConflict": "机器人已被其他程序轮询，请先停止原程序。",
+    "verifyFailed": "未能验证机器人，请检查令牌、权限与网络。",
+    "invalidFeishuAppId": "请检查飞书 App ID。",
+    "missingFeishuSecret": "请填写 App Secret。",
+    "botAlreadyActive": "此机器人已在其他工作空间启用，请先关闭原连接。",
+    "unlinkBeforeSwitch": "更换应用前请先解除绑定。",
+    "partialUnreadable": "部分内容无法读取，请改发文字或使用桌面。",
+    "attachmentPermission": "附件未送达，请检查资源权限或通过桌面上传。",
+    "attachmentFailed": "附件未送达，请通过桌面上传。",
+    "emptyMessage": "未收到可读内容，请重新发送。",
+    "channelReadFailed": "无法读取此渠道的配置，请检查本地存储。",
+    "feishuUser": "[飞书用户]",
+    "feishuImage": "飞书图片.png",
+    "feishuFile": "飞书文件",
+    "defaultUser": "用户",
+    "slackUser": "[用户]",
+    "slackMention": "[提及]",
+    "slackChannel": "[频道]",
+    "slackImage": "Slack 图片",
+    "slackFile": "Slack 文件",
+    "telegramImage": "Telegram 图片.jpg",
+    "telegramFile": "Telegram 文件"
+  }
+}

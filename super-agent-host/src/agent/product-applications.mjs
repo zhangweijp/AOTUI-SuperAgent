@@ -29,14 +29,24 @@ export function productApplications({office, root, store}) {
     return employee;
   }
   const app = {appDefinitionId:'office',fixedInstallationId:'office',...packagedApp('@aotui/office-app', 'office'),viewType:'Home',
-    async prepare({agent,installation}) {
+    async prepare({agent,installation,resource,signal}) {
       let employee;
       try {employee = await employeeFor(agent);}
       catch (error) {throw Object.assign(error,{unstarted:true});}
       let launch;
-      try {launch = await office.prepareWorker(binding(agent,employee,installation));}
+      try {
+        launch = await office.prepareWorker({
+          ...binding(agent,employee,installation),
+          ...(resource?.resourceRunId && { bindingId: resource.resourceRunId }),
+        });
+      }
       catch (error) {
-        if (['RELEASE_UNVERIFIED','INSTALLATION_UNAVAILABLE','NOT_FOUND'].includes(error.code)) error.unstarted = true;
+        if (['RELEASE_UNVERIFIED','INSTALLATION_UNAVAILABLE','NOT_FOUND'].includes(error.code)) {
+          error.unstarted = true;
+        } else if (resource?.resourceRunId && typeof office.reconcileUnstartedWorker === 'function') {
+          const check = await office.reconcileUnstartedWorker(resource.resourceRunId).catch(() => null);
+          if (check?.unstarted === true) error.unstarted = true;
+        }
         throw error;
       }
       return {...launch, employeeId:employee.employeeId, bind:instanceId => office.bindWorkerInstance(launch.bindingId,instanceId),

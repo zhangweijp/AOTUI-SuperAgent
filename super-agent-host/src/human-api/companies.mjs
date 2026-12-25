@@ -1,9 +1,11 @@
+import { validateEfforts } from '../model/reasoning.mjs';
 import { randomUUID } from 'node:crypto';
 import { discoverModels } from '../model/discovery.mjs';
 import { managedNativeProviders } from '../model/native-providers.mjs';
 import { catalogModelId, catalogRoute, profileRoute, providerDirectory, supportsRoute, validCatalogEndpoint } from '../model/provider-catalog.mjs';
 import { modelCredentialRef, modelEndpoint, publicProfile } from '../model/profiles.mjs';
 import { apiError } from './http.mjs';
+import { getCurrentLocale, localizedApiError, tHost } from '../i18n/index.mjs';
 
 const owner = 'human:local';
 const employeeSlots = ['companyHead', 'orgDesignHead', 'generalExecutor'];
@@ -62,14 +64,6 @@ function normalizeApps(apps, fallback = ['office']) {
     }
     set.add(clean);
   }
-  return [...set].sort();
-}
-
-function normalizeSkills(skills) {
-  if (skills === undefined) return [];
-  if (!Array.isArray(skills)) throw apiError('VALIDATION_ERROR', 'skills must be an array of skill IDs.');
-  const set = new Set();
-  for (const skillId of skills) set.add(textField(skillId, 'skill ID', 120));
   return [...set].sort();
 }
 
@@ -214,7 +208,7 @@ function staffingModels({ modelProfileId, roleModelProfileIds }) {
 
 export function companySummary(record, metadata) {
   const ready = record.status === 'ready';
-  const current = !ready ? record.input : metadata ?? { name: '公司资料暂不可读', overview: '' };
+  const current = !ready ? record.input : metadata ?? { name: tHost('companies.unreadable'), overview: '' };
   return {
     tenantId: record.allocation.tenantId,
     name: current.name,
@@ -245,7 +239,6 @@ export function hasOfficeGrant(store, agentId) {
 
 export function createCompanies({ store, office, vault, events, driver }) {
   const managedNativeProviderIds = Object.freeze(managedNativeProviders(driver));
-  const modelProviders = providerDirectory(managedNativeProviderIds);
   const inProgress = new Map();
   const additions = new Map();
 
@@ -278,7 +271,7 @@ export function createCompanies({ store, office, vault, events, driver }) {
       !isNonEmptyId(allocation.positionId) ||
       !isNonEmptyId(allocation.unitId)
     ) {
-      throw apiError('PROVISIONING_CONFLICT', '增员记录无效，请核对原操作。');
+      throw localizedApiError('PROVISIONING_CONFLICT', 'companies.invalidStaffingRecord');
     }
 
     const result = {
@@ -341,7 +334,6 @@ export function createCompanies({ store, office, vault, events, driver }) {
           positionBrief: input.positionBrief,
           ...(input.roleKindId !== undefined && { roleKindId: input.roleKindId }),
           apps: appIds,
-          skills: input.skills,
           employee: { employeeId, agentId, name: input.headName, profile: input.profile },
           binding,
         }, 'owner');
@@ -354,7 +346,6 @@ export function createCompanies({ store, office, vault, events, driver }) {
           brief: input.positionBrief,
           ...(input.roleKindId !== undefined && { roleKindId: input.roleKindId }),
           apps: appIds,
-          skills: input.skills,
           employee: { employeeId, agentId, name: input.name, profile: input.profile },
           binding,
         });
@@ -375,7 +366,7 @@ export function createCompanies({ store, office, vault, events, driver }) {
       }
     } catch (error) {
       if (['VALIDATION_ERROR', 'INVALID_INPUT', 'HOST_INVALID_INPUT', 'INVALID_ORGANIZATION', 'NOT_FOUND', 'HOST_NOT_FOUND', 'CONFLICT'].includes(error?.code)) {
-        throw apiError('PROVISIONING_CONFLICT', '已保留原操作。请核对相关部门、岗位、模型和应用授权后续办。');
+        throw localizedApiError('PROVISIONING_CONFLICT', 'companies.preservedRetry');
       }
       throw error;
     }
@@ -405,7 +396,7 @@ export function createCompanies({ store, office, vault, events, driver }) {
         operationKey,
         stage: record.stage,
         status: 'failed',
-        error: { code: 'PROVISIONING_CONFLICT', message: '建司记录的初始配置无效，请核对原操作。', retryable: false },
+        error: { code: 'PROVISIONING_CONFLICT', message: tHost('companies.invalidInitialAllocation'), messageKey: 'companies.invalidInitialAllocation', retryable: false },
       });
       return progress(record);
     }
@@ -528,7 +519,7 @@ export function createCompanies({ store, office, vault, events, driver }) {
       events.invalidate(tenantId);
     } catch {
       // Persist only a safe classification. A failed reply can follow a successful Office commit.
-      advance(record.stage, 'unknown', { code: 'STORAGE_UNAVAILABLE', message: '核对原操作键后可继续创建公司。' });
+      advance(record.stage, 'unknown', { code: 'STORAGE_UNAVAILABLE', message: tHost('companies.continueAfterCheck'), messageKey: 'companies.continueAfterCheck' });
     }
     return progress(record);
   }
@@ -549,7 +540,6 @@ export function createCompanies({ store, office, vault, events, driver }) {
     },
     supportsStaffingPositionBrief: true,
     async bootstrap() {
-      const profiles = store.listModelProfiles().map(profile => publicProfile(profile, vault));
       const companies = await Promise.all(
         store.listProvisionings(owner).map(async record => {
           if (record.status !== 'ready') return companySummary(record);
@@ -560,14 +550,23 @@ export function createCompanies({ store, office, vault, events, driver }) {
           }
         }),
       );
+      const names = new Map(companies.filter(c => c.status === 'active').map(c => [c.tenantId, c.name]));
+      const assignments = new Map();
+      for (const {modelProfileId, tenantId, employeeCount} of store.listModelAssignments()) {
+        if (!names.has(tenantId)) continue;
+        if (!assignments.has(modelProfileId)) assignments.set(modelProfileId, []);
+        assignments.get(modelProfileId).push({ name: names.get(tenantId), employeeCount });
+      }
+      const profiles = store.listModelProfiles().map(profile => publicProfile(profile, vault));
       return {
         hostOnline: true,
         hasValidModelProfile: profiles.some(profile => profile.status === 'valid'),
         supportsRoleModelProfileIds: true,
         managedNativeProviderIds,
-        modelProviders,
+        modelProviders: providerDirectory(managedNativeProviderIds, undefined, getCurrentLocale()),
         supportsV20Organization: true,
         modelProfiles: profiles,
+        modelAssignments: Object.fromEntries(profiles.map(({profileId}) => [profileId, assignments.get(profileId) ?? []])),
         companies,
         asOf: now(),
       };
@@ -578,7 +577,25 @@ export function createCompanies({ store, office, vault, events, driver }) {
       return { models:route.models };
     },
     discoverModels(_p, _q, body) {
+      if (body.apiKey === undefined && typeof body.sourceProfileId === 'string' && body.sourceProfileId.trim()) {
+        const source = store.getModelProfile(body.sourceProfileId.trim());
+        let sameUrl = false;
+        try { sameUrl = Boolean(source && modelEndpoint(source.baseURL) === modelEndpoint(body.baseURL)); } catch { sameUrl = false; }
+        if (!source || source.providerId !== body.providerId || !sameUrl || !vault.available(source.credentialRef)) {
+          throw apiError('VALIDATION_ERROR', 'Saved provider credential does not match this endpoint.');
+        }
+        const apiKey = vault.resolve(source.credentialRef);
+        return discoverModels({ providerId: body.providerId, baseURL: body.baseURL, apiKey }, fetch, managedNativeProviderIds);
+      }
       return discoverModels(body, fetch, managedNativeProviderIds);
+    },
+    deleteModelProfile({ profileId }, _q, body) {
+      const result = store.deleteModelProfile({ operationKey: body.operationKey, profileId });
+      if (result.unreferencedCredentialRef) {
+        try { vault.remove?.(result.unreferencedCredentialRef); } catch { /* leave unreferenced secret cleanup best-effort */ }
+      }
+      const hasValidModelProfile = store.listModelProfiles().some(profile => vault.available(profile.credentialRef));
+      return { deleted: true, profileId: result.profileId, hasValidModelProfile, asOf: now() };
     },
     modelProfile(_p, _q, body) {
       const providerId = textField(body.providerId, 'provider ID', 100);
@@ -602,11 +619,33 @@ export function createCompanies({ store, office, vault, events, driver }) {
         modelId = catalogModelId(route,modelId);
         if (!modelId) throw apiError('VALIDATION_ERROR', 'Invalid model ID.');
       }
-      if (body.keepCredential !== true && (typeof body.apiKey !== 'string' || !/^[!-~]{1,32768}$/.test(body.apiKey)))
+      const renameOnly = body.keepCredential === true;
+      let reuseSourceRef = null;
+      let reuseSourceKey = null;
+      if (!renameOnly && body.apiKey === undefined && body.credentialSourceProfileId !== undefined) {
+        const sourceId = textField(body.credentialSourceProfileId, 'credential source profile ID');
+        const source = store.getModelProfile(sourceId);
+        let sameUrl = false;
+        try { sameUrl = Boolean(source && modelEndpoint(source.baseURL) === baseURL); } catch { sameUrl = false; }
+        if (!source || source.providerId !== providerId || !sameUrl) {
+          throw apiError('VALIDATION_ERROR', 'Saved provider credential does not match this endpoint.');
+        }
+        if (!vault.available(source.credentialRef)) {
+          throw apiError('CREDENTIAL_UNAVAILABLE', 'The configured model credential is unavailable.');
+        }
+        reuseSourceRef = source.credentialRef;
+        reuseSourceKey = vault.resolve(source.credentialRef);
+      }
+      if (!renameOnly && !reuseSourceRef && (typeof body.apiKey !== 'string' || !/^[!-~]{1,32768}$/.test(body.apiKey)))
         throw apiError('VALIDATION_ERROR', 'Invalid model credential.');
       // Public profile fields and operation keys must never contain a pasted credential.
       const metadata = [providerId, baseURL, modelId, optional.label, optional.profileId, body.operationKey];
-      if ([priorKey, body.apiKey].some(key => typeof key === 'string' && metadata.some(field => field?.includes(key))))
+      if (body.reasoningEfforts!==undefined) {
+        validateEfforts(providerId,body.reasoningEfforts);
+        optional.reasoningEfforts=body.reasoningEfforts;
+        metadata.push(...Object.values(body.reasoningEfforts??{}));
+      }
+      if ([priorKey, body.apiKey, reuseSourceKey].some(key => typeof key === 'string' && metadata.some(field => field?.includes(key))))
         throw apiError('VALIDATION_ERROR', 'Invalid model metadata.');
       if (body.expectedRevision !== undefined || body.expectedLabel !== undefined) {
         if (!prior || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1 ||
@@ -614,15 +653,15 @@ export function createCompanies({ store, office, vault, events, driver }) {
         optional.expectedRevision = body.expectedRevision;
         optional.expectedLabel = body.expectedLabel;
       }
-      const renameOnly = body.keepCredential === true;
       if (renameOnly && (!optional.expectedRevision || body.apiKey !== undefined || prior.providerId !== providerId ||
           prior.modelId !== modelId || modelEndpoint(prior.baseURL) !== baseURL || !priorKey)) {
         throw apiError('VALIDATION_ERROR', 'Only an existing profile label can change without a key.');
       }
+      const effectiveInputKey = reuseSourceKey ?? body.apiKey;
       const sameCredentialAs =
-        !renameOnly && priorKey && priorKey === body.apiKey
+        !renameOnly && priorKey && priorKey === effectiveInputKey
           ? prior.credentialRef
-          : null;
+          : (prior && reuseSourceRef && prior.credentialRef === reuseSourceRef ? prior.credentialRef : null);
       const operationRef = modelCredentialRef(body.operationKey);
       if (prior && !renameOnly && !vault.available(operationRef)) {
         if (optional.expectedRevision && (prior.revision !== optional.expectedRevision || prior.label !== optional.expectedLabel))
@@ -632,10 +671,11 @@ export function createCompanies({ store, office, vault, events, driver }) {
           providerId,
           modelId,
           baseURL,
-          credentialRef: sameCredentialAs ?? operationRef,
+          credentialRef: sameCredentialAs ?? reuseSourceRef ?? operationRef,
+          reasoningEfforts:optional.reasoningEfforts,
         });
       }
-      const credentialRef = renameOnly ? prior.credentialRef : vault.put(body.operationKey, body.apiKey);
+      const credentialRef = renameOnly ? prior.credentialRef : (reuseSourceRef ?? vault.put(body.operationKey, body.apiKey));
       const record = store.putModelProfile(
         { operationKey: body.operationKey, providerId, modelId, baseURL, credentialRef, ...optional },
         sameCredentialAs,
@@ -656,7 +696,8 @@ export function createCompanies({ store, office, vault, events, driver }) {
       return inProgress.get(operationKey);
     },
     async createDepartment({ tenantId }, _q, body) {
-      const { operationKey, name, overview, charterBody, parentUnitId, headName, positionName, positionBrief, modelProfileId, roleKindId, apps, skills, profile, personality } = body;
+      const { operationKey, name, overview, charterBody, parentUnitId, headName, positionName, positionBrief, modelProfileId, roleKindId, apps, profile, personality } = body;
+      if (Object.hasOwn(body, 'skills')) throw apiError('VALIDATION_ERROR', 'Position skills are no longer supported.');
       const workspace = company(tenantId);
       const cleanName = textField(name, 'unit name', 240);
       const cleanCharter = textField(charterBody, 'unit charter', 16384);
@@ -668,7 +709,6 @@ export function createCompanies({ store, office, vault, events, driver }) {
       const cleanParent = parentUnitId !== undefined ? textField(parentUnitId, 'parent unit ID') : undefined;
       const cleanRoleKind = roleKindId !== undefined ? textField(roleKindId, 'RoleKind ID') : undefined;
       const cleanApps = normalizeApps(apps, ['office']);
-      const cleanSkills = normalizeSkills(skills);
       const cleanProfile = optionalPlainText(profile ?? '', 'employee profile', 8192);
       const cleanPersonality = optionalPersonality(personality);
 
@@ -697,7 +737,6 @@ export function createCompanies({ store, office, vault, events, driver }) {
           modelProfileId: cleanModel,
           ...(cleanRoleKind !== undefined && { roleKindId: cleanRoleKind }),
           apps: cleanApps,
-          skills: cleanSkills,
           profile: cleanProfile,
           ...(cleanPersonality !== undefined && { personality: cleanPersonality }),
         },
@@ -712,7 +751,8 @@ export function createCompanies({ store, office, vault, events, driver }) {
       );
     },
     async addExecutor({ tenantId }, _q, body) {
-      const { operationKey, unitId, positionId, name, positionName, positionBrief, modelProfileId, roleKindId, apps, skills, profile, personality } = body;
+      const { operationKey, unitId, positionId, name, positionName, positionBrief, modelProfileId, roleKindId, apps, profile, personality } = body;
+      if (Object.hasOwn(body, 'skills')) throw apiError('VALIDATION_ERROR', 'Position skills are no longer supported.');
       const workspace = company(tenantId);
       const cleanName = textField(name, 'employee name', 200);
       const cleanModel = textField(modelProfileId === undefined ? staffingModels(workspace.input).executor : modelProfileId, 'model profile ID');
@@ -720,7 +760,7 @@ export function createCompanies({ store, office, vault, events, driver }) {
       const cleanPersonality = optionalPersonality(personality);
 
       if (positionId !== undefined) {
-        if ([unitId, positionName, positionBrief, roleKindId, apps, skills].some(v => v !== undefined)) {
+        if ([unitId, positionName, positionBrief, roleKindId, apps].some(v => v !== undefined)) {
           throw apiError('VALIDATION_ERROR', 'Choose either an existing positionId or a new position definition, not both.');
         }
         const cleanPosId = textField(positionId, 'position ID');
@@ -763,7 +803,6 @@ export function createCompanies({ store, office, vault, events, driver }) {
       const cleanPosBrief = textField(positionBrief, 'position brief', 8192);
       const cleanRoleKind = roleKindId !== undefined ? textField(roleKindId, 'RoleKind ID') : undefined;
       const cleanApps = normalizeApps(apps, ['office']);
-      const cleanSkills = normalizeSkills(skills);
 
       if (!store.staffingReservation('position', tenantId, operationKey)) {
         const org = await office.readOrganization(tenantId);
@@ -787,7 +826,6 @@ export function createCompanies({ store, office, vault, events, driver }) {
           modelProfileId: cleanModel,
           ...(cleanRoleKind !== undefined && { roleKindId: cleanRoleKind }),
           apps: cleanApps,
-          skills: cleanSkills,
           profile: cleanProfile,
           ...(cleanPersonality !== undefined && { personality: cleanPersonality }),
         },
