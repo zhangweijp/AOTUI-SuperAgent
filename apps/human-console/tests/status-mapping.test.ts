@@ -168,9 +168,9 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
     }
 
     // Guardrail: stage=delivered with receipt=null MUST NOT render as 已交付
-    expect(describeDeliveryStage('delivered', null).overviewLabel).toContain('等待 Chief');
+    expect(describeDeliveryStage('delivered', null).overviewLabel).toBe('待交付');
     expect(describeDeliveryStage('delivery_stopped', null).overviewLabel).toContain('停止交付');
-    expect(describeDeliveryStage('delivery_pending', null).overviewLabel).toContain('等待 Chief');
+    expect(describeDeliveryStage('delivery_pending', null).overviewLabel).toBe('待交付');
   });
 
   it('distinguishes 429 rate-limit and 502/503 upstream unavailability from 401/403 auth errors', () => {
@@ -179,7 +179,7 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
       'PROVIDER_HTTP_429_RETRIES_EXHAUSTED',
     );
     expect(rateLimited.tone).toBe('warning');
-    expect(rateLimited.overviewLabel).toContain('模型服务限流');
+    expect(rateLimited.overviewLabel).toBe('模型限流');
     expect(rateLimited.chiefBarLabel).toContain('模型服务限流');
     expect(rateLimited.inspectorDetail).toContain('自动重试已停止');
 
@@ -189,17 +189,19 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
     ]) {
       const unavailable = describeBlockingReason('provider_auth_or_config_error', detail);
       expect(unavailable.tone).toBe('warning');
-      expect(unavailable.overviewLabel).toContain('模型服务暂不可用');
+      expect(unavailable.overviewLabel).toBe('模型不可用');
       expect(unavailable.chiefBarLabel).toContain('模型服务暂不可用');
       expect(unavailable.inspectorDetail).toContain('自动重试已停止');
     }
 
     const authErr = describeBlockingReason('provider_auth_or_config_error', 'HTTP 401 Unauthorized');
     expect(authErr.tone).toBe('danger');
-    expect(authErr.overviewLabel).toContain('模型凭证或配置失效');
+    expect(authErr.overviewLabel).toBe('认证失败');
+    expect(describeBlockingReason('provider_auth_or_config_error', 'PROVIDER_HTTP_401').overviewLabel).toBe('认证失败');
+    expect(describeBlockingReason('provider_auth_or_config_error').overviewLabel).toBe('配置错误');
   });
 
-  it('enables direct governance resume only for paused agents or exhausted 429/502/503 retries with no nextRetryAt', () => {
+  it('enables resume for a pause, unfinished close or exhausted retries and respects model isolation', () => {
     const makeGovAgent = (
       paused: boolean,
       activityOverrides: Partial<AgentActivitySummary>,
@@ -214,6 +216,18 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
       },
       activity: makeActivity(activityOverrides),
     });
+
+    const closing = makeGovAgent(false, {
+      hostStatus: { primary: 'ResourceBlocked' },
+      blockingReason: 'resource_blocked',
+      blockingDetail: 'RESOURCE_DRAIN_UNCONFIRMED',
+    });
+    expect(canResumeGovernanceAgent(closing)).toBe(true);
+    expect(describeBlockingReason('resource_blocked').inspectorDetail).not.toContain('resourcesReleased');
+    expect(describeBlockingReason('admin_paused').overviewLabel).toBe('已暂停');
+    expect(canResumeGovernanceAgent({
+      ...closing, operationalControl: { ...closing.operationalControl, modelCutoverPending: true },
+    })).toBe(false);
 
     // 1. Exhausted 429 / 502 / 503 with paused=false and nextRetryAt=null -> resumable
     for (const code of [
@@ -287,7 +301,8 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
       'E_MODEL_RESPONSE_INVALID:empty_final_text',
     );
     expect(invalidExhausted.tone).toBe('danger');
-    expect(invalidExhausted.overviewLabel).toContain('模型返回空白正文');
+    expect(invalidExhausted.overviewLabel).toBe('模型响应异常');
+    expect(invalidExhausted.inspectorDetail).toContain('模型返回空白正文');
     expect(invalidExhausted.chiefBarLabel).not.toContain('上下文窗口受阻');
     expect(invalidExhausted.inspectorDetail).toContain('非上下文窗口超限');
 
@@ -301,7 +316,8 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
     );
     expect(invalidRetrying.tone).toBe('warning');
     expect(invalidRetrying.defaultNeedsYou).toBe('never');
-    expect(invalidRetrying.overviewLabel).toContain('JSON 格式损坏');
+    expect(invalidRetrying.overviewLabel).toBe('响应重试中');
+    expect(invalidRetrying.inspectorDetail).toContain('JSON 格式损坏');
 
     const transportExhausted = describeBlockingReason(
       'provider_auth_or_config_error',
@@ -312,12 +328,13 @@ describe('HC-04 deterministic runtime, blockingReason & deliveryStage mapping', 
 
     const wire = describeBlockingReason('recovery_blocked', 'E_WIRE_UNVERIFIED');
     expect(wire.chiefBarLabel).toContain('模型请求校验失败');
-    expect(wire.overviewLabel).toContain('后续处理已暂停');
+    expect(wire.overviewLabel).toBe('校验失败');
+    expect(wire.chiefBarLabel).toContain('后续处理已暂停');
     expect(wire.inspectorDetail).toContain('此前已发送的消息仍然有效');
     expect(describeBlockingReason('app_unavailable_retrying', 'E_WIRE_UNVERIFIED').chiefBarLabel)
       .toContain('正在重试');
     expect(describeBlockingReason('recovery_blocked', 'HOST_RECOVERY_REQUIRED').overviewLabel)
-      .toContain('重启恢复受阻');
+      .toBe('恢复受阻');
 
     const trueBudget = describeBlockingReason('context_blocked', 'MODEL_INPUT_BUDGET_EXCEEDED');
     expect(trueBudget.chiefBarLabel).toContain('上下文窗口受阻');
@@ -364,5 +381,17 @@ it('keeps a task hold distinct from review, Host pause, and terminal facts', () 
   expect(formatTaskStatusLabel('pending_review', true)).toBe('任务暂缓');
   expect(formatTaskStatusLabel('pending_review')).toBe('待验收');
   expect(formatTaskStatusLabel('accepted', true)).toBe('已验收');
-  expect(formatTaskStatusLabel('cancelled', true)).toBe('已取消');
+  expect(formatTaskStatusLabel('cancelled', true)).toBe('取消');
+});
+
+it('shows a failed summary as recoverable context pressure, including legacy app errors',()=>{
+  for(const detail of ['E_SUMMARY_OUTPUT','E_SUMMARY_NOT_SMALLER']){
+    for(const reason of ['app_unavailable_retrying','context_blocked'] as const){
+      const view=describeBlockingReason(reason,detail);
+      expect(view.overviewLabel).toBe('压缩未完成');
+      expect(view.chiefBarLabel).toContain('上下文压缩');
+      expect(view.chiefBarLabel).not.toContain('业务应用');
+    }
+    expect(isRecoverableModelFailureBlocking({blockingDetail:detail,blockingReason:'context_blocked',nextRetryAt:null})).toBe(true);
+  }
 });

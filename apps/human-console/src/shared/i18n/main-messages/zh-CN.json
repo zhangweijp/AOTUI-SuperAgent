@@ -1,0 +1,33 @@
+{
+  "startup": {
+    "errorTitle": "SuperAgent 无法启动",
+    "prepareUserDataFailed": "无法安全准备应用数据目录，请检查文件权限。"
+  },
+  "bootstrap": {
+    "emptyUrl": "本地后端地址为空",
+    "invalidUrlFormat": "本地后端地址格式无效: {{url}}",
+    "invalidProtocol": "本地后端仅支持 http 回环协议，收到: {{protocol}}",
+    "invalidHostname": "本地后端仅允许绑定 127.0.0.1，拒绝访问: {{hostname}}",
+    "missingPort": "本地后端地址必须显式指定端口",
+    "disallowedUrlParts": "本地后端地址不允许包含凭据、查询参数或片段",
+    "invalidBasePath": "本地后端 API 根路径必须为 /api/v1，收到: {{path}}",
+    "descriptorMissingFields": "本地后端描述文件缺少有效的 apiUrl 或 token 字段",
+    "descriptorReadFailed": "无法读取或校验本地后端描述文件: {{reason}}",
+    "noConnectionConfig": "尚未检测到本地 Node 24 后台守护进程连接配置（请通过应用启动器启动或配置 AOTUI_HUMAN_API_DESCRIPTOR）。"
+  },
+  "launcher": {
+    "previewRequiresBundled": "Office 预览只支持随包后台，不能与外部后台、开发界面或演示模式同时启动。",
+    "previewDuplicateFlag": "Office 预览启动参数不能重复。",
+    "previewInvalidChannelsPath": "请指定私有频道清单的规范绝对路径。",
+    "previewInvalidFlag": "Office 预览启动参数无效。",
+    "previewChannelsFileUnsafe": "私有频道清单必须是当前用户拥有、仅本人可访问且不经符号链接的普通文件。",
+    "previewUserDataUnsafe": "Office 预览数据必须放在当前用户独有的独立目录，不能使用别名或符号链接。",
+    "previewSpaceUnsafe": "Office 预览后台数据目录不能使用符号链接或文件。",
+    "v21ProfileUnsafe": "无法安全打开新版数据目录。请检查目录权限，原有数据已保留。",
+    "missingBundledBackend": "打包目录缺少随包 Node 24 后台资产（检查 {{nodeBin}} 与 {{launcherEntry}}）。",
+    "readyTimeout": "等待本地 Node 24 后台 ready 超时（{{timeoutMs}}ms）{{tail}}",
+    "spawnFailed": "拉起随包 Node 24 后台失败：{{reason}}",
+    "schemaMismatch": "当前版本无法安全打开这份本地数据。原文件已保留，请用创建它的版本打开。",
+    "exitedBeforeReady": "随包 Node 24 后台在就绪前退出（code={{code}}, signal={{signal}}）{{tail}}"
+  }
+}

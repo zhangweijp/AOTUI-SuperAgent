@@ -119,6 +119,7 @@ describe('Chief mutual exclusion, atomic switchTenant & tenant-isolated local Pi
       tenantSwitchGeneration: 1,
       activeTab: 'tasks',
       chiefSends: {},
+      chiefDraftFiles: {},
       chiefDraftTextByTenant: {},
       repairProfileId: null,
       chiefFloatingMode: 'panel',
@@ -126,6 +127,28 @@ describe('Chief mutual exclusion, atomic switchTenant & tenant-isolated local Pi
       selectedConversationId: 'conv_1',
       selectedEmployeeId: 'emp_1',
     });
+  });
+
+  it('keeps file-only drafts scoped and retries only the same attachment selection', () => {
+    const ui = useUiStore.getState();
+    const files = [new File(['draft'], 'notes.md')];
+    ui.setChiefFiles('tenant_a', files);
+    const initial = { content: '', files, operationKey: 'first' };
+    expect(ui.beginChiefSend('tenant_a', initial)).toBe(initial);
+    ui.settleChiefSend('tenant_a', 'first', 'lost receipt');
+    ui.switchTenant('tenant_b');
+    expect(useUiStore.getState().chiefDraftFiles.tenant_b).toBeUndefined();
+    ui.switchTenant('tenant_a');
+    expect(useUiStore.getState().chiefDraftFiles.tenant_a).toBe(files);
+    expect(ui.beginChiefSend('tenant_a', {...initial,operationKey:'retry'})).toBe(initial);
+    ui.settleChiefSend('tenant_a','first','lost receipt');
+    const changed = { content: '', files: [new File(['changed'], 'notes.md')], operationKey: 'second' };
+    ui.setChiefFiles('tenant_a',changed.files);
+    expect(ui.beginChiefSend('tenant_a',changed)).toBe(changed);
+    ui.settleChiefSend('tenant_a','first');
+    expect(useUiStore.getState().chiefDraftFiles.tenant_a).toBe(changed.files);
+    ui.settleChiefSend('tenant_a','second');
+    expect(useUiStore.getState().chiefDraftFiles.tenant_a).toBeUndefined();
   });
 
   it('enforces strict mutual exclusion between Chief main tab and floating orb/panel', () => {

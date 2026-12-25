@@ -1,0 +1,39 @@
+{
+  "codes": {
+    "VALIDATION_ERROR": "请检查输入内容后重试。",
+    "NOT_FOUND": "未找到目标记录或接口。",
+    "FORBIDDEN": "当前没有执行此操作的权限。",
+    "CONFLICT": "当前状态存在冲突，请刷新后重试。",
+    "REVISION_CONFLICT": "数据已更新，请刷新后重新操作。",
+    "IDEMPOTENCY_CONFLICT": "操作键冲突，请刷新后重试。",
+    "PROVISIONING_CONFLICT": "当前配置存在冲突，请核对原操作后重试。",
+    "HOST_UNAVAILABLE": "无法连接本地 Node 24 后台守护进程，请确认后台已启动且端口可达。",
+    "STORAGE_UNAVAILABLE": "本地存储暂不可用，请稍后重试。",
+    "CREDENTIAL_UNAVAILABLE": "无法访问本机凭证，请检查存储权限后重试。",
+    "INTERNAL_ERROR": "本地服务未能完成此次请求。"
+  },
+  "client": {
+    "modelCutoverUnconfirmed": "模型切换结果未确认。请按原参数重试。",
+    "equipmentUnverified": "岗位配备结果待核实。请按原参数重试。",
+    "knowledgeUnreadable": "无法核对已审核的知识版本，请重新读取。",
+    "additionUnconfirmed": "新增结果未确认，请按原参数重试。",
+    "loopbackOnly": "HumanApiClient 仅允许连接 127.0.0.1 本地后端，拒绝: {{baseUrl}}",
+    "httpFailed": "请求失败（HTTP {{status}}）",
+    "splitModelUnsupported": "当前服务不支持分开设置规划和执行模型。请更新本地服务后继续，原选择已保留。",
+    "publishUnconfirmed": "发布结果未确认，请按原版本重试。",
+    "saveUnconfirmed": "保存结果未确认。请按原参数重试。",
+    "approvalListUnverified": "当前审批记录待核实。",
+    "approvalResultUnverified": "审批结果待核实。请按原参数重试。",
+    "staffingOptionsUnconfirmed": "未能确认当前后台支持所选入职设置，原参数已保留。请连接兼容后台后重试。",
+    "transferUnconfirmed": "调岗结果未确认，请按原员工和协作任务重试。",
+    "handoffDocUnreadable": "未能核对交接文档及对应版本，请重新读取。",
+    "routerHandoffUnconfirmed": "主管交接回执未确认，请按原参数核对。",
+    "positionBriefUnconfirmed": "岗位说明保存结果未确认。请按原参数重试。",
+    "initialModelUnconfirmed": "模型绑定结果未确认。请按原参数重试。",
+    "modelSwitchUnconfirmed": "换模回执未确认。",
+    "validationUnconfirmed": "隔离验证回执未确认，请读取当前状态。",
+    "handoffSourceUnreadable": "未能核对当前任务来源。",
+    "handoffPreviewUnreadable": "未能核对预览的收件方、出站文字或上下文上限，不能发送。",
+    "handoffQueueUnreadable": "未能核对交接排队回执，请读取当前状态。"
+  }
+}

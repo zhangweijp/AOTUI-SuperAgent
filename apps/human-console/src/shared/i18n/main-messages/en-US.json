@@ -1,0 +1,33 @@
+{
+  "startup": {
+    "errorTitle": "Unable to Start SuperAgent",
+    "prepareUserDataFailed": "Unable to safely prepare the application data directory. Please check file permissions."
+  },
+  "bootstrap": {
+    "emptyUrl": "Local backend URL is empty.",
+    "invalidUrlFormat": "Invalid local backend URL format: {{url}}",
+    "invalidProtocol": "Local backend only supports http loopback protocol; received: {{protocol}}",
+    "invalidHostname": "Local backend must bind to 127.0.0.1; refused: {{hostname}}",
+    "missingPort": "Local backend URL must specify an explicit port.",
+    "disallowedUrlParts": "Local backend URL cannot contain credentials, query parameters, or fragments.",
+    "invalidBasePath": "Local backend API root path must be /api/v1; received: {{path}}",
+    "descriptorMissingFields": "Local backend descriptor file is missing valid apiUrl or token fields.",
+    "descriptorReadFailed": "Unable to read or validate the local backend descriptor file: {{reason}}",
+    "noConnectionConfig": "No local Node 24 background daemon connection configuration detected (launch via the app launcher or set AOTUI_HUMAN_API_DESCRIPTOR)."
+  },
+  "launcher": {
+    "previewRequiresBundled": "Office preview only supports the bundled backend and cannot run with an external backend, dev server, or demo mode.",
+    "previewDuplicateFlag": "Office preview launch flags cannot be duplicated.",
+    "previewInvalidChannelsPath": "Please provide a canonical absolute path for the private channel manifest.",
+    "previewInvalidFlag": "Invalid Office preview launch flag.",
+    "previewChannelsFileUnsafe": "The private channel manifest must be a regular file owned by the current user, accessible only by you, with no symlinks.",
+    "previewUserDataUnsafe": "Office preview data must reside in a private directory owned by the current user without aliases or symlinks.",
+    "previewSpaceUnsafe": "The Office preview backend data directory cannot be a symlink or file.",
+    "v21ProfileUnsafe": "Unable to safely open the new data directory. Please check directory permissions; your existing data has been preserved.",
+    "missingBundledBackend": "Bundled Node 24 backend assets are missing (check {{nodeBin}} and {{launcherEntry}}).",
+    "readyTimeout": "Timed out waiting for the local Node 24 backend to become ready ({{timeoutMs}}ms){{tail}}",
+    "spawnFailed": "Failed to start the bundled Node 24 backend: {{reason}}",
+    "schemaMismatch": "This version cannot safely open the local data. Original files have been preserved; please open them with the version that created them.",
+    "exitedBeforeReady": "Bundled Node 24 backend exited before ready (code={{code}}, signal={{signal}}){{tail}}"
+  }
+}

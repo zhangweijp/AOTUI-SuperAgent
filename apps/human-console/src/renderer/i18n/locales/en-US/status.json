@@ -1,0 +1,245 @@
+{
+  "roles": {
+    "chief": "SuperAgent",
+    "department_router": "Department Lead",
+    "executor": "Specialist"
+  },
+  "taskStatus": {
+    "held": "On Hold",
+    "assigned": "Assigned",
+    "pending_review": "In Review",
+    "revision_requested": "Needs Revision",
+    "accepted": "Accepted",
+    "cancelled": "Cancelled"
+  },
+  "host": {
+    "waitingPermit": {
+      "overview": "Queued",
+      "chiefBar": "Chief queued · Waiting for scheduler permit",
+      "inspector": "Resident queued · Waiting for run permit"
+    },
+    "running": {
+      "overview": "Running",
+      "chiefBar": "Chief is thinking and working…",
+      "inspector": "Running"
+    },
+    "hotIdle": {
+      "overview": "Online",
+      "chiefBar": "Chief online",
+      "inspector": "Online (permit released, ready to respond)"
+    },
+    "dormant": {
+      "overview": "Idle",
+      "overviewPending": "Wake pending",
+      "chiefBar": "Chief is idle · Send a message to wake automatically",
+      "inspector": "Idle (no resident execution pack)"
+    },
+    "activating": {
+      "overview": "Starting",
+      "chiefBar": "Chief is waking up and assembling runtime…",
+      "inspector": "Cold activating (loading desktop and authorized apps)"
+    },
+    "closing": {
+      "overview": "Closing",
+      "chiefBar": "Chief is winding down safely…",
+      "inspector": "Finishing current work"
+    },
+    "resourceBlocked": {
+      "overview": "Cleanup blocked",
+      "chiefBar": "Previous run has not finished",
+      "inspector": "Previous run did not close cleanly"
+    },
+    "offlineUnknown": {
+      "overview": "Backend offline",
+      "chiefBar": "Local daemon disconnected · Status unavailable",
+      "inspector": "Cannot reach Host · Current state unknown"
+    }
+  },
+  "blocking": {
+    "none": {
+      "overview": "No blockers",
+      "chiefBar": "",
+      "inspector": "No blockers"
+    },
+    "waiting_permit": {
+      "overview": "Queued",
+      "chiefBar": "Chief queued: waiting for run permit",
+      "inspector": "Waiting in FIFO queue for a run permit (global concurrency limit). Usually advances automatically."
+    },
+    "waiting_worker_capacity": {
+      "overview": "App queue",
+      "chiefBar": "Chief waiting for an app worker slot…",
+      "inspector": "Active workers reached capacity; waiting for warm-idle reclamation or slot release. Check Governance for usage."
+    },
+    "provider_retrying": {
+      "overview": "Retrying model",
+      "chiefBar": "Chief model request retrying…",
+      "inspector": "The model endpoint returned a retryable error. Retrying with bounded backoff without re-running dispatched tools."
+    },
+    "provider_auth_or_config_error": {
+      "overview": "Config error",
+      "chiefBar": "Chief model config or key invalid · Fix to resume",
+      "inspector": "The bound ModelProfile key is invalid, revoked, or unreachable (Host does not fall back to env vars). Update the model configuration."
+    },
+    "app_unavailable_retrying": {
+      "overview": "Retrying app",
+      "chiefBar": "Required app unavailable, recovering…",
+      "inspector": "Target business app (e.g. Office) failed to start or become ready transiently. Retrying with bounded backoff."
+    },
+    "context_blocked": {
+      "overview": "Context full",
+      "chiefBar": "Chief context window blocked · Action needed",
+      "inspector": "Current session context cannot fit pending work even after safe cleanup. Automatic looping is paused; inspect tasks or governance."
+    },
+    "recovery_blocked": {
+      "overview": "Recovery blocked",
+      "chiefBar": "Chief recovery blocked · Review required",
+      "inspector": "Host detected pending execution or unmet recovery conditions. Auto-activation is paused; inspect and unblock in Governance."
+    },
+    "resource_blocked": {
+      "overview": "Cleanup blocked",
+      "chiefBar": "Previous run unfinished · Resume in Governance",
+      "inspector": "To avoid duplicate execution, the previous run must finish first. Click \"Resume\" to retry and continue prior work."
+    },
+    "admin_paused": {
+      "overview": "Paused",
+      "chiefBar": "Chief paused · New messages queued",
+      "inspector": "Pending tasks and messages are preserved. Click \"Resume\" to continue."
+    },
+    "revocation_converging": {
+      "overview": "Revoking access",
+      "chiefBar": "Permission change converging, pausing new dispatches…",
+      "inspector": "Revocation gate is active and new dispatches are stopped. Waiting for in-flight calls and old app shutdown to finish."
+    },
+    "offline_unknown": {
+      "overview": "Backend offline",
+      "chiefBar": "Cannot reach local daemon · Status unknown",
+      "inspector": "The 127.0.0.1 daemon is unreachable or storage is unavailable. Check daemon status; do not assume idle."
+    },
+    "rateLimit": {
+      "overview": "Rate limited",
+      "chiefBar": "Model rate limited · Retries stopped, resume later",
+      "inspector": "Upstream model repeatedly returned HTTP 429 and automatic retries stopped. You do not need to change your key; retry after the window resets."
+    },
+    "serviceUnavailable": {
+      "overview": "Model unavailable",
+      "chiefBar": "Model unavailable · Retries stopped, resume later",
+      "inspector": "Upstream model repeatedly returned gateway errors (HTTP 502/503) and retries stopped. Usually transient; resume later."
+    },
+    "transportInterrupted": {
+      "overview": "Disconnected",
+      "chiefBar": "Model request interrupted · Resume in Governance",
+      "inspector": "Upstream connection or stream broke repeatedly and retries stopped. Usually a network or provider issue; resume in Governance."
+    },
+    "summaryNotSmaller": "The generated summary did not shorten history.",
+    "summaryUnavailable": "Could not produce a usable context summary.",
+    "summaryIncomplete": {
+      "overview": "Summary failed",
+      "chiefBar": "Compaction incomplete · Resume in Governance",
+      "inspector": "{{cause}} Original conversation and pending messages are preserved. Automatic retries stopped; resume in Governance."
+    },
+    "wireUnverifiedRetrying": {
+      "overview": "Retrying check",
+      "chiefBar": "Request verification failed · Retrying"
+    },
+    "wireUnverifiedPaused": {
+      "overview": "Check failed",
+      "chiefBar": "Request verification failed · Paused"
+    },
+    "wireUnverifiedDetail": "Local verification found a mismatch between the model request and session log and blocked this request. Previously sent messages remain valid.",
+    "modelResponse": {
+      "genericDetail": "Response format or protocol failed validation",
+      "unknownCheck": "check {{reason}}",
+      "retryingOverview": "Retrying",
+      "stoppedOverview": "Invalid response",
+      "retryingChiefBar": "Model response error ({{detail}}), retrying…",
+      "stoppedChiefBar": "Model response error ({{detail}}) · Resume or switch model",
+      "retryingInspector": "Upstream response failed validation ({{detail}}). Host is retrying with backoff.",
+      "stoppedInspector": "Upstream model repeatedly returned invalid responses ({{detail}}). Retries stopped (not a context limit). Click \"Resume\" in Governance or switch to a more reliable tool-calling model."
+    },
+    "nextRetrySuffix": " (next try {{time}})",
+    "authFailed": "Auth failed"
+  },
+  "modelResponseReasons": {
+    "normalized_calls_mismatch": "tool call mismatch or undeclared tool",
+    "invalid_tool_arguments": "malformed tool argument JSON",
+    "empty_final_text": "empty final response text",
+    "length_limit": "output truncated at max length",
+    "content_filter": "blocked by upstream content filter",
+    "missing_done": "stream missing completion marker",
+    "missing_finish_reason": "stream missing finish reason",
+    "stream_read_failed": "stream read interrupted",
+    "provider_error_frame": "provider returned error frame in stream",
+    "post_finish_output": "unexpected output after completion",
+    "conflicting_tool_declaration": "conflicting tool call chunk declaration",
+    "sdk_step_mismatch": "unexpected model response step"
+  },
+  "delivery": {
+    "in_execution": {
+      "overview": "In progress",
+      "chiefCard": "In progress",
+      "taskDetail": "Task in progress"
+    },
+    "cleanup_pending": {
+      "overview": "Cleanup pending",
+      "chiefCard": "Cancelled · Awaiting external cleanup verification",
+      "taskDetail": "Cancellation cleanup unsettled (requires stop report and independent confirmation)"
+    },
+    "delivery_stopped": {
+      "overview": "Delivery stopped",
+      "chiefCard": "You approved stopping original delivery",
+      "taskDetail": "Original result was accepted, then explicitly stopped from delivery by a follow-up plan."
+    },
+    "accepted_awaiting_chief_delivery": {
+      "overview": "To deliver",
+      "chiefCard": "Internally accepted · Awaiting formal delivery",
+      "taskDetail": "All deliverables accepted; awaiting final delivery message (no receipt yet)"
+    },
+    "cancelled_awaiting_chief_delivery": {
+      "overview": "Report pending",
+      "chiefCard": "Cleanup settled · Awaiting final cancellation report",
+      "taskDetail": "Cancellation cleanup settled; awaiting final cancellation report (no receipt yet)"
+    },
+    "delivery_pending": {
+      "overview": "Delivering",
+      "chiefCard": "Sending final delivery receipt…",
+      "taskDetail": "Delivery receipt created (pending), awaiting confirmation"
+    },
+    "delivery_unknown": {
+      "overview": "Unconfirmed",
+      "chiefCard": "Delivery receipt status unknown · Check below",
+      "taskDetail": "Delivery receipt is unknown (could not confirm delivery). Verify manually; do not treat as delivered."
+    },
+    "delivered": {
+      "overview": "Delivered",
+      "chiefCard": "Delivered",
+      "taskDetail": "Formally delivered to owner"
+    }
+  },
+  "agentPanel": {
+    "error": "Error",
+    "stopped": "Stopped",
+    "loading": "Loading",
+    "closing": "Stopping",
+    "restarting": "Restarting",
+    "starting": "Starting",
+    "queued": "Queued",
+    "working": "Working",
+    "verificationNeeded": "Action Verification Needed",
+    "envNeedsAttention": "Environment Needs Attention",
+    "closeIncomplete": "Environment Needs Attention",
+    "standbyPending": "Standby",
+    "standby": "Online",
+    "start": "Start",
+    "resume": "Resume",
+    "stop": "Stop",
+    "fetchingStatus": "Fetching runtime status",
+    "cutoverPending": "Model cutover in progress; finish it in Team profile",
+    "revocationConverging": "Permission change converging, please wait",
+    "closingEnv": "Stopping runtime environment, please wait",
+    "inactiveCannotStart": "Deactivated member cannot be started",
+    "inactiveCannotResume": "Deactivated member cannot be resumed",
+    "inactiveCannotRestart": "Deactivated member cannot be restarted",
+    "recoveryBlocked": "Recovery is blocked; inspect in Governance first"
+  }
+}

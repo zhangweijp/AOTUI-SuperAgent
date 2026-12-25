@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Session } from 'electron';
+import { tMain } from '../shared/i18n/main-translator';
 
 export interface ResolvedDaemonConnection {
   apiUrl: string | null;
@@ -16,29 +17,29 @@ export interface ResolvedDaemonConnection {
 export function validateLoopbackApiUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) {
-    throw new Error('本地后端地址为空');
+    throw new Error(tMain('bootstrap.emptyUrl'));
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`本地后端地址格式无效: ${trimmed}`);
+    throw new Error(tMain('bootstrap.invalidUrlFormat', { url: trimmed }));
   }
   if (parsed.protocol !== 'http:') {
-    throw new Error(`本地后端仅支持 http 回环协议，收到: ${parsed.protocol}`);
+    throw new Error(tMain('bootstrap.invalidProtocol', { protocol: parsed.protocol }));
   }
   if (parsed.hostname !== '127.0.0.1') {
-    throw new Error(`本地后端仅允许绑定 127.0.0.1，拒绝访问: ${parsed.hostname}`);
+    throw new Error(tMain('bootstrap.invalidHostname', { hostname: parsed.hostname }));
   }
   if (!parsed.port) {
-    throw new Error('本地后端地址必须显式指定端口');
+    throw new Error(tMain('bootstrap.missingPort'));
   }
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw new Error('本地后端地址不允许包含凭据、查询参数或片段');
+    throw new Error(tMain('bootstrap.disallowedUrlParts'));
   }
   const normalizedPath = parsed.pathname.replace(/\/+$/, '');
   if (normalizedPath !== '/api/v1') {
-    throw new Error(`本地后端 API 根路径必须为 /api/v1，收到: ${normalizedPath || '/'}`);
+    throw new Error(tMain('bootstrap.invalidBasePath', { path: normalizedPath || '/' }));
   }
   return `${parsed.origin}${normalizedPath}`;
 }
@@ -64,7 +65,7 @@ export function resolveDaemonConnection(
           apiUrl: null,
           token: null,
           fixtureMode: false,
-          descriptorError: '本地后端描述文件缺少有效的 apiUrl 或 token 字段',
+          descriptorError: tMain('bootstrap.descriptorMissingFields'),
         };
       }
       const apiUrl = validateLoopbackApiUrl(parsed.apiUrl);
@@ -79,7 +80,9 @@ export function resolveDaemonConnection(
         apiUrl: null,
         token: null,
         fixtureMode: false,
-        descriptorError: `无法读取或校验本地后端描述文件: ${error instanceof Error ? error.message : String(error)}`,
+        descriptorError: tMain('bootstrap.descriptorReadFailed', {
+          reason: error instanceof Error ? error.message : String(error),
+        }),
       };
     }
   }
@@ -117,7 +120,7 @@ export function resolveDaemonConnection(
     apiUrl: null,
     token: null,
     fixtureMode: false,
-    descriptorError: '尚未检测到本地 Node 24 后台守护进程连接配置（请通过应用启动器启动或配置 AOTUI_HUMAN_API_DESCRIPTOR）。',
+    descriptorError: tMain('bootstrap.noConnectionConfig'),
   };
 }
 

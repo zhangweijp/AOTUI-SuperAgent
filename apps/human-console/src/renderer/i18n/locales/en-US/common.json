@@ -1,0 +1,48 @@
+{
+  "actions": {
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "save": "Save",
+    "saved": "Saved",
+    "saving": "Saving…",
+    "retry": "Retry",
+    "close": "Close",
+    "back": "Back",
+    "edit": "Edit",
+    "delete": "Delete",
+    "remove": "Remove",
+    "refresh": "Refresh",
+    "reload": "Reload",
+    "search": "Search",
+    "loading": "Loading…",
+    "apply": "Apply",
+    "copy": "Copy",
+    "copied": "Copied",
+    "continue": "Continue",
+    "done": "Done",
+    "expand": "Expand",
+    "collapse": "Collapse"
+  },
+  "language": {
+    "label": "Language",
+    "description": "Applies immediately across the interface.",
+    "system": "System",
+    "select": "Select language",
+    "switched": "Switched to {{name}}"
+  },
+  "theme": {
+    "label": "Appearance",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System",
+    "lightMode": "Light Mode",
+    "darkMode": "Dark Mode",
+    "toggleDescription": "Currently {{current}}. Click to switch to {{next}}",
+    "switched": "Switched to {{label}}"
+  },
+  "fallback": {
+    "offlineBanner": "Unable to retrieve the latest data for this section. Staying in offline mode.",
+    "lastSnapshot": " (Last known snapshot {{time}})",
+    "none": "—"
+  }
+}

@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { tMain } from '../shared/i18n/main-translator';
 import { resolveDaemonConnection, type ResolvedDaemonConnection } from './api-bootstrap';
 
 export interface PackagedBackendHandle {
@@ -24,7 +25,7 @@ export function readOfficePreviewFlags(
   if (!isPackaged || [
     'AOTUI_HUMAN_API_DESCRIPTOR', 'AOTUI_HUMAN_API_URL', 'AOTUI_FIXTURE_MODE', 'ELECTRON_RENDERER_URL',
   ].some(key => env[key] !== undefined)) {
-    throw new Error('Office 预览只支持随包后台，不能与外部后台、开发界面或演示模式同时启动。');
+    throw new Error(tMain('launcher.previewRequiresBundled'));
   }
 
   const flags: OfficePreviewFlags = {};
@@ -32,18 +33,18 @@ export function readOfficePreviewFlags(
   const channelsFlag = '--aotui-office-channels=';
   for (const arg of args) {
     const [key] = arg.split('=', 1);
-    if (seen.has(key)) throw new Error('Office 预览启动参数不能重复。');
+    if (seen.has(key)) throw new Error(tMain('launcher.previewDuplicateFlag'));
     seen.add(key);
     if (arg === '--aotui-office-calendar') flags.calendar = true;
     else if (arg === '--aotui-office-knowledge') flags.knowledge = true;
     else if (arg.startsWith(channelsFlag)) {
       const path = arg.slice(channelsFlag.length);
       if (!isAbsolute(path) || resolve(path) !== path || path.includes('\0')) {
-        throw new Error('请指定私有频道清单的规范绝对路径。');
+        throw new Error(tMain('launcher.previewInvalidChannelsPath'));
       }
       flags.channelsPath = path;
     } else {
-      throw new Error('Office 预览启动参数无效。');
+      throw new Error(tMain('launcher.previewInvalidFlag'));
     }
   }
   return flags;
@@ -55,7 +56,7 @@ export function prepareOfficePreviewUserData(userDataPath: string, flags: Office
     const stat = lstatSync(flags.channelsPath, { throwIfNoEntry: false });
     if (!stat?.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) ||
         realpathSync.native(flags.channelsPath) !== flags.channelsPath) {
-      throw new Error('私有频道清单必须是当前用户拥有、仅本人可访问且不经符号链接的普通文件。');
+      throw new Error(tMain('launcher.previewChannelsFileUnsafe'));
     }
   }
   mkdirSync(userDataPath, { recursive: true, mode: 0o700 });
@@ -64,10 +65,10 @@ export function prepareOfficePreviewUserData(userDataPath: string, flags: Office
   const stat = lstatSync(path);
   if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) ||
       realpathSync.native(path) !== path) {
-    throw new Error('Office 预览数据必须放在当前用户独有的独立目录，不能使用别名或符号链接。');
+    throw new Error(tMain('launcher.previewUserDataUnsafe'));
   }
   const space = lstatSync(join(path, 'space'), { throwIfNoEntry: false });
-  if (space && !space.isDirectory()) throw new Error('Office 预览后台数据目录不能使用符号链接或文件。');
+  if (space && !space.isDirectory()) throw new Error(tMain('launcher.previewSpaceUnsafe'));
   return path;
 }
 
@@ -98,7 +99,7 @@ export function selectPackagedUserData(resourcesPath: string, userDataPath: stri
   if (existing) {
     if (!existing.isDirectory() || existing.uid !== process.getuid?.() || (existing.mode & 0o077) ||
         realpathSync.native(separate) !== separate) {
-      throw new Error('无法安全打开新版数据目录。请检查目录权限，原有数据已保留。');
+      throw new Error(tMain('launcher.v21ProfileUnsafe'));
     }
     // Once provisioned, keep this selection even if the old app is removed.
     // An unrelated empty directory cannot by itself redirect a current user.
@@ -139,7 +140,7 @@ export async function startPackagedBackendLauncher(options: {
         apiUrl: null,
         token: null,
         fixtureMode: false,
-        descriptorError: `打包目录缺少随包 Node 24 后台资产（检查 ${nodeBin} 与 ${launcherEntry}）。`,
+        descriptorError: tMain('launcher.missingBundledBackend', { nodeBin, launcherEntry }),
       },
       stop: async () => undefined,
     };
@@ -179,7 +180,7 @@ export async function startPackagedBackendLauncher(options: {
       let rules: string | null = null;
       try {
         const url = new URL(origin);
-        if (url.protocol === 'https:' && origin === url.origin) rules = await resolveProxy(origin);
+        if (['https:', 'http:'].includes(url.protocol) && origin === url.origin) rules = await resolveProxy(origin);
       } catch { /* Return a failed lookup, never a silent direct connection. */ }
       if (child.connected) child.send({ type: 'aotui.proxy.result', id, rules }, () => {});
     });
@@ -211,7 +212,10 @@ export async function startPackagedBackendLauncher(options: {
     const timeout = setTimeout(() => {
       finish({
         ok: false,
-        reason: `等待本地 Node 24 后台 ready 超时（${readyTimeoutMs}ms）${stderrTail ? `：${stderrTail.slice(-240)}` : ''}`,
+        reason: tMain('launcher.readyTimeout', {
+          timeoutMs: readyTimeoutMs,
+          tail: stderrTail ? `: ${stderrTail.slice(-240)}` : '',
+        }),
       });
     }, readyTimeoutMs);
 
@@ -236,17 +240,21 @@ export async function startPackagedBackendLauncher(options: {
     });
 
     child.once('error', (err) => {
-      finish({ ok: false, reason: `拉起随包 Node 24 后台失败：${err.message}` });
+      finish({ ok: false, reason: tMain('launcher.spawnFailed', { reason: err.message }) });
     });
 
     child.once('exit', (code, signal) => {
       if (/\b(HOST_SCHEMA_MISMATCH|OFFICE_SCHEMA_VERSION)\b/.test(stderrTail)) {
-        finish({ ok: false, reason: '当前版本无法安全打开这份本地数据。原文件已保留，请用创建它的版本打开。' });
+        finish({ ok: false, reason: tMain('launcher.schemaMismatch') });
         return;
       }
       finish({
         ok: false,
-        reason: `随包 Node 24 后台在就绪前退出（code=${String(code)}, signal=${String(signal)}）${stderrTail ? `：${stderrTail.slice(-240)}` : ''}`,
+        reason: tMain('launcher.exitedBeforeReady', {
+          code: String(code),
+          signal: String(signal),
+          tail: stderrTail ? `: ${stderrTail.slice(-240)}` : '',
+        }),
       });
     });
   });

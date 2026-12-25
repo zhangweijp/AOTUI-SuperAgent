@@ -1,11 +1,15 @@
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell } from 'electron';
 import {
   IPC_CHANNELS,
   type ConsoleRuntimeConfig,
   type GlassCapability,
+  type LocalePreference,
   type ThemePreference,
 } from '../shared/bridge';
+import { isLocalePreference, resolveLocalePreference } from '../shared/i18n/locales';
+import { getMainLocale, setMainLocale, tMain } from '../shared/i18n/main-translator';
 import {
   installLoopbackTokenInjector,
   isSafeExternalUrl,
@@ -26,6 +30,67 @@ let glassCapability: GlassCapability = 'web-refraction-only';
 let daemonConnection: ResolvedDaemonConnection;
 let packagedBackend: PackagedBackendHandle | null = null;
 let isShuttingDown = false;
+let currentLocalePreference: LocalePreference = 'system';
+
+function preferencesFilePath(userDataPath: string): string {
+  return join(userDataPath, 'preferences.json');
+}
+
+function readPersistedLocalePreference(userDataPath: string): LocalePreference {
+  try {
+    const raw = readFileSync(preferencesFilePath(userDataPath), 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return isLocalePreference(parsed.localePreference) ? parsed.localePreference : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+function writePersistedLocalePreference(userDataPath: string, locale: LocalePreference): void {
+  try {
+    const filePath = preferencesFilePath(userDataPath);
+    mkdirSync(dirname(filePath), { recursive: true });
+    let existing: Record<string, unknown> = {};
+    try {
+      const raw = readFileSync(filePath, 'utf8');
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      existing = {};
+    }
+    writeFileSync(filePath, JSON.stringify({ ...existing, localePreference: locale }, null, 2));
+  } catch {
+    // Ignore restricted filesystem persistence errors
+  }
+}
+
+function readSystemLocales(): string[] {
+  const list: string[] = [];
+  try {
+    const preferred = app.getPreferredSystemLanguages?.();
+    if (Array.isArray(preferred)) list.push(...preferred);
+  } catch {
+    // Ignore if unavailable before app ready
+  }
+  try {
+    const appLoc = app.getLocale?.();
+    if (appLoc) list.push(appLoc);
+  } catch {
+    // Ignore if unavailable before app ready
+  }
+  const envLocale = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG;
+  if (envLocale) list.push(envLocale);
+  return list;
+}
+
+function syncMainLocaleFromPreference(preference: LocalePreference) {
+  currentLocalePreference = preference;
+  const resolved = resolveLocalePreference(preference, readSystemLocales());
+  setMainLocale(resolved);
+  return resolved;
+}
 
 function hasExplicitDevOverride(env: Record<string, string | undefined>): boolean {
   return Boolean(
@@ -113,6 +178,7 @@ function createMainWindow(): BrowserWindow {
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.GET_RUNTIME_CONFIG, (): ConsoleRuntimeConfig => {
     const appearance = getCurrentAppearanceState();
+    const systemLocales = readSystemLocales();
     return {
       apiUrl: daemonConnection.apiUrl,
       fixtureMode: daemonConnection.fixtureMode,
@@ -120,9 +186,20 @@ function registerIpcHandlers(): void {
       glassCapability,
       resolvedTheme: appearance.resolvedTheme,
       reducedTransparency: appearance.reducedTransparency,
+      localePreference: currentLocalePreference,
+      resolvedLocale: getMainLocale(),
+      systemLocale: systemLocales[0],
       descriptorError: daemonConnection.descriptorError,
       ...(legacyProfilePreserved && { legacyProfilePreserved: true }),
     };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SET_LOCALE_PREFERENCE, (_event, locale: LocalePreference) => {
+    if (!isLocalePreference(locale)) {
+      return getMainLocale();
+    }
+    writePersistedLocalePreference(app.getPath('userData'), locale);
+    return syncMainLocaleFromPreference(locale);
   });
 
   ipcMain.handle(IPC_CHANNELS.SET_THEME_PREFERENCE, (_event, theme: ThemePreference) => {
@@ -164,6 +241,7 @@ let officePreview: ReturnType<typeof readOfficePreviewFlags>;
 let legacyProfilePreserved = false;
 let startupError: string | undefined;
 try {
+  syncMainLocaleFromPreference(readPersistedLocalePreference(app.getPath('userData')));
   officePreview = readOfficePreviewFlags(process.argv.slice(1), process.env, app.isPackaged);
   const original = app.getPath('userData');
   const userData = officePreview ? prepareOfficePreviewUserData(original, officePreview)
@@ -173,16 +251,17 @@ try {
     legacyProfilePreserved = !officePreview;
     app.setPath('userData', userData);
     app.setPath('sessionData', userData);
+    syncMainLocaleFromPreference(readPersistedLocalePreference(userData));
   }
 } catch (error) {
   startupError = error instanceof Error && !('code' in error)
     ? error.message
-    : '无法安全准备应用数据目录，请检查文件权限。';
+    : tMain('startup.prepareUserDataFailed');
 }
 
 if (startupError) {
   process.stderr.write(`${startupError}\n`);
-  if (!officePreview && app.isPackaged) dialog.showErrorBox('SuperAgent 无法启动', startupError);
+  if (!officePreview && app.isPackaged) dialog.showErrorBox(tMain('startup.errorTitle'), startupError);
   app.exit(1);
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();

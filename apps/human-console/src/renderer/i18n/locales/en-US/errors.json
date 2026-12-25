@@ -1,0 +1,39 @@
+{
+  "codes": {
+    "VALIDATION_ERROR": "Please check your input and try again.",
+    "NOT_FOUND": "The requested record or endpoint was not found.",
+    "FORBIDDEN": "You do not have permission to perform this action.",
+    "CONFLICT": "The current state conflicts with this action. Please refresh and try again.",
+    "REVISION_CONFLICT": "The data has been updated. Please refresh and try again.",
+    "IDEMPOTENCY_CONFLICT": "Operation key conflict. Please refresh and try again.",
+    "PROVISIONING_CONFLICT": "Provisioning configuration conflict. Please verify the original operation and try again.",
+    "HOST_UNAVAILABLE": "Unable to connect to the local Node 24 background daemon. Verify that it is running and reachable.",
+    "STORAGE_UNAVAILABLE": "Local storage is temporarily unavailable. Please try again later.",
+    "CREDENTIAL_UNAVAILABLE": "Unable to access local credentials. Check storage permissions and try again.",
+    "INTERNAL_ERROR": "The local service could not complete this request."
+  },
+  "client": {
+    "modelCutoverUnconfirmed": "Model cutover result unconfirmed. Retry with the original parameters.",
+    "equipmentUnverified": "Position equipment result unverified. Retry with the original parameters.",
+    "knowledgeUnreadable": "Unable to verify reviewed knowledge version. Please reload.",
+    "additionUnconfirmed": "Addition result unconfirmed. Retry with the original parameters.",
+    "loopbackOnly": "HumanApiClient only allows connecting to the local 127.0.0.1 backend; rejected: {{baseUrl}}",
+    "httpFailed": "Request failed (HTTP {{status}})",
+    "splitModelUnsupported": "This backend does not support separate planning and execution models. Update the local service to continue; your selection is preserved.",
+    "publishUnconfirmed": "Publish result unconfirmed. Retry with the original version.",
+    "saveUnconfirmed": "Save result unconfirmed. Retry with the original parameters.",
+    "approvalListUnverified": "Approval records need verification.",
+    "approvalResultUnverified": "Approval result needs verification. Retry with the original parameters.",
+    "staffingOptionsUnconfirmed": "Could not confirm backend support for the selected onboarding options; original inputs are preserved. Connect a compatible backend and retry.",
+    "transferUnconfirmed": "Transfer result unconfirmed. Retry with the original member and coordination task.",
+    "handoffDocUnreadable": "Unable to verify the handoff document and version. Please reload.",
+    "routerHandoffUnconfirmed": "Lead handoff receipt unconfirmed. Verify with the original parameters.",
+    "positionBriefUnconfirmed": "Position brief save result unconfirmed. Retry with the original parameters.",
+    "initialModelUnconfirmed": "Model binding result unconfirmed. Retry with the original parameters.",
+    "modelSwitchUnconfirmed": "Model switch receipt unconfirmed.",
+    "validationUnconfirmed": "Isolated validation receipt unconfirmed. Refresh to check current status.",
+    "handoffSourceUnreadable": "Unable to verify the current task source.",
+    "handoffPreviewUnreadable": "Unable to verify preview recipient, outbound text, or context limit; cannot send.",
+    "handoffQueueUnreadable": "Unable to verify handoff queue receipt. Refresh to check current status."
+  }
+}
