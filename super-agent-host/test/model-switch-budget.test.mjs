@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { modelKeyFiles } from '../src/model/profiles.mjs';
 import { switchProof, checkSwitchWire } from '../src/model/switch.mjs';
 
-test('a switch requires an attested pair and fits the unabridged tool and history envelope, not just the last message',t=>{
+test('optional legacy limits are checked and fit the unabridged tool and history envelope, not just the last message',t=>{
   const root=mkdtempSync(join(tmpdir(),'sa-switch-budget-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const vault=modelKeyFiles(root), key='synthetic-local-account';
@@ -21,16 +21,16 @@ test('a switch requires an attested pair and fits the unabridged tool and histor
   const file=join(root,'model-switch-limits.json');
   const write=(...rows)=>writeFileSync(file,JSON.stringify(rows.map(patch=>({...record,...patch}))),{mode:0o600});
   const proof=()=>switchProof(vault,a,b);
-  assert.throws(proof,/未核实/);
+  assert.equal(proof().contextWindow,undefined);
   for (const bad of [{targetRevision:6},{sourceRevision:3},{validUntilMs:1},{wirePolicy:'compatible-chat-utf8-total-v1'},
     {maxInputTokens:0},{contextWindow:256},{targetModelId:'other'},{credentialSha256:'wrong'},{unknown:true}]) {
-    write(bad);assert.throws(proof,/未核实/);
+    write(bad);assert.equal(proof().contextWindow,undefined);
   }
-  write({},{});assert.throws(proof,/未核实/);
+  write({},{});assert.equal(proof().contextWindow,undefined);
   write({});
   const limits=proof();
-  assert.throws(()=>switchProof(vault,a,{...b,credentialRef:vault.put('other','other-account')}),/未核实/);
-  assert.throws(()=>switchProof(vault,a,{...b,baseURL:baseURL+'/other'}),/接收方不同/);
+  assert.notEqual(switchProof(vault,a,{...b,credentialRef:vault.put('other','other-account')}).proofDigest,limits.proofDigest);
+  assert.throws(()=>switchProof(vault,a,{...b,baseURL:baseURL+'/other'},limits.proofDigest),/变化/);
   const body={model:b.modelId,max_tokens:256,messages:[{role:'system',content:'Current instructions'},
     {role:'assistant',content:null,tool_calls:[{id:'k',type:'function',function:{name:'read',arguments:'{}'}}]},
     {role:'tool',tool_call_id:'k',content:'前轮凭据 original result 🙂'.repeat(360)},{role:'user',content:'继续'}],
@@ -49,5 +49,5 @@ test('a switch requires an attested pair and fits the unabridged tool and histor
   write({maxOutputTokens:512});
   assert.throws(()=>switchProof(vault,a,b,limits.proofDigest),/变化/);
   chmodSync(file,0o644);
-  assert.throws(proof,/未核实/);
+  assert.equal(proof().contextWindow,undefined);
 });

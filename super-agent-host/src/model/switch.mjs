@@ -1,21 +1,32 @@
+import { createHash } from 'node:crypto';
+import { catalogBudget, catalogRoute } from './provider-catalog.mjs';
 import { conflict } from '../storage/validation.mjs';
+import { tHost } from '../i18n/index.mjs';
 
-const unverified=message=>conflict(message,'MODEL_SWITCH_UNVERIFIED');
+const unverified = (key, params) => conflict(tHost(key, params), 'MODEL_SWITCH_UNVERIFIED');
 
 export function switchProof(vault,source,target,expected) {
-  if (!source || !target || source.providerId!=='compatible' || target.providerId!==source.providerId ||
-      source.baseURL!==target.baseURL) unverified('接收方不同或接口不兼容，不能沿用当前会话。');
-  const proof=vault.switchLimits(source,target);
-  if (!proof) unverified('尚未核实这两个配置的同一接收方、工具兼容性或有效容量，未切换模型。');
-  if (expected && proof.proofDigest!==expected) unverified('接收方或容量凭据已变化，请重新选择模型。');
-  return proof;
+  // The Owner's explicit selection authorizes this exact destination. Bind
+  // the credential and route again at first send, even across providers.
+  if (!source || !target) unverified('modelSwitch.profileUnavailable');
+  const key=vault.resolve(target.credentialRef);
+  if (!key) unverified('modelSwitch.credentialUnavailable');
+  const legacy=source.providerId==='compatible' && target.providerId==='compatible'
+    ? vault.switchLimits?.(source,target) : null;
+  const budget=catalogBudget(target);
+  const protocol=catalogRoute(target.providerId)?.protocol ?? 'chat';
+  const proofDigest=legacy?.proofDigest ?? createHash('sha256').update(JSON.stringify([
+    source.profileId,source.revision,target.profileId,target.revision,target.providerId,
+    target.baseURL,target.modelId,protocol,budget,key])).digest('hex');
+  if (expected && proofDigest!==expected) unverified('modelSwitch.proofChanged');
+  return legacy ? {...legacy,legacyLimits:true} : {...budget,protocol,proofDigest};
 }
 
-// Same conservative envelope as the pinned Driver. Only valid for the exact attested
-// text and function-call protocol; never infer token bounds from a model name.
+// Extra bounds for legacy Chat deployments with a private capacity record.
+// All other profiles use the normal managed Driver's native wire verifier.
 export function checkSwitchWire(encoded,model,{contextWindow,maxInputTokens,maxOutputTokens}) {
   const body=JSON.parse(encoded);
-  const {messages,tools=[]}=body;
+  const {tools=[],messages}=body;
   if (body.model!==model || body.max_tokens!==maxOutputTokens || !Array.isArray(messages) || !messages.length ||
       !Array.isArray(tools) || tools.some(t=>t.type!=='function' || !t.function?.name) ||
       !Object.keys(body).every(k=>['messages','model','tools','tool_choice','max_tokens','temperature','stream','stream_options'].includes(k)) ||
@@ -25,11 +36,11 @@ export function checkSwitchWire(encoded,model,{contextWindow,maxInputTokens,maxO
           m.tool_calls.every(call=>call.type==='function' && typeof call.function?.arguments==='string')) &&
         (m.content==null || typeof m.content==='string' ||
           Array.isArray(m.content) && m.content.every(c=>c.type==='text' && typeof c.text==='string'))))
-    conflict('当前请求的编码、工具或输出上限与新模型不兼容，未发送。');
+    conflict(tHost('modelSwitch.incompatibleRequest'));
   const bytes=Buffer.byteLength(encoded);
   const estimated=bytes+Math.max(256,Math.ceil(bytes*0.05))+8*(messages.length+tools.length);
   const inputLimit=Math.min(maxInputTokens,contextWindow-maxOutputTokens);
   if (estimated>inputLimit)
-    conflict(`完整请求的输入上界为 ${estimated}，预留 ${maxOutputTokens} 输出后最多容纳 ${inputLimit}。请改选更大的模型或继续当前模型。`);
+    conflict(tHost('modelSwitch.contextExceeded', { estimated, maxOutputTokens, inputLimit }));
   return {estimated,inputLimit};
 }

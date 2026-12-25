@@ -1,0 +1,7258 @@
+{
+  "nativeModels": [
+    {
+      "id": "deepseek-flash",
+      "name": "DeepSeek-V4.1-Flash",
+      "contextWindow": 1048576,
+      "maxTokens": 256000,
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ]
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "name": "DeepSeek-V4-Pro",
+      "contextWindow": 1048576,
+      "maxTokens": 256000,
+      "reasoning": true,
+      "input": [
+        "text"
+      ]
+    }
+  ],
+  "native": {
+    "defaultEffort": "high",
+    "levels": {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "output_config": {
+          "effort": "high"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "output_config": {
+          "effort": "max"
+        }
+      }
+    }
+  },
+  "protocolLevels": {
+    "chat": {
+      "levels": [
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "levelsOnly": false
+    },
+    "responses": {
+      "levels": [
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "levelsOnly": false
+    },
+    "anthropic": {
+      "levels": [
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "levelsOnly": false
+    },
+    "google": {
+      "levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "levelsOnly": true
+    }
+  },
+  "outputCaps": {
+    "claude-opus-4-7": 32000,
+    "claude-opus-4-8": 32000,
+    "claude-sonnet-4-6": 64000
+  },
+  "policies": [
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal",
+            "summary": "auto"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal",
+            "summary": "auto"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh",
+            "summary": "auto"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh",
+            "summary": "auto"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh",
+            "summary": "auto"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max",
+            "summary": "auto"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 2048,
+            "display": "summarized"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 8192,
+            "display": "summarized"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 16384,
+            "display": "summarized"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            }
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "minimal": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "minimal": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 128
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 2048
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 8192
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 24576
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "minimal": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 512
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 2048
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 8192
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 24576
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "minimal": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 128
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 2048
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 8192
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": 32768
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {
+          "thinkingConfig": {
+            "thinkingLevel": "MINIMAL"
+          }
+        },
+        "minimal": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "MINIMAL"
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "LOW"
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "MEDIUM"
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "HIGH"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {
+          "thinkingConfig": {
+            "thinkingLevel": "LOW"
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "LOW"
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "MEDIUM"
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "HIGH"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {
+          "thinkingConfig": {
+            "thinkingLevel": "LOW"
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "LOW"
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "MEDIUM"
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "HIGH"
+          }
+        },
+        "xhigh": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "XHIGH"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "minimal": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingBudget": -1
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {
+          "thinkingConfig": {
+            "thinkingLevel": "MINIMAL"
+          }
+        },
+        "minimal": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "MINIMAL"
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "HIGH"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "thinking": {
+            "type": "enabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          },
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          },
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          },
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          },
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled",
+            "clear_thinking": false
+          },
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "enable_thinking": false
+        },
+        "low": {
+          "reasoning_effort": "low",
+          "enable_thinking": true
+        },
+        "high": {
+          "reasoning_effort": "high",
+          "enable_thinking": true
+        },
+        "max": {
+          "reasoning_effort": "max",
+          "enable_thinking": true
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "enable_thinking": false
+        },
+        "high": {
+          "reasoning_effort": "high",
+          "enable_thinking": true
+        },
+        "max": {
+          "reasoning_effort": "max",
+          "enable_thinking": true
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {
+          "enable_thinking": false
+        },
+        "high": {
+          "reasoning_effort": "high",
+          "enable_thinking": true
+        },
+        "max": {
+          "reasoning_effort": "max",
+          "enable_thinking": true
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {
+          "enable_thinking": false
+        },
+        "low": {
+          "reasoning_effort": "low",
+          "enable_thinking": true
+        },
+        "high": {
+          "reasoning_effort": "high",
+          "enable_thinking": true
+        },
+        "max": {
+          "reasoning_effort": "max",
+          "enable_thinking": true
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "enable_thinking": false
+        },
+        "minimal": {
+          "enable_thinking": true
+        },
+        "low": {
+          "enable_thinking": true
+        },
+        "medium": {
+          "enable_thinking": true
+        },
+        "high": {
+          "enable_thinking": true
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "enable_thinking": false
+        },
+        "low": {
+          "reasoning_effort": "low",
+          "enable_thinking": true
+        },
+        "medium": {
+          "reasoning_effort": "medium",
+          "enable_thinking": true
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh",
+          "enable_thinking": true
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "enable_thinking": false
+        },
+        "low": {
+          "reasoning_effort": "low",
+          "enable_thinking": true
+        },
+        "high": {
+          "reasoning_effort": "high",
+          "enable_thinking": true
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh",
+          "enable_thinking": true
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "enable_thinking": false
+        },
+        "low": {
+          "reasoning_effort": "low",
+          "enable_thinking": true
+        },
+        "medium": {
+          "reasoning_effort": "medium",
+          "enable_thinking": true
+        },
+        "high": {
+          "reasoning_effort": "high",
+          "enable_thinking": true
+        },
+        "max": {
+          "reasoning_effort": "max",
+          "enable_thinking": true
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {},
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {},
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {},
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {},
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal",
+            "summary": "auto"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal",
+            "summary": "auto"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh",
+            "summary": "auto"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "effort": "none"
+          }
+        },
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal",
+            "summary": "auto"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh",
+            "summary": "auto"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max",
+            "summary": "auto"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {},
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "chat_template_args": {
+            "enable_thinking": false
+          }
+        },
+        "high": {
+          "chat_template_args": {
+            "enable_thinking": true
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none",
+          "chat_template_args": {
+            "enable_thinking": false
+          }
+        },
+        "high": {
+          "reasoning_effort": "high",
+          "chat_template_args": {
+            "enable_thinking": true
+          }
+        },
+        "max": {
+          "reasoning_effort": "max",
+          "chat_template_args": {
+            "enable_thinking": true
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {},
+        "minimal": {},
+        "low": {},
+        "medium": {},
+        "high": {}
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning_effort": "none"
+        },
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max",
+            "summary": "auto"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "low": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "levels": {
+        "default": {},
+        "max": {
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "reasoning": {
+            "enabled": false
+          }
+        },
+        "high": {
+          "reasoning": {
+            "enabled": true
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 2048,
+            "display": "summarized"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 8192,
+            "display": "summarized"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 15360,
+            "display": "summarized"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 2048,
+            "display": "summarized"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 7168,
+            "display": "summarized"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 7168,
+            "display": "summarized"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 2048,
+            "display": "summarized"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 7176,
+            "display": "summarized"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 7176,
+            "display": "summarized"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 2048,
+            "display": "summarized"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 8192,
+            "display": "summarized"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 16384,
+            "display": "summarized"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 16384,
+            "display": "summarized"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "default": {},
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 8192,
+            "display": "summarized"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 16384,
+            "display": "summarized"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 16384,
+            "display": "summarized"
+          }
+        }
+      }
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 2048,
+            "display": "summarized"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 8192,
+            "display": "summarized"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 14976,
+            "display": "summarized"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    },
+    {
+      "levels": {
+        "off": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "minimal": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024,
+            "display": "summarized"
+          }
+        }
+      },
+      "defaultEffort": "off"
+    }
+  ],
+  "providers": {
+    "deepseek": {
+      "deepseek-flash": 0,
+      "deepseek-v4-pro": 1
+    },
+    "openai": {
+      "chat-latest": 2,
+      "gpt-5": 3,
+      "gpt-5-mini": 3,
+      "gpt-5-nano": 3,
+      "gpt-5-pro": 4,
+      "gpt-5.1": 5,
+      "gpt-5.2": 6,
+      "gpt-5.2-pro": 7,
+      "gpt-5.3-codex": 6,
+      "gpt-5.4": 6,
+      "gpt-5.4-mini": 6,
+      "gpt-5.4-nano": 6,
+      "gpt-5.4-pro": 7,
+      "gpt-5.5": 6,
+      "gpt-5.5-pro": 7,
+      "gpt-5.6-cyber": 8,
+      "gpt-5.6-luna": 9,
+      "gpt-5.6-sol": 9,
+      "gpt-5.6-terra": 9,
+      "gpt-6-astra": 8,
+      "gpt-6-astra-healthcare": 8,
+      "gpt-6-cyber": 8,
+      "gpt-6-luna": 9,
+      "gpt-6-sol": 9,
+      "gpt-6.1-sol": 8,
+      "gpt-6.1-sol-healthcare": 8,
+      "gpt-6.1-terra": 9,
+      "gpt-6.2-astra": 8,
+      "gpt-6.2-astra-healthcare": 8,
+      "gpt-6.2-sol": 8,
+      "gpt-6.2-sol-healthcare": 8,
+      "gpt-6.3-astra": 8,
+      "gpt-daybreak-blue-latest": 9,
+      "gpt-daybreak-red-latest": 9,
+      "o3": 10,
+      "o3-pro": 10
+    },
+    "anthropic": {
+      "claude-fable-5": 11,
+      "claude-fable-5-1": 12,
+      "claude-fable-5-2": 12,
+      "claude-haiku-4-5": 13,
+      "claude-haiku-4-5-20251001": 13,
+      "claude-haiku-5-5": 14,
+      "claude-opus-4-5": 13,
+      "claude-opus-4-5-20251101": 13,
+      "claude-opus-4-6": 15,
+      "claude-opus-4-7": 16,
+      "claude-opus-4-8": 16,
+      "claude-opus-5": 17,
+      "claude-opus-5-5": 18,
+      "claude-sonnet-4-6": 15,
+      "claude-sonnet-5": 16,
+      "claude-sonnet-5-5": 18
+    },
+    "google": {
+      "deep-research-max-preview-04-2026": 19,
+      "deep-research-preview-04-2026": 19,
+      "gemini-2.5-flash": 20,
+      "gemini-2.5-flash-lite": 21,
+      "gemini-2.5-pro": 22,
+      "gemini-3-flash-preview": 23,
+      "gemini-3.1-flash-lite": 23,
+      "gemini-3.1-pro-preview": 24,
+      "gemini-3.1-pro-preview-customtools": 24,
+      "gemini-3.5-flash": 23,
+      "gemini-3.5-flash-lite": 23,
+      "gemini-3.6-flash": 23,
+      "gemini-3.7-flash": 24,
+      "gemini-3.8-flash": 24,
+      "gemini-4-argon": 24,
+      "gemini-4-carbon": 24,
+      "gemini-4-hydrogen": 25,
+      "gemini-4-neon": 25,
+      "gemini-flash-latest": 23,
+      "gemini-flash-lite-latest": 23,
+      "gemini-pro-latest": 26,
+      "gemini-robotics-er-2-preview": 27,
+      "gemma-4-26b-a4b-it": 28,
+      "gemma-4-31b-it": 28
+    },
+    "openrouter": {
+      "~anthropic/claude-fable-latest": 29,
+      "~anthropic/claude-haiku-latest": 30,
+      "~anthropic/claude-opus-latest": 29,
+      "~anthropic/claude-sonnet-latest": 29,
+      "anthropic/claude-fable-5": 29,
+      "anthropic/claude-fable-5.1": 29,
+      "anthropic/claude-fable-5.2": 29,
+      "anthropic/claude-haiku-4.5": 31,
+      "anthropic/claude-haiku-5.5": 30,
+      "anthropic/claude-mythos-5": 29,
+      "anthropic/claude-mythos-5.1": 29,
+      "anthropic/claude-mythos-5.2": 29,
+      "anthropic/claude-opus-4.1": 31,
+      "anthropic/claude-opus-4.5": 31,
+      "anthropic/claude-opus-4.6": 32,
+      "anthropic/claude-opus-4.7": 30,
+      "anthropic/claude-opus-4.8": 30,
+      "anthropic/claude-opus-5": 30,
+      "anthropic/claude-opus-5.5": 29,
+      "anthropic/claude-sonnet-4.5": 31,
+      "anthropic/claude-sonnet-4.6": 32,
+      "anthropic/claude-sonnet-5": 30,
+      "anthropic/claude-sonnet-5.5": 29,
+      "~deepseek/deepseek-flash-latest": 33,
+      "~deepseek/deepseek-flash-latest:tee": 33,
+      "~deepseek/deepseek-pro-latest": 33,
+      "~deepseek/deepseek-v4-flash-latest": 33,
+      "~google/gemini-carbon-latest": 34,
+      "~google/gemini-flash-latest": 35,
+      "~google/gemini-hydrogen-latest": 35,
+      "~google/gemini-neon-latest": 35,
+      "~google/gemini-pro-latest": 34,
+      "~moonshotai/kimi-latest": 33,
+      "~moonshotai/kimi-pro-latest": 33,
+      "~openai/gpt-astra-latest": 29,
+      "~openai/gpt-luna-latest": 30,
+      "~openai/gpt-mini-latest": 36,
+      "~openai/gpt-sol-latest": 29,
+      "~openai/gpt-terra-latest": 30,
+      "~x-ai/grok-latest": 35,
+      "~z-ai/glm-flash-latest": 37,
+      "~z-ai/glm-flash-latest:tee": 37,
+      "~z-ai/glm-latest": 37,
+      "aion-labs/aion-2.0": 38,
+      "aion-labs/aion-3.0": 38,
+      "aion-labs/aion-3.0-mini": 38,
+      "aion-labs/aion-3.5": 37,
+      "aion-labs/aion-3.5-mini": 37,
+      "amazon/ergo-1.0": 38,
+      "amazon/ergo-1.0:tee": 38,
+      "amazon/nova-2-lite-v1": 31,
+      "anthropic/claude-fable-5:batch": 29,
+      "anthropic/claude-fable-5.1:batch": 29,
+      "anthropic/claude-fable-5.2:batch": 29,
+      "anthropic/claude-haiku-4.5:batch": 31,
+      "anthropic/claude-haiku-5.5:batch": 30,
+      "anthropic/claude-opus-4.1:batch": 31,
+      "anthropic/claude-opus-4.5:batch": 31,
+      "anthropic/claude-opus-4.6:batch": 32,
+      "anthropic/claude-opus-4.7:batch": 30,
+      "anthropic/claude-opus-4.8:batch": 30,
+      "anthropic/claude-opus-5:batch": 30,
+      "anthropic/claude-opus-5.5:batch": 29,
+      "anthropic/claude-sonnet-4.6:batch": 32,
+      "anthropic/claude-sonnet-5:batch": 30,
+      "anthropic/claude-sonnet-5.5:batch": 29,
+      "auto": 31,
+      "baidu/ernie-5.5-flash-preview": 39,
+      "baidu/ernie-light-dt-1.0-intl": 33,
+      "bytedance-seed/seed-2-1-turbo": 31,
+      "bytedance-seed/seed-2.0-lite": 31,
+      "bytedance-seed/seed-2.0-mini": 31,
+      "cohere/command-a-plus": 31,
+      "deepseek/deepseek-chat-v3.1": 31,
+      "deepseek/deepseek-r1-0528": 38,
+      "deepseek/deepseek-v3.1-terminus": 31,
+      "deepseek/deepseek-v3.2": 31,
+      "deepseek/deepseek-v3.2-exp": 31,
+      "deepseek/deepseek-v4-flash": 40,
+      "deepseek/deepseek-v4-flash-0731": 33,
+      "deepseek/deepseek-v4-flash-0731:batch": 33,
+      "deepseek/deepseek-v4-flash-vision-exp": 33,
+      "deepseek/deepseek-v4-pro": 40,
+      "deepseek/deepseek-v4-pro-0813": 33,
+      "deepseek/deepseek-v4.1-flash": 33,
+      "deepseek/deepseek-v4.1-flash-1017": 33,
+      "deepseek/deepseek-v4.1-flash-1017:batch": 33,
+      "deepseek/deepseek-v4.1-flash-1017:tee": 33,
+      "deepseek/deepseek-v4.1-flash:batch": 33,
+      "elorian/glimpse": 31,
+      "fireworks/ember-1": 33,
+      "google/gemini-2.5-flash-lite": 31,
+      "google/gemini-2.5-pro-preview": 38,
+      "google/gemini-3-flash-preview": 31,
+      "google/gemini-3-flash-preview:batch": 31,
+      "google/gemini-3-pro-image": 38,
+      "google/gemini-3.1-flash-lite": 31,
+      "google/gemini-3.1-flash-lite-preview": 31,
+      "google/gemini-3.1-flash-lite:batch": 31,
+      "google/gemini-3.1-pro-preview": 34,
+      "google/gemini-3.1-pro-preview-customtools": 34,
+      "google/gemini-3.1-pro-preview:batch": 34,
+      "google/gemini-3.5-flash": 38,
+      "google/gemini-3.5-flash-lite": 38,
+      "google/gemini-3.5-flash-lite:batch": 38,
+      "google/gemini-3.5-flash:batch": 38,
+      "google/gemini-3.6-flash": 38,
+      "google/gemini-3.6-flash:batch": 38,
+      "google/gemini-3.7-flash": 34,
+      "google/gemini-3.7-flash:batch": 34,
+      "google/gemini-3.8-flash": 34,
+      "google/gemini-3.8-flash:batch": 34,
+      "google/gemini-4-argon": 34,
+      "google/gemini-4-argon:batch": 34,
+      "google/gemini-4-carbon": 34,
+      "google/gemini-4-carbon:batch": 34,
+      "google/gemini-4-hydrogen": 35,
+      "google/gemini-4-hydrogen:batch": 35,
+      "google/gemini-4-neon": 35,
+      "google/gemini-4-neon:batch": 35,
+      "google/gemini-nano-banana-2.1": 41,
+      "google/gemini-nano-banana-2.1:batch": 41,
+      "google/gemini-nano-banana-3": 41,
+      "google/gemma-4-26b-a4b-it": 31,
+      "google/gemma-4-26b-a4b-it:tee": 31,
+      "google/gemma-4-31b-it": 31,
+      "google/gemma-4-31b-it:tee": 31,
+      "ibm-granite/granite-4.2-8b": 42,
+      "inclusionai/ling-3.0-flash": 31,
+      "inclusionai/ling-3.0-flash-vl": 31,
+      "inclusionai/ling-3.1-flash": 31,
+      "inclusionai/ling-3.2-air": 31,
+      "inclusionai/ling-3.2-flash": 31,
+      "inclusionai/lingsante-3.1-air-vl": 31,
+      "kt/midm-k-3.0-pro": 31,
+      "liquid/lfm-2.5-24b-a2b": 38,
+      "liquid/lfm-3-1.7b": 38,
+      "meta/muse-ember": 43,
+      "meta/muse-glimmer-30b": 35,
+      "meta/muse-glimmer-30b:batch": 35,
+      "meta/muse-spark-1.1": 44,
+      "meta/muse-spark-1.2": 44,
+      "meta/muse-spark-1.2-contributor": 44,
+      "meta/muse-spark-1.3": 43,
+      "meta/muse-spark-1.3-contributor": 43,
+      "meta/muse-spark-open": 35,
+      "meta/muse-wonder": 43,
+      "minimax/minimax-m2.5": 38,
+      "minimax/minimax-m2.7": 38,
+      "minimax/minimax-m3": 31,
+      "minimax/minimax-m3:batch": 31,
+      "minimax/minimax-m3.1-flash": 29,
+      "minimax/minimax-m4": 29,
+      "mistralai/mistral-large-4-0": 45,
+      "mistralai/mistral-medium-3-5": 45,
+      "mistralai/mistral-medium-3-5:batch": 45,
+      "mistralai/mistral-small-2603": 45,
+      "mistralai/mistral-small-2603:batch": 45,
+      "moonshotai/kimi-k2.5": 31,
+      "moonshotai/kimi-k2.6": 31,
+      "moonshotai/kimi-k2.7-code": 38,
+      "moonshotai/kimi-k3": 33,
+      "moonshotai/kimi-k3:batch": 33,
+      "moonshotai/kimi-k3.1-pro": 33,
+      "moonshotai/kimi-k3.1-pro:batch": 33,
+      "motif-technologies/motif-3": 31,
+      "nvidia/nemotron-3-nano-30b-a3b": 31,
+      "nvidia/nemotron-3-super-120b-a12b": 46,
+      "nvidia/nemotron-3-ultra-550b-a55b": 47,
+      "nvidia/nemotron-3.5-lightning": 31,
+      "nvidia/nemotron-3.5-super-vl": 31,
+      "openai/gpt-5": 38,
+      "openai/gpt-5-mini": 38,
+      "openai/gpt-5-nano": 38,
+      "openai/gpt-5.1": 39,
+      "openai/gpt-5.1-codex": 34,
+      "openai/gpt-5.1-codex-max": 35,
+      "openai/gpt-5.1-codex-mini": 34,
+      "openai/gpt-5.1:batch": 39,
+      "openai/gpt-5.2": 36,
+      "openai/gpt-5.2-codex": 35,
+      "openai/gpt-5.2-pro": 48,
+      "openai/gpt-5.2-pro:batch": 48,
+      "openai/gpt-5.2:batch": 36,
+      "openai/gpt-5.3-codex": 36,
+      "openai/gpt-5.4": 36,
+      "openai/gpt-5.4-mini": 36,
+      "openai/gpt-5.4-mini:batch": 36,
+      "openai/gpt-5.4-nano": 36,
+      "openai/gpt-5.4-nano:batch": 36,
+      "openai/gpt-5.4-pro": 48,
+      "openai/gpt-5.4-pro:batch": 48,
+      "openai/gpt-5.4:batch": 36,
+      "openai/gpt-5.5": 36,
+      "openai/gpt-5.5-pro": 48,
+      "openai/gpt-5.5-pro:batch": 48,
+      "openai/gpt-5.5:batch": 36,
+      "openai/gpt-5.6-cyber": 30,
+      "openai/gpt-5.6-luna": 30,
+      "openai/gpt-5.6-luna-pro": 30,
+      "openai/gpt-5.6-luna-pro:batch": 30,
+      "openai/gpt-5.6-luna:batch": 30,
+      "openai/gpt-5.6-sol": 30,
+      "openai/gpt-5.6-sol-pro": 30,
+      "openai/gpt-5.6-sol-pro:batch": 30,
+      "openai/gpt-5.6-sol:batch": 30,
+      "openai/gpt-5.6-terra": 30,
+      "openai/gpt-5.6-terra-pro": 30,
+      "openai/gpt-5.6-terra-pro:batch": 30,
+      "openai/gpt-5.6-terra:batch": 30,
+      "openai/gpt-6-astra": 29,
+      "openai/gpt-6-astra-pro": 29,
+      "openai/gpt-6-astra-pro:batch": 29,
+      "openai/gpt-6-astra:batch": 29,
+      "openai/gpt-6-luna": 30,
+      "openai/gpt-6-luna-pro": 30,
+      "openai/gpt-6-luna-pro:batch": 30,
+      "openai/gpt-6-luna:batch": 30,
+      "openai/gpt-6-sol": 30,
+      "openai/gpt-6-sol-pro": 30,
+      "openai/gpt-6-sol-pro:batch": 30,
+      "openai/gpt-6-sol:batch": 30,
+      "openai/gpt-6.1-sol": 29,
+      "openai/gpt-6.1-sol-pro": 29,
+      "openai/gpt-6.1-sol-pro:batch": 29,
+      "openai/gpt-6.1-sol:batch": 29,
+      "openai/gpt-6.1-terra": 30,
+      "openai/gpt-6.1-terra-pro": 29,
+      "openai/gpt-6.1-terra-pro:batch": 29,
+      "openai/gpt-6.1-terra:batch": 30,
+      "openai/gpt-6.2-astra": 29,
+      "openai/gpt-6.2-astra-pro": 29,
+      "openai/gpt-6.2-astra-pro:batch": 29,
+      "openai/gpt-6.2-astra:batch": 29,
+      "openai/gpt-6.2-sol": 29,
+      "openai/gpt-6.2-sol-pro": 29,
+      "openai/gpt-6.2-sol-pro:batch": 29,
+      "openai/gpt-6.2-sol:batch": 29,
+      "openai/gpt-6.3-astra": 29,
+      "openai/gpt-6.3-astra:batch": 29,
+      "openai/gpt-oss-120b": 34,
+      "openai/gpt-oss-120b:batch": 34,
+      "openai/gpt-oss-20b": 34,
+      "openai/gpt-oss-20b:batch": 34,
+      "openai/gpt-oss-safeguard-20b": 38,
+      "openrouter/auto": 31,
+      "openrouter/auto-beta": 31,
+      "openrouter/auto-code": 31,
+      "openrouter/free": 31,
+      "openrouter/fusion": 31,
+      "openrouter/pareto-code": 31,
+      "particle-ai/particle-1": 49,
+      "perceptron/perceptron-mk1.5": 31,
+      "prism-ml/ternary-bonsai-2-27b": 50,
+      "prism-ml/ternary-bonsai-2-9b": 31,
+      "qwen/qwen3-14b": 31,
+      "qwen/qwen3-30b-a3b": 31,
+      "qwen/qwen3-32b": 31,
+      "qwen/qwen3.5-122b-a10b": 31,
+      "qwen/qwen3.5-27b": 31,
+      "qwen/qwen3.5-27b:tee": 31,
+      "qwen/qwen3.5-35b-a3b": 31,
+      "qwen/qwen3.5-397b-a17b": 31,
+      "qwen/qwen3.5-9b": 31,
+      "qwen/qwen3.5-flash-02-23": 31,
+      "qwen/qwen3.5-plus-02-15": 31,
+      "qwen/qwen3.5-plus-20260420": 31,
+      "qwen/qwen3.6-27b": 31,
+      "qwen/qwen3.6-27b:tee": 31,
+      "qwen/qwen3.6-35b-a3b": 31,
+      "qwen/qwen3.6-flash": 31,
+      "qwen/qwen3.6-plus": 31,
+      "qwen/qwen3.7-flash": 31,
+      "qwen/qwen3.7-max": 31,
+      "qwen/qwen3.7-plus": 31,
+      "qwen/qwen3.7-plus:batch": 31,
+      "qwen/qwen3.8-2.4t-a95b": 51,
+      "qwen/qwen3.8-27b": 52,
+      "qwen/qwen3.8-27b:batch": 52,
+      "qwen/qwen3.8-27b:tee": 52,
+      "qwen/qwen3.8-flash": 31,
+      "qwen/qwen3.8-max-0902": 44,
+      "qwen/qwen3.8-max-0902:batch": 44,
+      "qwen/qwen3.8-max-prime": 44,
+      "qwen/qwen3.8-omni-flash": 31,
+      "qwen/qwen4-35b-a3b": 53,
+      "qwen/qwen4-35b-a3b:tee": 53,
+      "qwen/qwen4-max": 53,
+      "radixark/daisyrose-27b": 52,
+      "reflection/beam-1.0-501b-a23b": 29,
+      "sakana/fugu-max": 54,
+      "sakana/fugu-ultra": 54,
+      "sakana/fugu-ultra-v2": 54,
+      "sakana/sakana-namazu": 45,
+      "stepfun/step-3.7-flash": 34,
+      "stepfun/step-5": 29,
+      "tencent/hy4": 42,
+      "tencent/hy4-flash": 31,
+      "thinkingmachines/inkling": 55,
+      "thinkingmachines/inkling-2-mini": 55,
+      "thinkingmachines/inkling-2-mini:tee": 55,
+      "thinkingmachines/inkling-2-small": 56,
+      "thinkingmachines/inkling-small": 55,
+      "thinkingmachines/inkling-small:batch": 55,
+      "typesafe/jev-router": 31,
+      "upstage/solar-mini-4-5": 49,
+      "upstage/solar-pro-4-contributor": 49,
+      "upstage/solar-pro4": 49,
+      "x-ai/grok-4.20": 31,
+      "x-ai/grok-4.3": 39,
+      "x-ai/grok-4.3:batch": 39,
+      "x-ai/grok-4.5": 34,
+      "x-ai/grok-4.6": 35,
+      "x-ai/grok-4.6:batch": 35,
+      "x-ai/grok-4.7": 35,
+      "x-ai/grok-4.7:batch": 35,
+      "xiaomi/mimo-v2.6-flash": 31,
+      "xiaomi/mimo-v2.6-flash-mopd": 31,
+      "xiaomi/mimo-v2.6-pro": 31,
+      "xiaomi/mimo-v2.6-pro-ultraspeed": 31,
+      "z-ai/glm-4.5": 31,
+      "z-ai/glm-4.5-air": 31,
+      "z-ai/glm-4.5v": 31,
+      "z-ai/glm-4.6": 31,
+      "z-ai/glm-4.6v": 31,
+      "z-ai/glm-4.7": 31,
+      "z-ai/glm-4.7-flash": 31,
+      "z-ai/glm-5": 31,
+      "z-ai/glm-5-turbo": 31,
+      "z-ai/glm-5.1": 31,
+      "z-ai/glm-5.1:tee": 31,
+      "z-ai/glm-5.2": 40,
+      "z-ai/glm-5.3": 37,
+      "z-ai/glm-5.3-flash": 37,
+      "z-ai/glm-5.3-flash:batch": 37,
+      "z-ai/glm-5.3-flash:tee": 37,
+      "z-ai/glm-5.3-flashx": 37,
+      "z-ai/glm-5.3-flashx-legal": 37,
+      "z-ai/glm-5.3-prime": 37,
+      "z-ai/glm-5.3:batch": 37,
+      "z-ai/glm-5.4": 37,
+      "z-ai/glm-5v-turbo": 31
+    },
+    "xai": {
+      "grok-4.3": 6,
+      "grok-4.5": 57,
+      "grok-4.6": 57,
+      "grok-4.7": 57
+    },
+    "moonshotai-cn": {
+      "kimi-k2.6": 58,
+      "kimi-k2.7-code": 59,
+      "kimi-k2.7-code-highspeed": 59,
+      "kimi-k3": 60,
+      "kimi-k3.1-pro": 60,
+      "kimi-k3.1-pro-highspeed": 60
+    },
+    "moonshotai": {
+      "kimi-k2.6": 58,
+      "kimi-k2.7-code": 59,
+      "kimi-k2.7-code-highspeed": 59,
+      "kimi-k3": 60,
+      "kimi-k3.1-pro": 60,
+      "kimi-k3.1-pro-highspeed": 60
+    },
+    "kimi-coding": {
+      "k3": 60,
+      "k3-256k": 60,
+      "k3.1-pro": 60,
+      "k3.1-pro-highspeed": 60,
+      "kimi-for-coding": 60,
+      "kimi-for-coding-highspeed": 59
+    },
+    "minimax-cn": {
+      "MiniMax-M2.7": 13,
+      "MiniMax-M2.7-highspeed": 13,
+      "MiniMax-M3": 13,
+      "MiniMax-M3.1-Flash": 61,
+      "MiniMax-M4": 61
+    },
+    "minimax": {
+      "MiniMax-M2.7": 13,
+      "MiniMax-M2.7-highspeed": 13,
+      "MiniMax-M3": 13,
+      "MiniMax-M3.1-Flash": 61,
+      "MiniMax-M4": 61
+    },
+    "zai-coding-cn": {
+      "glm-5.3": 62,
+      "glm-5.3-flash": 62,
+      "glm-5.4": 62
+    },
+    "zai": {
+      "glm-4.7": 63,
+      "glm-5-turbo": 63,
+      "glm-5.2": 64,
+      "glm-5.2-highspeed": 64,
+      "glm-5.3": 62,
+      "glm-5.3-flash": 62,
+      "glm-5.3-highspeed": 62,
+      "glm-5.4": 62
+    },
+    "qwen-token-plan-individual-cn": {
+      "deepseek-v4-flash-0731": 65,
+      "deepseek-v4-pro": 66,
+      "deepseek-v4-pro-0813": 65,
+      "deepseek-v4.1-flash": 65,
+      "deepseek-v4.1-flash-1017": 65,
+      "glm-5.2": 67,
+      "glm-5.3": 68,
+      "qwen3.6-flash": 69,
+      "qwen3.7-max": 69,
+      "qwen3.7-plus": 69,
+      "qwen3.8-flash": 70,
+      "qwen3.8-max": 70,
+      "qwen4-max": 71
+    },
+    "qwen-token-plan-cn": {
+      "deepseek-v4-flash-0731": 65,
+      "deepseek-v4-pro": 66,
+      "deepseek-v4-pro-0813": 65,
+      "deepseek-v4.1-flash": 65,
+      "deepseek-v4.1-flash-1017": 65,
+      "glm-5.1": 66,
+      "glm-5.2": 67,
+      "glm-5.3": 68,
+      "glm-5.4": 68,
+      "kimi-k2.6": 69,
+      "kimi-k2.7-code": 69,
+      "kimi-k3.1-pro": 72,
+      "qwen3.6-flash": 69,
+      "qwen3.6-plus": 69,
+      "qwen3.7-max": 69,
+      "qwen3.7-plus": 69,
+      "qwen3.8-flash": 70,
+      "qwen3.8-max": 70,
+      "qwen4-max": 71
+    },
+    "qwen-token-plan-individual": {
+      "deepseek-v4-flash-0731": 65,
+      "deepseek-v4-pro": 66,
+      "deepseek-v4-pro-0813": 65,
+      "deepseek-v4.1-flash": 65,
+      "deepseek-v4.1-flash-1017": 65,
+      "glm-5.2": 67,
+      "glm-5.3": 68,
+      "qwen3.6-flash": 69,
+      "qwen3.7-max": 69,
+      "qwen3.7-plus": 69,
+      "qwen3.8-flash": 70,
+      "qwen3.8-max": 70,
+      "qwen4-max": 71
+    },
+    "qwen-token-plan": {
+      "deepseek-v4-flash-0731": 65,
+      "deepseek-v4-pro": 66,
+      "deepseek-v4-pro-0813": 65,
+      "deepseek-v4.1-flash": 65,
+      "deepseek-v4.1-flash-1017": 65,
+      "glm-5.1": 66,
+      "glm-5.2": 67,
+      "glm-5.3": 68,
+      "glm-5.4": 68,
+      "kimi-k2.6": 69,
+      "kimi-k2.7-code": 69,
+      "kimi-k3.1-pro": 72,
+      "qwen3.6-flash": 69,
+      "qwen3.6-plus": 69,
+      "qwen3.7-max": 69,
+      "qwen3.7-plus": 69,
+      "qwen3.8-flash": 70,
+      "qwen3.8-max": 70,
+      "qwen4-max": 71
+    },
+    "xiaomi": {
+      "mimo-v2.6-flash": 73,
+      "mimo-v2.6-pro": 73,
+      "mimo-v2.6-pro-ultraspeed": 73
+    },
+    "xiaomi-token-plan-cn": {
+      "mimo-v2.6-flash": 73,
+      "mimo-v2.6-pro": 73,
+      "mimo-v2.6-pro-ultraspeed": 73
+    },
+    "xiaomi-token-plan-sgp": {
+      "mimo-v2.6-flash": 73,
+      "mimo-v2.6-pro": 73,
+      "mimo-v2.6-pro-ultraspeed": 73
+    },
+    "xiaomi-token-plan-ams": {
+      "mimo-v2.6-flash": 73,
+      "mimo-v2.6-pro": 73,
+      "mimo-v2.6-pro-ultraspeed": 73
+    },
+    "ant-ling": {
+      "Ling-3.0-flash": 73,
+      "Ling-3.0-flash-VL": 73,
+      "Ling-3.0-tiny": 73,
+      "Ling-3.1-flash": 73,
+      "Ling-3.2-flash": 73
+    },
+    "amazon-bedrock": {
+      "amazon.nova-2-lite-v1:0": 74,
+      "anthropic.claude-fable-5": 75,
+      "anthropic.claude-fable-5-1": 75,
+      "anthropic.claude-fable-5-2": 75,
+      "anthropic.claude-haiku-4-5-20251001-v1:0": 74,
+      "anthropic.claude-haiku-5-5": 76,
+      "anthropic.claude-opus-4-1-20250805-v1:0": 74,
+      "anthropic.claude-opus-4-5-20251101-v1:0": 74,
+      "anthropic.claude-opus-4-6-v1": 77,
+      "anthropic.claude-opus-4-7": 76,
+      "anthropic.claude-opus-4-8": 76,
+      "anthropic.claude-opus-5-5": 75,
+      "anthropic.claude-sonnet-4-5-20250929-v1:0": 74,
+      "anthropic.claude-sonnet-4-6": 77,
+      "anthropic.claude-sonnet-5": 76,
+      "anthropic.claude-sonnet-5-5": 75,
+      "au.anthropic.claude-haiku-4-5-20251001-v1:0": 74,
+      "au.anthropic.claude-haiku-5-5": 76,
+      "au.anthropic.claude-opus-4-6-v1": 77,
+      "au.anthropic.claude-opus-4-7": 76,
+      "au.anthropic.claude-opus-4-8": 76,
+      "au.anthropic.claude-opus-5": 76,
+      "au.anthropic.claude-opus-5-5": 75,
+      "au.anthropic.claude-sonnet-4-5-20250929-v1:0": 74,
+      "au.anthropic.claude-sonnet-4-6": 77,
+      "au.anthropic.claude-sonnet-5": 76,
+      "au.anthropic.claude-sonnet-5-5": 75,
+      "ca.anthropic.claude-haiku-5-5": 76,
+      "ca.anthropic.claude-sonnet-5-5": 75,
+      "deepseek.v3-v1:0": 74,
+      "deepseek.v3.2": 74,
+      "eu.amazon.nova-2-lite-v1:0": 74,
+      "eu.anthropic.claude-haiku-4-5-20251001-v1:0": 74,
+      "eu.anthropic.claude-haiku-5-5": 76,
+      "eu.anthropic.claude-opus-4-5-20251101-v1:0": 74,
+      "eu.anthropic.claude-opus-4-6-v1": 77,
+      "eu.anthropic.claude-opus-4-7": 76,
+      "eu.anthropic.claude-opus-4-8": 76,
+      "eu.anthropic.claude-opus-5": 76,
+      "eu.anthropic.claude-opus-5-5": 75,
+      "eu.anthropic.claude-sonnet-4-5-20250929-v1:0": 74,
+      "eu.anthropic.claude-sonnet-4-6": 77,
+      "eu.anthropic.claude-sonnet-5": 76,
+      "eu.anthropic.claude-sonnet-5-5": 75,
+      "global.amazon.ergo-1.0": 74,
+      "global.amazon.nova-2-lite-v1:0": 74,
+      "global.anthropic.claude-fable-5": 75,
+      "global.anthropic.claude-fable-5-1": 75,
+      "global.anthropic.claude-fable-5-2": 75,
+      "global.anthropic.claude-haiku-4-5-20251001-v1:0": 74,
+      "global.anthropic.claude-haiku-5-5": 76,
+      "global.anthropic.claude-opus-4-5-20251101-v1:0": 74,
+      "global.anthropic.claude-opus-4-6-v1": 77,
+      "global.anthropic.claude-opus-4-7": 76,
+      "global.anthropic.claude-opus-4-8": 76,
+      "global.anthropic.claude-opus-5": 76,
+      "global.anthropic.claude-opus-5-5": 75,
+      "global.anthropic.claude-sonnet-4-5-20250929-v1:0": 74,
+      "global.anthropic.claude-sonnet-4-6": 77,
+      "global.anthropic.claude-sonnet-5": 76,
+      "global.anthropic.claude-sonnet-5-5": 75,
+      "global.moonshotai.kimi-k3": 74,
+      "global.moonshotai.kimi-k3.1": 78,
+      "global.openai.gpt-5.6-luna": 79,
+      "global.openai.gpt-5.6-sol": 79,
+      "global.openai.gpt-5.6-terra": 79,
+      "global.openai.gpt-6-astra": 79,
+      "global.openai.gpt-6-luna": 79,
+      "global.openai.gpt-6-sol": 79,
+      "global.openai.gpt-6.1-sol": 79,
+      "global.openai.gpt-6.1-terra": 79,
+      "global.openai.gpt-6.2-astra": 79,
+      "global.openai.gpt-6.2-sol": 79,
+      "global.xai.grok-4.6": 74,
+      "global.xai.grok-4.7": 74,
+      "global.zai.glm-5.3": 80,
+      "global.zai.glm-5.4": 74,
+      "google.gemma-4-26b-a4b": 74,
+      "google.gemma-4-31b": 74,
+      "google.gemma-4-e2b": 74,
+      "in.anthropic.claude-haiku-4-5-20251001-v1:0": 74,
+      "in.anthropic.claude-opus-5": 76,
+      "in.anthropic.claude-sonnet-5": 76,
+      "in.moonshotai.kimi-k3": 74,
+      "in.moonshotai.kimi-k3.1": 78,
+      "in.openai.gpt-5.6-luna": 79,
+      "in.openai.gpt-5.6-terra": 79,
+      "jp.amazon.nova-2-lite-v1:0": 74,
+      "jp.anthropic.claude-haiku-4-5-20251001-v1:0": 74,
+      "jp.anthropic.claude-haiku-5-5": 76,
+      "jp.anthropic.claude-opus-4-7": 76,
+      "jp.anthropic.claude-opus-4-8": 76,
+      "jp.anthropic.claude-opus-5-5": 75,
+      "jp.anthropic.claude-sonnet-4-5-20250929-v1:0": 74,
+      "jp.anthropic.claude-sonnet-4-6": 77,
+      "jp.anthropic.claude-sonnet-5-5": 75,
+      "minimax.minimax-m2": 74,
+      "minimax.minimax-m2.1": 74,
+      "minimax.minimax-m2.5": 74,
+      "mistral.magistral-small-2509": 74,
+      "moonshot.kimi-k2-thinking": 74,
+      "moonshotai.kimi-k2.5": 74,
+      "nvidia.nemotron-nano-3-30b": 74,
+      "nvidia.nemotron-super-3-120b": 74,
+      "openai.gpt-5.4": 79,
+      "openai.gpt-5.5": 79,
+      "openai.gpt-5.6-luna": 79,
+      "openai.gpt-5.6-sol": 79,
+      "openai.gpt-5.6-terra": 79,
+      "openai.gpt-6-astra": 79,
+      "openai.gpt-6-luna": 79,
+      "openai.gpt-6-sol": 79,
+      "openai.gpt-6.1-sol": 79,
+      "openai.gpt-6.1-terra": 79,
+      "openai.gpt-6.2-astra": 79,
+      "openai.gpt-6.2-sol": 79,
+      "openai.gpt-oss-120b": 74,
+      "openai.gpt-oss-120b-1:0": 74,
+      "openai.gpt-oss-20b": 74,
+      "openai.gpt-oss-20b-1:0": 74,
+      "openai.gpt-oss-safeguard-120b": 74,
+      "openai.gpt-oss-safeguard-20b": 74,
+      "qwen.qwen3-32b-v1:0": 74,
+      "us-gov.openai.gpt-oss-120b-1:0": 74,
+      "us-gov.openai.gpt-oss-20b-1:0": 74,
+      "us.amazon.ergo-1.0": 74,
+      "us.amazon.nova-2-lite-v1:0": 74,
+      "us.anthropic.claude-fable-5": 75,
+      "us.anthropic.claude-fable-5-1": 75,
+      "us.anthropic.claude-fable-5-2": 75,
+      "us.anthropic.claude-haiku-4-5-20251001-v1:0": 74,
+      "us.anthropic.claude-haiku-5-5": 76,
+      "us.anthropic.claude-opus-4-1-20250805-v1:0": 74,
+      "us.anthropic.claude-opus-4-5-20251101-v1:0": 74,
+      "us.anthropic.claude-opus-4-6-v1": 77,
+      "us.anthropic.claude-opus-4-7": 76,
+      "us.anthropic.claude-opus-4-8": 76,
+      "us.anthropic.claude-opus-5": 76,
+      "us.anthropic.claude-opus-5-5": 75,
+      "us.anthropic.claude-sonnet-4-5-20250929-v1:0": 74,
+      "us.anthropic.claude-sonnet-4-6": 77,
+      "us.anthropic.claude-sonnet-5": 76,
+      "us.anthropic.claude-sonnet-5-5": 75,
+      "us.moonshotai.kimi-k3": 74,
+      "us.moonshotai.kimi-k3.1": 78,
+      "us.openai.gpt-5.4": 79,
+      "us.openai.gpt-5.5": 79,
+      "us.openai.gpt-5.6-luna": 79,
+      "us.openai.gpt-5.6-sol": 79,
+      "us.openai.gpt-5.6-terra": 79,
+      "us.openai.gpt-6-astra": 79,
+      "us.openai.gpt-6-luna": 79,
+      "us.openai.gpt-6-sol": 79,
+      "us.openai.gpt-6.1-sol": 79,
+      "us.openai.gpt-6.1-terra": 79,
+      "us.openai.gpt-6.2-astra": 79,
+      "us.openai.gpt-6.2-sol": 79,
+      "us.writer.palmyra-x4-v1:0": 74,
+      "us.writer.palmyra-x5-v1:0": 74,
+      "us.xai.grok-4.6": 74,
+      "us.xai.grok-4.7": 74,
+      "us.zai.glm-5.3": 80,
+      "us.zai.glm-5.4": 74,
+      "writer.palmyra-x4-v1:0": 74,
+      "writer.palmyra-x5-v1:0": 74,
+      "xai.grok-4.3": 74,
+      "xai.grok-4.6": 74,
+      "zai.glm-4.7": 74,
+      "zai.glm-4.7-flash": 74,
+      "zai.glm-5": 74
+    },
+    "azure": {
+      "chat-latest": 2,
+      "gpt-5": 3,
+      "gpt-5-mini": 3,
+      "gpt-5-nano": 3,
+      "gpt-5-pro": 3,
+      "gpt-5.1": 3,
+      "gpt-5.2": 81,
+      "gpt-5.2-pro": 81,
+      "gpt-5.3-codex": 81,
+      "gpt-5.4": 81,
+      "gpt-5.4-mini": 81,
+      "gpt-5.4-nano": 81,
+      "gpt-5.4-pro": 81,
+      "gpt-5.5": 81,
+      "gpt-5.5-pro": 7,
+      "gpt-5.6-cyber": 82,
+      "gpt-5.6-luna": 82,
+      "gpt-5.6-sol": 82,
+      "gpt-5.6-terra": 82,
+      "gpt-6-astra": 8,
+      "gpt-6-astra-healthcare": 83,
+      "gpt-6-cyber": 83,
+      "gpt-6-luna": 9,
+      "gpt-6-sol": 9,
+      "gpt-6.1-sol": 8,
+      "gpt-6.1-sol-healthcare": 83,
+      "gpt-6.1-terra": 9,
+      "gpt-6.2-astra": 8,
+      "gpt-6.2-astra-healthcare": 83,
+      "gpt-6.2-sol": 8,
+      "gpt-6.2-sol-healthcare": 83,
+      "gpt-6.3-astra": 8,
+      "gpt-daybreak-blue-latest": 2,
+      "gpt-daybreak-red-latest": 2,
+      "o3": 2,
+      "o3-pro": 2
+    },
+    "azure:chat": {
+      "deepseek-v4-pro": 84
+    },
+    "baseten": {
+      "deepseek-ai/DeepSeek-V4-Pro-0813": 85,
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017": 85,
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017-Fast": 85,
+      "meta-models/muse-spark-open": 86,
+      "moonshotai/Kimi-K3": 85,
+      "moonshotai/Kimi-K3.1-Pro": 87,
+      "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B": 88,
+      "openai/gpt-oss-120b": 89,
+      "reflection/Beam-1.0": 75,
+      "zai-org/GLM-5.2": 90,
+      "zai-org/GLM-5.3": 60,
+      "zai-org/GLM-5.3-Fast": 60,
+      "zai-org/GLM-5.3-Flash": 60,
+      "zai-org/GLM-5.4": 60
+    },
+    "cerebras": {
+      "gpt-oss-120b": 91,
+      "qwen-3.8-27b": 92
+    },
+    "cloudflare-ai-gateway": {
+      "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017": 93,
+      "workers-ai/@cf/google/gemma-4-26b-a4b-it": 94,
+      "workers-ai/@cf/openai/gpt-oss-120b": 94,
+      "workers-ai/@cf/openai/gpt-oss-20b": 94,
+      "workers-ai/@cf/qwen/qwen3.8-27b": 94,
+      "workers-ai/@cf/thinkingmachines/inkling-2-small": 94,
+      "workers-ai/@cf/zai-org/glm-4.7-flash": 94,
+      "workers-ai/@cf/zai-org/glm-5.3": 94
+    },
+    "cloudflare-ai-gateway:anthropic": {
+      "claude-fable-5": 11,
+      "claude-fable-5-1": 11,
+      "claude-fable-5-2": 11,
+      "claude-haiku-4-5": 13,
+      "claude-haiku-5-5": 16,
+      "claude-opus-4-5": 13,
+      "claude-opus-4-6": 15,
+      "claude-opus-4-7": 16,
+      "claude-opus-4-8": 16,
+      "claude-opus-5": 16,
+      "claude-opus-5-5": 11,
+      "claude-sonnet-4-5": 13,
+      "claude-sonnet-4-6": 15,
+      "claude-sonnet-5": 16,
+      "claude-sonnet-5-5": 11
+    },
+    "cloudflare-ai-gateway:responses": {
+      "gpt-5": 3,
+      "gpt-5-mini": 3,
+      "gpt-5-nano": 3,
+      "gpt-5.1": 10,
+      "gpt-5.4": 57,
+      "gpt-5.4-mini": 57,
+      "gpt-5.4-nano": 57,
+      "gpt-5.4-pro": 7,
+      "gpt-5.5": 57,
+      "gpt-5.5-pro": 7,
+      "gpt-5.6-luna": 8,
+      "gpt-5.6-sol": 8,
+      "gpt-5.6-terra": 8,
+      "gpt-6-astra": 8,
+      "gpt-6-luna": 9,
+      "gpt-6-sol": 9,
+      "gpt-6.1-sol": 8,
+      "gpt-6.1-terra": 9,
+      "gpt-6.2-astra": 8,
+      "gpt-6.2-sol": 8,
+      "o3": 10,
+      "o3-mini": 10,
+      "o4-mini": 10
+    },
+    "cloudflare-workers-ai": {
+      "@cf/deepseek-ai/deepseek-v4.1-flash-1017": 1,
+      "@cf/google/gemma-4-26b-a4b-it": 74,
+      "@cf/openai/gpt-oss-120b": 91,
+      "@cf/openai/gpt-oss-20b": 91,
+      "@cf/qwen/qwen3.8-27b": 95,
+      "@cf/thinkingmachines/inkling-2-small": 96,
+      "@cf/zai-org/glm-4.7-flash": 74,
+      "@cf/zai-org/glm-5.3": 60
+    },
+    "fireworks": {
+      "accounts/fireworks/models/glm-5p3": 60,
+      "accounts/fireworks/models/glm-5p3-flash": 60,
+      "accounts/fireworks/models/kimi-k3": 60,
+      "accounts/fireworks/models/kimi-k3p1-pro": 60,
+      "accounts/fireworks/routers/glm-5p3-fast": 60,
+      "accounts/fireworks/routers/glm-5p3-flash-flex": 60,
+      "accounts/fireworks/routers/glm-5p3-flash-flex-spot": 60,
+      "accounts/fireworks/routers/glm-5p3-flash-spot": 60,
+      "accounts/fireworks/routers/glm-5p3-flash-us": 60,
+      "accounts/fireworks/routers/glm-5p3-flash-us-spot": 60,
+      "accounts/fireworks/routers/glm-5p3-flex": 60,
+      "accounts/fireworks/routers/glm-5p3-flex-spot": 60,
+      "accounts/fireworks/routers/glm-5p3-spot": 60,
+      "accounts/fireworks/routers/glm-5p3-us": 60,
+      "accounts/fireworks/routers/glm-5p3-us-spot": 60,
+      "accounts/fireworks/routers/glm-fast-latest": 60,
+      "accounts/fireworks/routers/glm-flash-latest": 60,
+      "accounts/fireworks/routers/glm-latest": 60,
+      "accounts/fireworks/routers/kimi-k3-fast": 60,
+      "accounts/fireworks/routers/kimi-k3-spot": 60,
+      "accounts/fireworks/routers/kimi-k3-us": 60,
+      "accounts/fireworks/routers/kimi-k3-us-spot": 60,
+      "accounts/fireworks/routers/kimi-k3p1-pro-spot": 60,
+      "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast": 60,
+      "accounts/fireworks/routers/kimi-k3p1-pro-us": 60,
+      "accounts/fireworks/routers/kimi-k3p1-pro-us-spot": 60
+    },
+    "fireworks:anthropic": {
+      "accounts/fireworks/models/deepseek-v4p1-flash": 97,
+      "accounts/fireworks/models/deepseek-v4p1-flash-1017": 97,
+      "accounts/fireworks/models/ember-1": 98,
+      "accounts/fireworks/models/hy4-flash": 99,
+      "accounts/fireworks/models/inkling-2-mini": 100,
+      "accounts/fireworks/models/inkling-2-small": 101,
+      "accounts/fireworks/models/minimax-m3": 102,
+      "accounts/fireworks/models/minimax-m3p1-flash": 61,
+      "accounts/fireworks/models/muse-spark-open": 103,
+      "accounts/fireworks/models/nemotron-3-ultra-nvfp4": 104,
+      "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b": 13,
+      "accounts/fireworks/models/qwen3p8-2p4t-a95b": 105,
+      "accounts/fireworks/models/qwen3p8-max": 105,
+      "accounts/fireworks/models/qwen4-max": 106,
+      "accounts/fireworks/models/ultramarine-1-flash-us": 107,
+      "accounts/fireworks/routers/deepseek-flash-latest": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex-spot": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-spot": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-us": 97,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-us-spot": 97,
+      "accounts/fireworks/routers/ember-1-spot": 98,
+      "accounts/fireworks/routers/hy4-flash-spot": 99,
+      "accounts/fireworks/routers/inkling-2-mini-spot": 100,
+      "accounts/fireworks/routers/kimi-fast-latest": 98,
+      "accounts/fireworks/routers/kimi-latest": 98,
+      "accounts/fireworks/routers/minimax-latest": 102,
+      "accounts/fireworks/routers/muse-spark-open-spot": 103,
+      "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot": 104,
+      "accounts/fireworks/routers/nemotron-lightning-3p5-30b-a3b-spot": 13,
+      "accounts/fireworks/routers/qwen-max-latest": 105,
+      "accounts/fireworks/routers/qwen4-max-spot": 106
+    },
+    "google-vertex": {
+      "gemini-3-flash-preview": 23,
+      "gemini-3.1-flash-lite": 23,
+      "gemini-3.1-pro-preview": 24,
+      "gemini-3.1-pro-preview-customtools": 24,
+      "gemini-3.5-flash": 23,
+      "gemini-3.5-flash-lite": 23,
+      "gemini-3.6-flash": 23,
+      "gemini-3.7-flash": 24,
+      "gemini-3.8-flash": 24,
+      "gemini-4-argon": 24,
+      "gemini-4-carbon": 24,
+      "gemini-4-hydrogen": 25,
+      "gemini-4-neon": 25,
+      "gemini-robotics-er-2-preview": 27
+    },
+    "groq": {
+      "openai/gpt-oss-120b": 91,
+      "openai/gpt-oss-20b": 91,
+      "openai/gpt-oss-safeguard-20b": 91,
+      "qwen/qwen3.8-27b": 92
+    },
+    "huggingface": {
+      "Amazon-FMR/Ergo": 80,
+      "CohereLabs/command-a-plus-05-2026-bf16": 74,
+      "deepseek-ai/DeepSeek-V3.1": 74,
+      "deepseek-ai/DeepSeek-V3.2": 74,
+      "deepseek-ai/DeepSeek-V4-Flash": 108,
+      "deepseek-ai/DeepSeek-V4-Flash-0731": 85,
+      "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp": 85,
+      "deepseek-ai/DeepSeek-V4-Pro": 108,
+      "deepseek-ai/DeepSeek-V4-Pro-0813": 85,
+      "deepseek-ai/DeepSeek-V4.1-Flash": 85,
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017": 85,
+      "google/gemma-4-26B-A4B-it": 74,
+      "google/gemma-4-31B-it": 74,
+      "ibm-granite/granite-4.2-8b": 109,
+      "inclusionAI/Ling-3.0-flash": 74,
+      "inclusionAI/Ling-3.0-flash-VL": 74,
+      "inclusionAI/LingSante-3.1-air-VL": 74,
+      "LiquidAI/LFM2.5-24B-A2B": 74,
+      "LiquidAI/LFM3-1.7B": 74,
+      "meta-models/Muse-Glimmer-30B": 86,
+      "meta-models/Muse-Spark-Open-816B-A42B": 86,
+      "MiniMaxAI/MiniMax-M2.5": 74,
+      "MiniMaxAI/MiniMax-M2.7": 74,
+      "MiniMaxAI/MiniMax-M3": 74,
+      "MiniMaxAI/MiniMax-M3.1-Flash": 80,
+      "mistralai/Mistral-Large-4-1T-A52B": 91,
+      "moonshotai/Kimi-K2.5": 74,
+      "moonshotai/Kimi-K2.6": 74,
+      "moonshotai/Kimi-K2.7-Code": 74,
+      "moonshotai/Kimi-K3": 60,
+      "moonshotai/Kimi-K3.1-Pro": 60,
+      "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16": 74,
+      "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8": 110,
+      "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": 111,
+      "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": 74,
+      "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": 74,
+      "openai/gpt-oss-120b": 91,
+      "openai/gpt-oss-20b": 91,
+      "openai/gpt-oss-safeguard-20b": 91,
+      "Qwen/Qwen3-14B": 74,
+      "Qwen/Qwen3-30B-A3B": 74,
+      "Qwen/Qwen3-32B": 74,
+      "Qwen/Qwen3.5-27B": 74,
+      "Qwen/Qwen3.5-35B-A3B": 74,
+      "Qwen/Qwen3.5-397B-A17B": 92,
+      "Qwen/Qwen3.5-9B": 74,
+      "Qwen/Qwen3.6-27B": 74,
+      "Qwen/Qwen3.6-35B-A3B": 74,
+      "Qwen/Qwen3.8-2.4T-A95B": 95,
+      "Qwen/Qwen3.8-27B": 112,
+      "Qwen/Qwen3.8-Flash-Next": 95,
+      "Qwen/Qwen4-35B-A3B": 113,
+      "RadixArk/DaisyRose-27B": 112,
+      "reflection/Beam-1.0-501B-A23B": 80,
+      "tencent/Hy4": 114,
+      "tencent/Hy4-flash": 114,
+      "thinkingmachines/Inkling": 96,
+      "thinkingmachines/Inkling-2-Mini": 96,
+      "thinkingmachines/Inkling-2-Small": 115,
+      "thinkingmachines/Inkling-Small": 96,
+      "XiaomiMiMo/MiMo-V2.6-Flash-MOPD": 116,
+      "XiaomiMiMo/MiMo-V2.6-Flash-RL": 116,
+      "XiaomiMiMo/MiMo-V2.6-Pro-RL": 116,
+      "zai-org/GLM-4.6": 74,
+      "zai-org/GLM-4.7": 74,
+      "zai-org/GLM-4.7-Flash": 74,
+      "zai-org/GLM-5": 74,
+      "zai-org/GLM-5.2": 108,
+      "zai-org/GLM-5.3": 60,
+      "zai-org/GLM-5.3-Flash": 60
+    },
+    "meta": {
+      "muse-ember-1.0": 82,
+      "muse-ember-1.1": 82,
+      "muse-spark-1.1": 81,
+      "muse-spark-1.2": 81,
+      "muse-spark-1.2-contributor": 81,
+      "muse-spark-1.3": 82,
+      "muse-spark-1.3-contributor": 81,
+      "muse-wonder-1.0": 82
+    },
+    "mistral": {
+      "deepseek-v4-1-flash-1017": 85,
+      "magistral-medium-latest": 114,
+      "mistral-large-4": 91,
+      "mistral-large-latest": 91,
+      "mistral-medium-2604": 114,
+      "mistral-medium-latest": 114,
+      "mistral-small-2603": 114,
+      "mistral-small-latest": 114,
+      "zai-glm-5-3": 60,
+      "zai-glm-5-3-flash": 60,
+      "zai-glm-5-4": 60
+    },
+    "nvidia": {
+      "minimaxai/minimax-m3.1-flash": 94,
+      "mistralai/mistral-large-4-1t-a52b": 94,
+      "moonshotai/kimi-k3.1-pro": 94,
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": 94,
+      "nvidia/nemotron-3-ultra-550b-a55b": 94,
+      "nvidia/nemotron-3.5-bolt-e4b": 94,
+      "nvidia/nemotron-3.5-lightning-30b-a3b": 94,
+      "nvidia/nemotron-3.5-super-vl-120b-a12b": 94,
+      "poolside/laguna-xs-2.1": 94,
+      "stepfun-ai/step-5-preview": 94,
+      "thinkingmachines/inkling-2-mini": 94,
+      "thinkingmachines/inkling-2-small": 94,
+      "z-ai/glm-5.3-flash": 94
+    },
+    "opencode": {
+      "amazon-ergo-1.0": 80,
+      "big-pickle": 74,
+      "deepseek-v4-pro": 117,
+      "deepseek-v4.1-flash": 60,
+      "deepseek-v4.1-flash-free": 60,
+      "deepseek-v4.1-flash-ultra-fast": 60,
+      "flint-v1.1-free": 74,
+      "glm-5.3": 60,
+      "glm-5.3-flash": 60,
+      "hy4-flash-free": 114,
+      "iceman-free": 74,
+      "kimi-k3": 60,
+      "kimi-k3.1-pro": 60,
+      "mimo-v2.6-flash-free": 74,
+      "minimax-m2.5": 74,
+      "minimax-m2.7": 74,
+      "minimax-m3": 74,
+      "mistral-large-4": 114,
+      "nemotron-3.5-lightning-free": 74,
+      "nemotron-3.5-super-vl-free": 118,
+      "qwen3.8-max": 95,
+      "qwen3.8-omni-flash": 112,
+      "seaglass-alpha-free": 75,
+      "tidepool-alpha-free": 75
+    },
+    "opencode:anthropic": {
+      "claude-fable-5": 11,
+      "claude-fable-5-1": 12,
+      "claude-fable-5-2": 12,
+      "claude-haiku-4-5": 13,
+      "claude-haiku-5-5": 17,
+      "claude-opus-4-5": 13,
+      "claude-opus-4-6": 15,
+      "claude-opus-4-7": 16,
+      "claude-opus-4-8": 16,
+      "claude-opus-5": 17,
+      "claude-opus-5-5": 12,
+      "claude-sonnet-4-6": 15,
+      "claude-sonnet-5": 16,
+      "claude-sonnet-5-5": 12,
+      "qwen3.5-plus": 13,
+      "qwen3.6-plus": 13,
+      "qwen3.8-flash": 13
+    },
+    "opencode:google": {
+      "gemini-3.5-flash": 23,
+      "gemini-3.5-flash-lite": 23,
+      "gemini-3.6-flash": 23,
+      "gemini-3.7-flash": 24,
+      "gemini-3.8-flash": 24,
+      "gemini-4-argon": 24,
+      "gemini-4-carbon": 24,
+      "gemini-4-hydrogen": 25,
+      "gemini-4-neon": 25
+    },
+    "opencode:responses": {
+      "gpt-5": 3,
+      "gpt-5-codex": 10,
+      "gpt-5-nano": 3,
+      "gpt-5.1": 10,
+      "gpt-5.1-codex": 10,
+      "gpt-5.1-codex-max": 57,
+      "gpt-5.1-codex-mini": 10,
+      "gpt-5.2": 57,
+      "gpt-5.2-codex": 57,
+      "gpt-5.3-codex": 57,
+      "gpt-5.4": 57,
+      "gpt-5.4-mini": 57,
+      "gpt-5.4-nano": 57,
+      "gpt-5.4-pro": 7,
+      "gpt-5.5": 57,
+      "gpt-5.5-pro": 7,
+      "gpt-5.6-luna": 8,
+      "gpt-5.6-sol": 8,
+      "gpt-5.6-terra": 8,
+      "gpt-6-astra": 8,
+      "gpt-6-luna": 9,
+      "gpt-6-sol": 9,
+      "gpt-6.1-sol": 8,
+      "gpt-6.2-astra": 8,
+      "gpt-6.2-sol": 8,
+      "gpt-6.3-astra": 8,
+      "grok-4.5": 10,
+      "grok-4.6": 57,
+      "grok-4.7": 57,
+      "grok-build-0.1": 4,
+      "muse-ember-1.0": 82,
+      "muse-ember-1.1-free": 82,
+      "muse-spark-1.2": 81,
+      "muse-spark-1.3": 81,
+      "muse-wonder-1.0": 82,
+      "subq-savant-1.4-free": 119
+    },
+    "opencode-go": {
+      "beam-contributor": 80,
+      "deepseek-v4-pro": 1,
+      "deepseek-v4.1-flash": 120,
+      "glm-5.3": 60,
+      "glm-5.3-flash": 60,
+      "glm-5.4": 60,
+      "hy4": 114,
+      "hy4-flash": 114,
+      "iceman-contributor-free": 74,
+      "kimi-k3": 121,
+      "kimi-k3.1-pro": 60,
+      "longcat-2.5": 74,
+      "mimo-v2.6-flash": 74,
+      "mimo-v2.6-pro": 74,
+      "minimax-m3.1-flash": 80,
+      "step-5": 80
+    },
+    "opencode-go:anthropic": {
+      "claude-haiku-5-5": 17,
+      "minimax-m3": 13,
+      "minimax-m4": 13,
+      "qwen3.7-plus": 13,
+      "qwen3.8-flash": 13,
+      "qwen3.8-max": 13,
+      "qwen4-max": 13
+    },
+    "opencode-go:google": {
+      "gemini-4-argon": 24
+    },
+    "opencode-go:responses": {
+      "gpt-5.6-luna": 8,
+      "gpt-6-luna": 9,
+      "grok-4.7": 57,
+      "muse-ember-1.1-free": 82,
+      "muse-spark-1.2-contributor": 81,
+      "muse-spark-1.3-contributor": 81,
+      "subq-savant-1.4-free": 119
+    },
+    "together": {
+      "deepseek-ai/DeepSeek-V4.1-Flash": 122,
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017": 122,
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": 122,
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot": 122,
+      "elorian-labs/glimpse-1.0": 122,
+      "meta-models/Muse-Glimmer-30B": 122,
+      "meta-models/Muse-Spark-Open-816B-A42B": 122,
+      "MiniMaxAI/MiniMax-M3.1-Flash": 122,
+      "moonshotai/Kimi-K3": 122,
+      "moonshotai/Kimi-K3.1-Pro": 122,
+      "nvidia/NVIDIA-Nemotron-3.5-Super-VL": 122,
+      "Qwen/Qwen3.5-9B": 122,
+      "Qwen/Qwen3.6-Plus": 122,
+      "Qwen/Qwen3.7-Max": 122,
+      "Qwen/Qwen3.7-Plus": 122,
+      "Qwen/Qwen3.8-Flash": 122,
+      "Qwen/Qwen4-Max": 122,
+      "ricursive-ai/Ripple-65B-Preview": 122,
+      "stepfun-ai/Step-5": 122,
+      "tencent/Hy4": 122,
+      "thinkingmachines/Inkling-2-Small": 122,
+      "zai-org/GLM-5.2": 122,
+      "zai-org/GLM-5.3": 122,
+      "zai-org/GLM-5.3-Flash": 122
+    },
+    "vercel-ai-gateway": {
+      "alibaba/qwen-3-14b": 123,
+      "alibaba/qwen-3-30b": 123,
+      "alibaba/qwen-3-32b": 124,
+      "alibaba/qwen3.5-flash": 13,
+      "alibaba/qwen3.5-plus": 13,
+      "alibaba/qwen3.6-27b": 13,
+      "alibaba/qwen3.6-35b-a3b": 13,
+      "alibaba/qwen3.6-plus": 13,
+      "alibaba/qwen3.7-flash": 13,
+      "alibaba/qwen3.7-max": 13,
+      "alibaba/qwen3.7-plus": 13,
+      "alibaba/qwen3.8-2.4t-a95b": 13,
+      "alibaba/qwen3.8-27b": 13,
+      "alibaba/qwen3.8-flash": 13,
+      "alibaba/qwen3.8-max": 13,
+      "alibaba/qwen3.8-max-0902": 13,
+      "alibaba/qwen3.8-max-prime": 13,
+      "alibaba/qwen3.8-omni-flash": 13,
+      "alibaba/qwen4-35b-a3b": 13,
+      "alibaba/qwen4-max": 13,
+      "amazon/ergo-1.0": 13,
+      "amazon/nova-2-lite": 13,
+      "anthropic/claude-fable-5": 11,
+      "anthropic/claude-fable-5-batch": 11,
+      "anthropic/claude-fable-5.1": 11,
+      "anthropic/claude-fable-5.1-batch": 11,
+      "anthropic/claude-fable-5.2": 11,
+      "anthropic/claude-fable-5.2-batch": 11,
+      "anthropic/claude-fable-5.2-fast": 11,
+      "anthropic/claude-haiku-4.5": 13,
+      "anthropic/claude-haiku-4.5-batch": 13,
+      "anthropic/claude-haiku-5.5": 16,
+      "anthropic/claude-haiku-5.5-batch": 16,
+      "anthropic/claude-opus-4.5": 13,
+      "anthropic/claude-opus-4.5-batch": 13,
+      "anthropic/claude-opus-4.6": 15,
+      "anthropic/claude-opus-4.6-batch": 15,
+      "anthropic/claude-opus-4.7": 16,
+      "anthropic/claude-opus-4.7-batch": 16,
+      "anthropic/claude-opus-4.8": 16,
+      "anthropic/claude-opus-4.8-batch": 16,
+      "anthropic/claude-opus-4.8-fast": 16,
+      "anthropic/claude-opus-5": 16,
+      "anthropic/claude-opus-5-batch": 16,
+      "anthropic/claude-opus-5-fast": 16,
+      "anthropic/claude-opus-5.5": 11,
+      "anthropic/claude-opus-5.5-batch": 11,
+      "anthropic/claude-opus-5.5-fast": 11,
+      "anthropic/claude-sonnet-4.5": 13,
+      "anthropic/claude-sonnet-4.6": 15,
+      "anthropic/claude-sonnet-4.6-batch": 15,
+      "anthropic/claude-sonnet-5": 16,
+      "anthropic/claude-sonnet-5-batch": 16,
+      "anthropic/claude-sonnet-5.5": 11,
+      "anthropic/claude-sonnet-5.5-batch": 11,
+      "bytedance/seed-2.1-turbo": 13,
+      "callstack/apex": 13,
+      "deepseek/deepseek-r1": 124,
+      "deepseek/deepseek-v3.1": 13,
+      "deepseek/deepseek-v4-flash": 13,
+      "deepseek/deepseek-v4-flash-0731": 13,
+      "deepseek/deepseek-v4-flash-vision-exp": 13,
+      "deepseek/deepseek-v4-pro": 13,
+      "deepseek/deepseek-v4-pro-0813": 13,
+      "deepseek/deepseek-v4.1-flash": 13,
+      "deepseek/deepseek-v4.1-flash-1017": 13,
+      "deepseek/deepseek-v4.1-flash-1017-fast": 13,
+      "deepseek/deepseek-v4.1-flash-1017-ultrafast": 13,
+      "deepseek/deepseek-v4.1-flash-fast": 13,
+      "fireworks/ember-1": 13,
+      "google/gemini-2.5-flash": 13,
+      "google/gemini-2.5-flash-lite": 13,
+      "google/gemini-2.5-flash-lite-batch": 13,
+      "google/gemini-2.5-pro": 13,
+      "google/gemini-3-flash": 13,
+      "google/gemini-3-flash-batch": 13,
+      "google/gemini-3.1-flash-lite": 13,
+      "google/gemini-3.1-flash-lite-batch": 13,
+      "google/gemini-3.1-pro-preview": 13,
+      "google/gemini-3.1-pro-preview-batch": 13,
+      "google/gemini-3.5-flash": 13,
+      "google/gemini-3.5-flash-lite": 13,
+      "google/gemini-3.5-flash-lite-batch": 13,
+      "google/gemini-3.6-flash": 13,
+      "google/gemini-3.6-flash-batch": 13,
+      "google/gemini-3.7-flash": 13,
+      "google/gemini-3.8-flash": 13,
+      "google/gemini-4-argon": 13,
+      "google/gemini-4-carbon": 13,
+      "google/gemini-4-hydrogen": 13,
+      "google/gemini-4-neon": 13,
+      "google/gemini-4-neon-fast": 13,
+      "google/gemma-4-26b-a4b-it": 13,
+      "google/gemma-4-31b-it": 13,
+      "humansand/ampersand-v0.1": 13,
+      "inception/mercury-3": 13,
+      "inclusionai/ling-3.0-flash": 13,
+      "inclusionai/ling-3.0-flash-fin": 13,
+      "inclusionai/ling-3.0-flash-sante": 13,
+      "inclusionai/ling-3.0-flash-vl": 13,
+      "inclusionai/ling-3.1-flash": 13,
+      "inclusionai/ling-3.1-flash-1019": 13,
+      "interfaze/interfaze-beta": 13,
+      "liquid/lfm2.5-24b-a2b": 125,
+      "meituan/longcat-2.5": 13,
+      "meta/muse-ember": 13,
+      "meta/muse-ember-1.1": 13,
+      "meta/muse-glimmer-30b": 13,
+      "meta/muse-spark-1.1": 13,
+      "meta/muse-spark-1.2": 13,
+      "meta/muse-spark-1.2-contributor": 13,
+      "meta/muse-spark-1.3": 13,
+      "meta/muse-spark-1.3-contributor": 13,
+      "meta/muse-spark-open": 13,
+      "meta/muse-wonder-1.0": 13,
+      "minimax/minimax-m2.1": 13,
+      "minimax/minimax-m2.5": 124,
+      "minimax/minimax-m2.7": 13,
+      "minimax/minimax-m3": 13,
+      "minimax/minimax-m3.1-flash": 13,
+      "minimax/minimax-m4": 13,
+      "mistral/mistral-large-4": 13,
+      "mistral/mistral-medium-3.5": 13,
+      "moonshotai/kimi-k2.5": 13,
+      "moonshotai/kimi-k2.6": 13,
+      "moonshotai/kimi-k2.7-code": 13,
+      "moonshotai/kimi-k2.7-code-highspeed": 13,
+      "moonshotai/kimi-k3": 13,
+      "moonshotai/kimi-k3-fast": 13,
+      "moonshotai/kimi-k3.1-pro": 13,
+      "moonshotai/kimi-k3.1-pro-highspeed": 13,
+      "nvidia/nemotron-3-super-120b-a12b": 13,
+      "nvidia/nemotron-3-ultra-550b-a55b": 13,
+      "nvidia/nemotron-3.5-lightning": 13,
+      "nvidia/nemotron-3.5-lightning-free": 13,
+      "nvidia/nemotron-3.5-super-vl": 13,
+      "nvidia/nemotron-nano-12b-v2-vl": 13,
+      "nvidia/nemotron-nano-9b-v2": 13,
+      "openai/gpt-5": 13,
+      "openai/gpt-5-codex": 13,
+      "openai/gpt-5-mini": 13,
+      "openai/gpt-5-nano": 13,
+      "openai/gpt-5.1-codex": 13,
+      "openai/gpt-5.1-codex-max": 13,
+      "openai/gpt-5.1-codex-mini": 13,
+      "openai/gpt-5.1-thinking": 13,
+      "openai/gpt-5.1-thinking-fast": 13,
+      "openai/gpt-5.2": 126,
+      "openai/gpt-5.2-batch": 126,
+      "openai/gpt-5.2-codex": 126,
+      "openai/gpt-5.2-fast": 126,
+      "openai/gpt-5.2-pro": 126,
+      "openai/gpt-5.3-codex": 126,
+      "openai/gpt-5.3-codex-fast": 126,
+      "openai/gpt-5.4": 126,
+      "openai/gpt-5.4-batch": 126,
+      "openai/gpt-5.4-fast": 126,
+      "openai/gpt-5.4-mini": 126,
+      "openai/gpt-5.4-mini-batch": 126,
+      "openai/gpt-5.4-mini-fast": 126,
+      "openai/gpt-5.4-nano": 126,
+      "openai/gpt-5.4-nano-batch": 126,
+      "openai/gpt-5.4-pro": 126,
+      "openai/gpt-5.5": 126,
+      "openai/gpt-5.5-batch": 126,
+      "openai/gpt-5.5-fast": 126,
+      "openai/gpt-5.5-pro": 127,
+      "openai/gpt-5.5-pro-batch": 126,
+      "openai/gpt-5.6-luna": 126,
+      "openai/gpt-5.6-luna-batch": 126,
+      "openai/gpt-5.6-luna-fast": 126,
+      "openai/gpt-5.6-sol": 126,
+      "openai/gpt-5.6-sol-batch": 126,
+      "openai/gpt-5.6-sol-fast": 126,
+      "openai/gpt-5.6-terra": 126,
+      "openai/gpt-5.6-terra-batch": 126,
+      "openai/gpt-5.6-terra-fast": 126,
+      "openai/gpt-6-astra": 126,
+      "openai/gpt-6-astra-batch": 126,
+      "openai/gpt-6-astra-fast": 126,
+      "openai/gpt-6-luna": 126,
+      "openai/gpt-6-luna-batch": 126,
+      "openai/gpt-6-luna-fast": 126,
+      "openai/gpt-6-sol": 126,
+      "openai/gpt-6-sol-batch": 126,
+      "openai/gpt-6-sol-fast": 126,
+      "openai/gpt-6.1-sol": 126,
+      "openai/gpt-6.1-sol-batch": 126,
+      "openai/gpt-6.1-sol-fast": 126,
+      "openai/gpt-6.1-terra": 126,
+      "openai/gpt-6.1-terra-fast": 126,
+      "openai/gpt-6.2-astra": 126,
+      "openai/gpt-6.2-astra-fast": 126,
+      "openai/gpt-6.2-sol": 126,
+      "openai/gpt-6.2-sol-fast": 126,
+      "openai/gpt-6.3-astra": 126,
+      "openai/gpt-6.3-astra-fast": 126,
+      "openai/gpt-oss-120b": 13,
+      "openai/gpt-oss-20b": 124,
+      "openai/gpt-oss-safeguard-120b": 128,
+      "openai/gpt-oss-safeguard-20b": 128,
+      "openai/o1": 13,
+      "openai/o3-mini": 13,
+      "openai/o4-mini": 13,
+      "paperinstruments/ultramarine-1-flash": 13,
+      "particle/particle-1": 13,
+      "quiverai/arrow-2": 13,
+      "quiverai/arrow-2-telos": 13,
+      "recursive/flint-v1.1": 13,
+      "reflection/beam": 13,
+      "reflection/beam-contributor": 13,
+      "sakana/fugu-max": 13,
+      "sakana/fugu-ultra": 13,
+      "sakana/fugu-ultra-v2": 13,
+      "sakana/namazu": 13,
+      "spacexai/grok-4.20-multi-agent": 13,
+      "spacexai/grok-4.20-multi-agent-batch": 13,
+      "spacexai/grok-4.20-multi-agent-beta": 13,
+      "spacexai/grok-4.20-reasoning": 13,
+      "spacexai/grok-4.20-reasoning-batch": 13,
+      "spacexai/grok-4.20-reasoning-beta": 13,
+      "spacexai/grok-4.3": 13,
+      "spacexai/grok-4.3-batch": 13,
+      "spacexai/grok-4.5": 13,
+      "spacexai/grok-4.6": 13,
+      "spacexai/grok-4.7": 13,
+      "spacexai/grok-voice-3.0": 129,
+      "stealth/glyph-cluster": 13,
+      "stepfun/step-3.7-flash": 13,
+      "stepfun/step-5": 13,
+      "stepfun/step-5-preview": 13,
+      "subquadratic/subq-savant-1.4": 13,
+      "tencent/hy3": 13,
+      "tencent/hy4": 13,
+      "tencent/hy4-flash": 13,
+      "tencent/hy4-preview": 13,
+      "thinkingmachines/inkling": 13,
+      "thinkingmachines/inkling-2-mini": 13,
+      "thinkingmachines/inkling-2-small": 13,
+      "thinkingmachines/inkling-small": 13,
+      "xiaomi/mimo-v2.6-flash": 13,
+      "xiaomi/mimo-v2.6-pro": 13,
+      "xiaomi/mimo-v2.6-pro-ultraspeed": 13,
+      "zai/glm-4.5": 13,
+      "zai/glm-4.5-air": 13,
+      "zai/glm-4.5v": 128,
+      "zai/glm-4.6": 13,
+      "zai/glm-4.7": 13,
+      "zai/glm-4.7-flash": 13,
+      "zai/glm-4.7-flashx": 13,
+      "zai/glm-5": 13,
+      "zai/glm-5-turbo": 13,
+      "zai/glm-5.1": 13,
+      "zai/glm-5.2": 13,
+      "zai/glm-5.2-fast": 13,
+      "zai/glm-5.3": 13,
+      "zai/glm-5.3-fast": 13,
+      "zai/glm-5.3-flash": 13,
+      "zai/glm-5.3-flashx": 13,
+      "zai/glm-5.3-flashx-legal": 13,
+      "zai/glm-5.4": 13,
+      "zai/glm-5v-turbo": 13
+    }
+  },
+  "levels": [
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ],
+  "marker": "__harness_wire_level__",
+  "templates": [
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "reasoning": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "minimal": {
+        "reasoning": {
+          "effort": "__harness_wire_level__",
+          "summary": "auto"
+        }
+      },
+      "low": {
+        "reasoning": {
+          "effort": "__harness_wire_level__",
+          "summary": "auto"
+        }
+      },
+      "medium": {
+        "reasoning": {
+          "effort": "__harness_wire_level__",
+          "summary": "auto"
+        }
+      },
+      "high": {
+        "reasoning": {
+          "effort": "__harness_wire_level__",
+          "summary": "auto"
+        }
+      },
+      "xhigh": {
+        "reasoning": {
+          "effort": "__harness_wire_level__",
+          "summary": "auto"
+        }
+      },
+      "max": {
+        "reasoning": {
+          "effort": "__harness_wire_level__",
+          "summary": "auto"
+        }
+      },
+      "offNative": {
+        "reasoning": {
+          "effort": "none"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2048,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 8192,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 16384,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 16384,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 16384,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      }
+    },
+    {
+      "minimal": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": -1
+        }
+      },
+      "low": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": -1
+        }
+      },
+      "medium": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": -1
+        }
+      },
+      "high": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": -1
+        }
+      },
+      "xhigh": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": -1
+        }
+      },
+      "defaultByFirst": {
+        "minimal": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "xhigh": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        }
+      },
+      "default": {
+        "thinkingConfig": {
+          "thinkingBudget": 0
+        }
+      }
+    },
+    {
+      "minimal": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 128
+        }
+      },
+      "low": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 2048
+        }
+      },
+      "medium": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 8192
+        }
+      },
+      "high": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 24576
+        }
+      },
+      "xhigh": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 24576
+        }
+      },
+      "defaultByFirst": {
+        "minimal": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "xhigh": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        }
+      },
+      "default": {
+        "thinkingConfig": {
+          "thinkingBudget": 0
+        }
+      }
+    },
+    {
+      "minimal": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 512
+        }
+      },
+      "low": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 2048
+        }
+      },
+      "medium": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 8192
+        }
+      },
+      "high": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 24576
+        }
+      },
+      "xhigh": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 24576
+        }
+      },
+      "defaultByFirst": {
+        "minimal": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "xhigh": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        }
+      },
+      "default": {
+        "thinkingConfig": {
+          "thinkingBudget": 0
+        }
+      }
+    },
+    {
+      "minimal": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 128
+        }
+      },
+      "low": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 2048
+        }
+      },
+      "medium": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 8192
+        }
+      },
+      "high": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 32768
+        }
+      },
+      "xhigh": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 32768
+        }
+      },
+      "defaultByFirst": {
+        "minimal": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        },
+        "xhigh": {
+          "thinkingConfig": {
+            "thinkingBudget": 0
+          }
+        }
+      },
+      "default": {
+        "thinkingConfig": {
+          "thinkingBudget": 0
+        }
+      }
+    },
+    {
+      "minimal": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "MINIMAL"
+        }
+      },
+      "low": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "LOW"
+        }
+      },
+      "medium": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "MEDIUM"
+        }
+      },
+      "high": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "HIGH"
+        }
+      },
+      "xhigh": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "XHIGH"
+        }
+      },
+      "defaultByFirst": {
+        "minimal": {
+          "thinkingConfig": {
+            "thinkingLevel": "MINIMAL"
+          }
+        },
+        "low": {
+          "thinkingConfig": {
+            "thinkingLevel": "LOW"
+          }
+        },
+        "medium": {
+          "thinkingConfig": {
+            "thinkingLevel": "MEDIUM"
+          }
+        },
+        "high": {
+          "thinkingConfig": {
+            "thinkingLevel": "HIGH"
+          }
+        },
+        "xhigh": {
+          "thinkingConfig": {
+            "thinkingLevel": "XHIGH"
+          }
+        }
+      },
+      "default": {
+        "thinkingConfig": {
+          "thinkingLevel": "MINIMAL"
+        }
+      }
+    },
+    {
+      "off": {
+        "reasoning": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "minimal": {
+        "reasoning": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "low": {
+        "reasoning": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "medium": {
+        "reasoning": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "high": {
+        "reasoning": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "xhigh": {
+        "reasoning": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "max": {
+        "reasoning": {
+          "effort": "__harness_wire_level__"
+        }
+      },
+      "offNative": {
+        "reasoning": {
+          "effort": "none"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {},
+      "minimal": {},
+      "low": {},
+      "medium": {},
+      "high": {},
+      "xhigh": {},
+      "max": {},
+      "offNative": {},
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "minimal": {
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "low": {
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "medium": {
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "high": {
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "xhigh": {
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "max": {
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "offNative": {},
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {
+        "thinking": {
+          "type": "disabled"
+        }
+      }
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "clear_thinking": false
+        },
+        "reasoning_effort": "__harness_wire_level__"
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {
+        "thinking": {
+          "type": "disabled"
+        }
+      }
+    },
+    {
+      "off": {
+        "enable_thinking": false
+      },
+      "minimal": {
+        "reasoning_effort": "__harness_wire_level__",
+        "enable_thinking": true
+      },
+      "low": {
+        "reasoning_effort": "__harness_wire_level__",
+        "enable_thinking": true
+      },
+      "medium": {
+        "reasoning_effort": "__harness_wire_level__",
+        "enable_thinking": true
+      },
+      "high": {
+        "reasoning_effort": "__harness_wire_level__",
+        "enable_thinking": true
+      },
+      "xhigh": {
+        "reasoning_effort": "__harness_wire_level__",
+        "enable_thinking": true
+      },
+      "max": {
+        "reasoning_effort": "__harness_wire_level__",
+        "enable_thinking": true
+      },
+      "offNative": {
+        "enable_thinking": false
+      },
+      "default": {
+        "enable_thinking": false
+      }
+    },
+    {
+      "off": {
+        "enable_thinking": false
+      },
+      "minimal": {
+        "enable_thinking": true
+      },
+      "low": {
+        "enable_thinking": true
+      },
+      "medium": {
+        "enable_thinking": true
+      },
+      "high": {
+        "enable_thinking": true
+      },
+      "xhigh": {
+        "enable_thinking": true
+      },
+      "max": {
+        "enable_thinking": true
+      },
+      "offNative": {
+        "enable_thinking": false
+      },
+      "default": {
+        "enable_thinking": false
+      }
+    },
+    {
+      "off": {
+        "chat_template_args": {
+          "enable_thinking": false
+        }
+      },
+      "minimal": {
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "low": {
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "medium": {
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "high": {
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "xhigh": {
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "max": {
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "offNative": {
+        "chat_template_args": {
+          "enable_thinking": false
+        }
+      },
+      "default": {
+        "chat_template_args": {
+          "enable_thinking": false
+        }
+      }
+    },
+    {
+      "off": {
+        "reasoning_effort": "__harness_wire_level__",
+        "chat_template_args": {
+          "enable_thinking": false
+        }
+      },
+      "minimal": {
+        "reasoning_effort": "__harness_wire_level__",
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "low": {
+        "reasoning_effort": "__harness_wire_level__",
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "medium": {
+        "reasoning_effort": "__harness_wire_level__",
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "high": {
+        "reasoning_effort": "__harness_wire_level__",
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "xhigh": {
+        "reasoning_effort": "__harness_wire_level__",
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "max": {
+        "reasoning_effort": "__harness_wire_level__",
+        "chat_template_args": {
+          "enable_thinking": true
+        }
+      },
+      "offNative": {
+        "chat_template_args": {
+          "enable_thinking": false
+        }
+      },
+      "default": {
+        "chat_template_args": {
+          "enable_thinking": false
+        }
+      }
+    },
+    {
+      "off": {
+        "reasoning": {
+          "enabled": false
+        }
+      },
+      "minimal": {
+        "reasoning": {
+          "enabled": true
+        }
+      },
+      "low": {
+        "reasoning": {
+          "enabled": true
+        }
+      },
+      "medium": {
+        "reasoning": {
+          "enabled": true
+        }
+      },
+      "high": {
+        "reasoning": {
+          "enabled": true
+        }
+      },
+      "xhigh": {
+        "reasoning": {
+          "enabled": true
+        }
+      },
+      "max": {
+        "reasoning": {
+          "enabled": true
+        }
+      },
+      "offNative": {
+        "reasoning": {
+          "enabled": false
+        }
+      },
+      "default": {
+        "reasoning": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2048,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 8192,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 15360,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 15360,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 15360,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2048,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 7168,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 7168,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 7168,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 7168,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2048,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 6976,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 6976,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 6976,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 6976,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2048,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 7176,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 7176,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 7176,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 7176,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2048,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2976,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2976,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2976,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2976,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2048,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 8192,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 14976,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 14976,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 14976,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2048,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 3072,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 3072,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 3072,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 3072,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    },
+    {
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "minimal": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "medium": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "xhigh": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "max": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      },
+      "offNative": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "default": {}
+    }
+  ],
+  "generic": {
+    "deepseek": 0,
+    "openai": 1,
+    "anthropic": 2,
+    "google": 5,
+    "openrouter": 10,
+    "xai": 1,
+    "moonshotai-cn": 11,
+    "moonshotai": 11,
+    "kimi-coding": 13,
+    "minimax-cn": 2,
+    "minimax": 2,
+    "zai-coding-cn": 14,
+    "zai": 14,
+    "qwen-token-plan-individual-cn": 13,
+    "qwen-token-plan-cn": 13,
+    "qwen-token-plan-individual": 13,
+    "qwen-token-plan": 13,
+    "xiaomi": 13,
+    "xiaomi-token-plan-cn": 13,
+    "xiaomi-token-plan-sgp": 13,
+    "xiaomi-token-plan-ams": 13,
+    "ant-ling": 12,
+    "amazon-bedrock": 13,
+    "azure": 1,
+    "azure:chat": 13,
+    "baseten": 13,
+    "cerebras": 13,
+    "cloudflare-ai-gateway": 11,
+    "cloudflare-ai-gateway:anthropic": 2,
+    "cloudflare-ai-gateway:responses": 1,
+    "cloudflare-workers-ai": 13,
+    "fireworks": 13,
+    "fireworks:anthropic": 2,
+    "google-vertex": 5,
+    "groq": 13,
+    "huggingface": 13,
+    "meta": 1,
+    "mistral": 13,
+    "nvidia": 11,
+    "opencode": 13,
+    "opencode:anthropic": 2,
+    "opencode:google": 5,
+    "opencode:responses": 1,
+    "opencode-go": 13,
+    "opencode-go:anthropic": 2,
+    "opencode-go:google": 5,
+    "opencode-go:responses": 1,
+    "together": 20,
+    "vercel-ai-gateway": 2,
+    "compatible": 13,
+    "compatible:responses": 1,
+    "compatible:anthropic": 2,
+    "compatible:google": 5
+  },
+  "overrides": {
+    "anthropic": {
+      "claude-fable-5": 3,
+      "claude-fable-5-1": 4,
+      "claude-fable-5-2": 4,
+      "claude-haiku-5-5": 4,
+      "claude-opus-4-6": 3,
+      "claude-opus-4-7": 3,
+      "claude-opus-4-8": 3,
+      "claude-opus-5": 4,
+      "claude-opus-5-5": 4,
+      "claude-sonnet-4-6": 3,
+      "claude-sonnet-5": 3,
+      "claude-sonnet-5-5": 4
+    },
+    "google": {
+      "gemini-2.5-flash": 6,
+      "gemini-2.5-flash-lite": 7,
+      "gemini-2.5-pro": 8,
+      "gemini-3-flash-preview": 9,
+      "gemini-3.1-flash-lite": 9,
+      "gemini-3.1-pro-preview": 9,
+      "gemini-3.1-pro-preview-customtools": 9,
+      "gemini-3.5-flash": 9,
+      "gemini-3.5-flash-lite": 9,
+      "gemini-3.6-flash": 9,
+      "gemini-3.7-flash": 9,
+      "gemini-3.8-flash": 9,
+      "gemini-4-argon": 9,
+      "gemini-4-carbon": 9,
+      "gemini-4-hydrogen": 9,
+      "gemini-4-neon": 9,
+      "gemini-flash-latest": 9,
+      "gemini-flash-lite-latest": 9,
+      "gemma-4-26b-a4b-it": 9,
+      "gemma-4-31b-it": 9
+    },
+    "moonshotai-cn": {
+      "kimi-k2.6": 12,
+      "kimi-k2.7-code": 12,
+      "kimi-k2.7-code-highspeed": 12,
+      "kimi-k3": 13,
+      "kimi-k3.1-pro": 13,
+      "kimi-k3.1-pro-highspeed": 13
+    },
+    "moonshotai": {
+      "kimi-k2.6": 12,
+      "kimi-k2.7-code": 12,
+      "kimi-k2.7-code-highspeed": 12,
+      "kimi-k3": 13,
+      "kimi-k3.1-pro": 13,
+      "kimi-k3.1-pro-highspeed": 13
+    },
+    "kimi-coding": {
+      "kimi-for-coding-highspeed": 12
+    },
+    "minimax-cn": {
+      "MiniMax-M3.1-Flash": 3,
+      "MiniMax-M4": 3
+    },
+    "minimax": {
+      "MiniMax-M3.1-Flash": 3,
+      "MiniMax-M4": 3
+    },
+    "zai-coding-cn": {
+      "glm-5.3": 15,
+      "glm-5.3-flash": 15,
+      "glm-5.4": 15
+    },
+    "zai": {
+      "glm-5.2": 15,
+      "glm-5.2-highspeed": 15,
+      "glm-5.3": 15,
+      "glm-5.3-flash": 15,
+      "glm-5.3-highspeed": 15,
+      "glm-5.4": 15
+    },
+    "qwen-token-plan-individual-cn": {
+      "deepseek-v4-flash-0731": 16,
+      "deepseek-v4-pro": 16,
+      "deepseek-v4-pro-0813": 16,
+      "deepseek-v4.1-flash": 16,
+      "deepseek-v4.1-flash-1017": 16,
+      "glm-5.2": 16,
+      "glm-5.3": 16,
+      "qwen3.6-flash": 17,
+      "qwen3.7-max": 17,
+      "qwen3.7-plus": 17,
+      "qwen3.8-flash": 16,
+      "qwen3.8-max": 16,
+      "qwen4-max": 16
+    },
+    "qwen-token-plan-cn": {
+      "deepseek-v4-flash-0731": 16,
+      "deepseek-v4-pro": 16,
+      "deepseek-v4-pro-0813": 16,
+      "deepseek-v4.1-flash": 16,
+      "deepseek-v4.1-flash-1017": 16,
+      "glm-5.1": 16,
+      "glm-5.2": 16,
+      "glm-5.3": 16,
+      "glm-5.4": 16,
+      "kimi-k2.6": 17,
+      "kimi-k2.7-code": 17,
+      "kimi-k3.1-pro": 16,
+      "qwen3.6-flash": 17,
+      "qwen3.6-plus": 17,
+      "qwen3.7-max": 17,
+      "qwen3.7-plus": 17,
+      "qwen3.8-flash": 16,
+      "qwen3.8-max": 16,
+      "qwen4-max": 16
+    },
+    "qwen-token-plan-individual": {
+      "deepseek-v4-flash-0731": 16,
+      "deepseek-v4-pro": 16,
+      "deepseek-v4-pro-0813": 16,
+      "deepseek-v4.1-flash": 16,
+      "deepseek-v4.1-flash-1017": 16,
+      "glm-5.2": 16,
+      "glm-5.3": 16,
+      "qwen3.6-flash": 17,
+      "qwen3.7-max": 17,
+      "qwen3.7-plus": 17,
+      "qwen3.8-flash": 16,
+      "qwen3.8-max": 16,
+      "qwen4-max": 16
+    },
+    "qwen-token-plan": {
+      "deepseek-v4-flash-0731": 16,
+      "deepseek-v4-pro": 16,
+      "deepseek-v4-pro-0813": 16,
+      "deepseek-v4.1-flash": 16,
+      "deepseek-v4.1-flash-1017": 16,
+      "glm-5.1": 16,
+      "glm-5.2": 16,
+      "glm-5.3": 16,
+      "glm-5.4": 16,
+      "kimi-k2.6": 17,
+      "kimi-k2.7-code": 17,
+      "kimi-k3.1-pro": 16,
+      "qwen3.6-flash": 17,
+      "qwen3.6-plus": 17,
+      "qwen3.7-max": 17,
+      "qwen3.7-plus": 17,
+      "qwen3.8-flash": 16,
+      "qwen3.8-max": 16,
+      "qwen4-max": 16
+    },
+    "xiaomi": {
+      "mimo-v2.6-flash": 12,
+      "mimo-v2.6-pro": 12,
+      "mimo-v2.6-pro-ultraspeed": 12
+    },
+    "xiaomi-token-plan-cn": {
+      "mimo-v2.6-flash": 12,
+      "mimo-v2.6-pro": 12,
+      "mimo-v2.6-pro-ultraspeed": 12
+    },
+    "xiaomi-token-plan-sgp": {
+      "mimo-v2.6-flash": 12,
+      "mimo-v2.6-pro": 12,
+      "mimo-v2.6-pro-ultraspeed": 12
+    },
+    "xiaomi-token-plan-ams": {
+      "mimo-v2.6-flash": 12,
+      "mimo-v2.6-pro": 12,
+      "mimo-v2.6-pro-ultraspeed": 12
+    },
+    "baseten": {
+      "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B": 18,
+      "zai-org/GLM-5.2": 19
+    },
+    "cloudflare-ai-gateway": {
+      "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017": 12
+    },
+    "cloudflare-ai-gateway:anthropic": {
+      "claude-fable-5": 3,
+      "claude-fable-5-1": 3,
+      "claude-fable-5-2": 3,
+      "claude-haiku-5-5": 3,
+      "claude-opus-4-6": 3,
+      "claude-opus-4-7": 3,
+      "claude-opus-4-8": 3,
+      "claude-opus-5": 3,
+      "claude-opus-5-5": 3,
+      "claude-sonnet-4-6": 3,
+      "claude-sonnet-5": 3,
+      "claude-sonnet-5-5": 3
+    },
+    "cloudflare-workers-ai": {
+      "@cf/deepseek-ai/deepseek-v4.1-flash-1017": 0
+    },
+    "fireworks:anthropic": {
+      "accounts/fireworks/models/deepseek-v4p1-flash": 3,
+      "accounts/fireworks/models/deepseek-v4p1-flash-1017": 3,
+      "accounts/fireworks/models/ember-1": 3,
+      "accounts/fireworks/models/hy4-flash": 3,
+      "accounts/fireworks/models/inkling-2-mini": 3,
+      "accounts/fireworks/models/inkling-2-small": 3,
+      "accounts/fireworks/models/minimax-m3": 3,
+      "accounts/fireworks/models/minimax-m3p1-flash": 3,
+      "accounts/fireworks/models/muse-spark-open": 3,
+      "accounts/fireworks/models/nemotron-3-ultra-nvfp4": 3,
+      "accounts/fireworks/models/qwen3p8-2p4t-a95b": 3,
+      "accounts/fireworks/models/qwen3p8-max": 3,
+      "accounts/fireworks/models/qwen4-max": 3,
+      "accounts/fireworks/models/ultramarine-1-flash-us": 3,
+      "accounts/fireworks/routers/deepseek-flash-latest": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex-spot": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-spot": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-us": 3,
+      "accounts/fireworks/routers/deepseek-v4p1-flash-us-spot": 3,
+      "accounts/fireworks/routers/ember-1-spot": 3,
+      "accounts/fireworks/routers/hy4-flash-spot": 3,
+      "accounts/fireworks/routers/inkling-2-mini-spot": 3,
+      "accounts/fireworks/routers/kimi-fast-latest": 3,
+      "accounts/fireworks/routers/kimi-latest": 3,
+      "accounts/fireworks/routers/minimax-latest": 3,
+      "accounts/fireworks/routers/muse-spark-open-spot": 3,
+      "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot": 3,
+      "accounts/fireworks/routers/qwen-max-latest": 3,
+      "accounts/fireworks/routers/qwen4-max-spot": 3
+    },
+    "google-vertex": {
+      "gemini-3-flash-preview": 9,
+      "gemini-3.1-flash-lite": 9,
+      "gemini-3.1-pro-preview": 9,
+      "gemini-3.1-pro-preview-customtools": 9,
+      "gemini-3.5-flash": 9,
+      "gemini-3.5-flash-lite": 9,
+      "gemini-3.6-flash": 9,
+      "gemini-3.7-flash": 9,
+      "gemini-3.8-flash": 9,
+      "gemini-4-argon": 9,
+      "gemini-4-carbon": 9,
+      "gemini-4-hydrogen": 9,
+      "gemini-4-neon": 9
+    },
+    "opencode:anthropic": {
+      "claude-fable-5": 3,
+      "claude-fable-5-1": 4,
+      "claude-fable-5-2": 4,
+      "claude-haiku-5-5": 4,
+      "claude-opus-4-6": 3,
+      "claude-opus-4-7": 3,
+      "claude-opus-4-8": 3,
+      "claude-opus-5": 4,
+      "claude-opus-5-5": 4,
+      "claude-sonnet-4-6": 3,
+      "claude-sonnet-5": 3,
+      "claude-sonnet-5-5": 4
+    },
+    "opencode:google": {
+      "gemini-3.5-flash": 9,
+      "gemini-3.5-flash-lite": 9,
+      "gemini-3.6-flash": 9,
+      "gemini-3.7-flash": 9,
+      "gemini-3.8-flash": 9,
+      "gemini-4-argon": 9,
+      "gemini-4-carbon": 9,
+      "gemini-4-hydrogen": 9,
+      "gemini-4-neon": 9
+    },
+    "opencode-go": {
+      "deepseek-v4-pro": 0,
+      "deepseek-v4.1-flash": 0
+    },
+    "opencode-go:anthropic": {
+      "claude-haiku-5-5": 4
+    },
+    "opencode-go:google": {
+      "gemini-4-argon": 9
+    },
+    "vercel-ai-gateway": {
+      "alibaba/qwen-3-14b": 21,
+      "alibaba/qwen-3-30b": 21,
+      "alibaba/qwen-3-32b": 22,
+      "alibaba/qwen3-coder-30b-a3b": 22,
+      "amazon/nova-lite": 22,
+      "amazon/nova-micro": 22,
+      "amazon/nova-pro": 22,
+      "anthropic/claude-fable-5": 3,
+      "anthropic/claude-fable-5-batch": 3,
+      "anthropic/claude-fable-5.1": 3,
+      "anthropic/claude-fable-5.1-batch": 3,
+      "anthropic/claude-fable-5.2": 3,
+      "anthropic/claude-fable-5.2-batch": 3,
+      "anthropic/claude-fable-5.2-fast": 3,
+      "anthropic/claude-haiku-5.5": 3,
+      "anthropic/claude-haiku-5.5-batch": 3,
+      "anthropic/claude-opus-4.6": 3,
+      "anthropic/claude-opus-4.6-batch": 3,
+      "anthropic/claude-opus-4.7": 3,
+      "anthropic/claude-opus-4.7-batch": 3,
+      "anthropic/claude-opus-4.8": 3,
+      "anthropic/claude-opus-4.8-batch": 3,
+      "anthropic/claude-opus-4.8-fast": 3,
+      "anthropic/claude-opus-5": 3,
+      "anthropic/claude-opus-5-batch": 3,
+      "anthropic/claude-opus-5-fast": 3,
+      "anthropic/claude-opus-5.5": 3,
+      "anthropic/claude-opus-5.5-batch": 3,
+      "anthropic/claude-opus-5.5-fast": 3,
+      "anthropic/claude-sonnet-4.6": 3,
+      "anthropic/claude-sonnet-4.6-batch": 3,
+      "anthropic/claude-sonnet-5": 3,
+      "anthropic/claude-sonnet-5-batch": 3,
+      "anthropic/claude-sonnet-5.5": 3,
+      "anthropic/claude-sonnet-5.5-batch": 3,
+      "cohere/command-a": 23,
+      "deepseek/deepseek-r1": 22,
+      "deepseek/deepseek-v3.2": 23,
+      "deepseek/deepseek-v3.2-thinking": 23,
+      "liquid/lfm2.5-24b-a2b": 24,
+      "meta/llama-3.1-70b": 22,
+      "meta/llama-3.1-8b": 22,
+      "meta/llama-3.3-70b": 22,
+      "meta/llama-4-maverick": 22,
+      "meta/llama-4-scout": 22,
+      "minimax/minimax-m2.5": 22,
+      "mistral/codestral": 25,
+      "mistral/ministral-3b": 25,
+      "mistral/ministral-8b": 25,
+      "mistral/mistral-small": 25,
+      "mixedbread/toast-1": 25,
+      "openai/gpt-4o": 21,
+      "openai/gpt-4o-batch": 21,
+      "openai/gpt-4o-fast": 21,
+      "openai/gpt-4o-mini": 21,
+      "openai/gpt-4o-mini-batch": 21,
+      "openai/gpt-4o-mini-fast": 21,
+      "openai/gpt-oss-20b": 22,
+      "openai/gpt-oss-safeguard-120b": 26,
+      "openai/gpt-oss-safeguard-20b": 26,
+      "scaledown/toolcall": 27,
+      "spacexai/grok-voice-3.0": 28,
+      "zai/glm-4.5v": 26
+    }
+  }
+}

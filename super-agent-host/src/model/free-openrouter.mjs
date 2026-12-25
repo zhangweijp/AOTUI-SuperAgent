@@ -40,5 +40,3 @@ export function freeModelInputLimits(model) {
   const maxOutputTokens = Math.min(8192, Math.floor(contextWindow / 2), Number.isSafeInteger(offered) && offered > 0 ? offered : contextWindow);
   return { contextWindow, maxOutputTokens };
 }
-
-export const freeRoute = Object.freeze({ require_parameters: true, max_price: Object.freeze({ prompt: 0, completion: 0, request: 0, image: 0 }) });

@@ -13,6 +13,7 @@ import { createCompanies } from '../src/human-api/companies.mjs';
 import { startHostProcess } from '../src/launcher/index.mjs';
 import { modelKeyFiles } from '../src/model/profiles.mjs';
 import { hashValue } from '../src/storage/files.mjs';
+import { registryMethods } from '../src/storage/registry.mjs';
 import { createAttentionRequestId, openHostFromParent, provisionHostSpace } from '../src/storage/index.mjs';
 import { mainSchema, v8 } from '../src/storage/schema.mjs';
 
@@ -55,6 +56,13 @@ async function service(root,endpoint,providerId) {
     try {
       let result;
       if(m.verb==='status') result=status();
+      if(m.verb==='reserve') result=store.reserveRecoveryActivation(id,m.args);
+      if(m.verb==='newMessage') {
+        const a=store.getInstallation(id,'inbox');
+        const req={agentId:id,installationId:'inbox',incarnationId:a.incarnationId,grantId:a.grantId,requestId:createAttentionRequestId(a.grantId)};
+        writeFileSync(inbox,JSON.stringify(req));
+        result=store.acceptAttention({principalId:a.principalId,grantId:a.grantId},req);
+      }
       if(m.verb==='start') {await scheduler.start();result=true;}
       if(m.verb==='profile') {profile(...m.args);scheduler.wake();result=status();}
       if(m.verb==='control') {
@@ -78,6 +86,7 @@ async function fixture(t,providerId='compatible') {
     const body=JSON.parse(Buffer.concat(chunks)), replay=body.messages.some(m=>m.role==='tool' && m.tool_call_id==='original-native');
     const native=traffic.firstTool && !traffic.toolSent;
     traffic.requests.push({model:body.model,replay,native,status:native?200:traffic.status});
+    if (traffic.disconnect) return req.socket.destroy();
     if(traffic.hold) await traffic.hold;
     if(res.destroyed) return;
     if(!native && traffic.status!==200) {
@@ -111,8 +120,8 @@ async function fixture(t,providerId='compatible') {
   }
   async function stop() {if(child){await rpc('stop');assert.equal((await child.exited).code,0);child=null;}}
   t.after(async()=>{if(child){child.child.kill('SIGKILL');await child.exited;}await new Promise(ok=>server.close(ok));rmSync(dir,{recursive:true,force:true});});
-  async function until(predicate) {
-    const end=Date.now()+18000;let state;
+  async function until(predicate, timeout=18000) {
+    const end=Date.now()+timeout;let state;
     do {state=await rpc('status');if(predicate(state))return state;await delay(35);} while(Date.now()<end);
     assert.fail(JSON.stringify({gate:state.gate,pending:state.pending,activity:state.activity,requests:traffic.requests,runs:state.runs}));
   }
@@ -171,6 +180,117 @@ function asEarlierVersion(root,version,stripHttp=false) {
 
 if(process.argv[2]==='--retry-host') await service(process.argv[3],process.argv[4],process.argv[5]);
 else {
+  test('exhausted transport survives restart and only an explicit resume releases the original message', {timeout:70000},async t=>{
+    const f=await fixture(t);
+    f.traffic.disconnect=true;
+    await f.rpc('start');
+    const failed=await f.until(s=>s.activity.blockingDetail==='E_TRANSPORT_UNCERTAIN' &&
+      s.activity.blockingReason==='provider_auth_or_config_error',45000);
+    const [original]=failed.pending;
+    assert.equal(original.blockedReason,'context_blocked');
+    const count=f.traffic.requests.length;
+    await f.stop();
+    // Mixed or uncorrelated journal evidence can never release a context block.
+    const db=new Database(join(f.root,'host.sqlite'),{fileMustExist:true});
+    try {
+      const store=registryMethods({read:fn=>fn(db)});
+      assert.deepEqual(store.transportInterruptions(id),[
+        {attentionId:original.attentionId,retryable:true,historical:false},
+      ]);
+      for(const sql of [
+        'UPDATE modelAttempts SET inputDigest=\'changed\' WHERE rowid=1',
+        'UPDATE modelProfiles SET revision=revision+1',
+        'UPDATE sessions SET publicationSeq=publicationSeq+1',
+        'UPDATE requestMembers SET covered=1',
+        'UPDATE agents SET controlRevision=controlRevision+1',
+        'DELETE FROM runSettlements WHERE rowid=1',
+      ]) {
+        db.exec('BEGIN');
+        try {
+          db.exec(sql);
+          assert.equal(store.transportInterruptions(id).some(x=>x.retryable || x.historical),false,sql);
+        } finally {db.exec('ROLLBACK');}
+      }
+    } finally {db.close();}
+    f.traffic.disconnect=false;
+    f.traffic.status=200;
+    await f.open();
+    await f.rpc('start');
+    const restored=await f.rpc('status');
+    assert.equal(restored.activity.blockingDetail,'E_TRANSPORT_UNCERTAIN');
+    assert.equal(restored.activity.nextRetryAt,null);
+    assert.equal(restored.pending[0].attentionId,original.attentionId);
+    const resume={action:'resume',operationKey:'retry-original-transport',expectedControlRevision:restored.agent.controlRevision};
+    await assert.rejects(f.rpc('control',{...resume,expectedControlRevision:resume.expectedControlRevision+1}));
+    assert.equal(f.traffic.requests.length,count);
+    await f.rpc('control',resume);
+    await f.rpc('control',resume);
+    const done=await f.until(s=>!s.pending.length && s.history.length===1);
+    assert.equal(f.traffic.requests.length,count+1);
+    assert.deepEqual(done.accepted,[{requestId:done.history[0],attentionIds:[original.attentionId]}]);
+  });
+
+  test('a later handoff clears the stale transport warning without retrying or acknowledging the old event', {timeout:70000},async t=>{
+    const f=await fixture(t);
+    f.traffic.disconnect=true;
+    await f.rpc('start');
+    const failed=await f.until(s=>s.activity.blockingDetail==='E_TRANSPORT_UNCERTAIN' &&
+      s.activity.blockingReason==='provider_auth_or_config_error',45000);
+    const [original]=failed.pending;
+    const count=f.traffic.requests.length;
+    await f.stop();
+    f.traffic.disconnect=false;
+    f.traffic.status=200;
+    await f.open();
+    const newer=await f.rpc('newMessage');
+    await f.rpc('start');
+    const done=await f.until(s=>s.history.length===1 && s.pending.length===1);
+    assert.equal(done.activity.blockingReason,'none');
+    assert.deepEqual(done.accepted,[{requestId:done.history[0],attentionIds:[newer.attentionId]}]);
+    assert.deepEqual(done.pending,[original]);
+    await f.rpc('control',{action:'resume',operationKey:'resume-later',expectedControlRevision:done.agent.controlRevision});
+    const after=await f.rpc('status');
+    assert.deepEqual(after.pending,[original]);
+    assert.equal(after.activity.blockingReason,'none');
+    assert.equal(f.traffic.requests.length,count+1);
+
+    // A previous version counted the old transport against every activation.
+    // Reproduce the exhausted gate in the closed fixture, including its real receipts.
+    await f.stop();
+    const db=new Database(join(f.root,'host.sqlite'),{fileMustExist:true});
+    try {
+      assert.equal(db.prepare('UPDATE recoveryEpisodes SET attempts=3 WHERE agentId=? AND completed=0').run(id).changes,1);
+      db.prepare("UPDATE agents SET recoveryBlocked=1,recoveryBlockReason='recovery_attempts_exhausted',controlRevision=controlRevision+1 WHERE agentId=?").run(id);
+      const store=registryMethods({write:fn=>db.transaction(()=>fn(db))()});
+      const clear={tenantId:'tenant',agentId:id,action:'clear_recovery_blocker',operationKey:'inspected',
+        expectedControlRevision:after.agent.controlRevision+1,reason:'Reviewed stale recovery receipts'};
+      for(const sql of [
+        "UPDATE modelAttempts SET inputDigest='changed' WHERE rowid=1",
+        "UPDATE requestMembers SET covered=0 WHERE covered=1",
+        'DELETE FROM interactionUnits',
+      ]) {
+        db.exec('BEGIN');
+        try {
+          db.exec(sql);
+          assert.throws(()=>store.setControl(clear),{code:'HOST_CONFLICT'});
+        } finally {db.exec('ROLLBACK');}
+      }
+    } finally {db.close();}
+    await f.open();
+    const blocked=await f.rpc('status');
+    assert.equal(blocked.activity.blockingDetail,'recovery_attempts_exhausted');
+    await f.rpc('control',{action:'clear_recovery_blocker',operationKey:'verified',
+      expectedControlRevision:blocked.agent.controlRevision});
+    for(let i=0;i<5;i++) assert.deepEqual(await f.rpc('reserve','restart-'+i),{permitted:true,attempts:0});
+    const next=await f.rpc('newMessage');
+    await f.rpc('start');
+    const resumed=await f.until(s=>s.history.length===2 && s.pending.length===1);
+    assert.deepEqual(resumed.pending,[original]);
+    assert.deepEqual(resumed.accepted.map(a=>a.attentionIds),[[next.attentionId]]);
+    assert.equal(resumed.activity.blockingReason,'none');
+    assert.equal(f.traffic.requests.length,count+2);
+  });
+
   for(const code of [401,403,404,429,502,503]) test('HTTP '+code+' preserves the original Pending, finite provider eligibility and real recovery', {timeout:35000},async t=>{
     const f=await fixture(t,code===429?'openrouter':'compatible');f.traffic.status=code;f.traffic.sharedPool=code===429;
     await f.rpc('start');
