@@ -282,14 +282,14 @@ async function main(opt) {
       await until(()=>page.exists('#welcome-heading'),'WELCOME_MISSING');
       check(!await page.exists(modelPage),'UNEXPECTED_MODEL_FORM');
       await page.snapshot('first-launch');
-      await page.click('模型配置','nav');
+      await page.click('设置','nav');
       await until(()=>page.exists('#mp-apikey'),'FIRST_MODEL_FORM_MISSING');
       check(await page.emptyMaskedKey(),'FIRST_MODEL_KEY_FIELD_UNEXPECTED');
       let profileId;
       if (opt.live) {
         profileId=await createFreeProfile(api,opt,installed);
         await page.reload();
-        await page.click('模型配置','nav');
+        await page.click('设置','nav');
       } else {
         await page.set('#mp-provider','compatible');
         await page.set('#mp-baseurl','http://127.0.0.1:1/v1');
