@@ -45,14 +45,56 @@ export function prepareWorker(db: OfficeDb, options: OfficeServiceOptions, bindi
   { bindingId: string; credential: string } {
   requireCurrentInstallationBinding(db, options.spaceId, binding);
   const { tenantId, employeeId, installationId, incarnationId, grantId } = binding;
+  if (binding.bindingId !== undefined) text(binding.bindingId, 'Worker binding');
+  const requestedId = binding.bindingId;
+  const existing = requestedId !== undefined
+    ? db.get<LaunchRow>('SELECT * FROM worker_launches WHERE binding_id = ?', requestedId)
+    : undefined;
+  if (existing) {
+    const sameIdentity =
+      existing.tenant_id === tenantId &&
+      existing.employee_id === employeeId &&
+      existing.installation_id === installationId &&
+      existing.incarnation_id === incarnationId &&
+      existing.grant_id === grantId &&
+      existing.space_id === options.spaceId &&
+      existing.launch_id === options.launchId &&
+      existing.host_epoch === options.hostEpoch;
+    requireOffice(sameIdentity, 'WORKER_BINDING_CONFLICT', 'The Office launch binding conflicts with an existing record.');
+    requireOffice(
+      existing.released_at === null && existing.runtime_instance_id === null,
+      existing.released_at === null ? 'RELEASE_UNVERIFIED' : 'WORKER_BINDING_CONFLICT',
+      existing.released_at === null
+        ? 'An earlier Office Worker has no confirmed release.'
+        : 'The Office launch binding has already been released.',
+    );
+    const credential = randomBytes(32).toString('base64url');
+    db.run('UPDATE worker_launches SET credential_digest = ? WHERE binding_id = ?', digest(credential), existing.binding_id);
+    return { bindingId: existing.binding_id, credential };
+  }
   requireOffice(!db.get('SELECT 1 FROM worker_launches WHERE tenant_id = ? AND employee_id = ? AND released_at IS NULL',
     tenantId, employeeId), 'RELEASE_UNVERIFIED', 'An earlier Office Worker has no confirmed release.');
-  const bindingId = randomUUID();
+  const bindingId = requestedId ?? randomUUID();
   const credential = randomBytes(32).toString('base64url');
   db.run(`INSERT INTO worker_launches (binding_id, tenant_id, employee_id, installation_id, incarnation_id, grant_id,
     space_id, launch_id, host_epoch, credential_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   bindingId, tenantId, employeeId, installationId, incarnationId, grantId, options.spaceId, options.launchId, options.hostEpoch, digest(credential));
   return { bindingId, credential };
+}
+
+export function reconcileUnstartedWorker(db: OfficeDb, options: OfficeServiceOptions, bindingId: string): { unstarted: boolean } {
+  text(bindingId, 'Worker binding');
+  const row = db.get<LaunchRow>('SELECT * FROM worker_launches WHERE binding_id = ?', bindingId);
+  if (!row) return { unstarted: true };
+  if (row.space_id !== options.spaceId || row.launch_id !== options.launchId || row.host_epoch !== options.hostEpoch) {
+    return { unstarted: false };
+  }
+  if (row.runtime_instance_id !== null) return { unstarted: false };
+  if (row.released_at === null) {
+    db.run('UPDATE worker_launches SET released_at = ? WHERE binding_id = ? AND runtime_instance_id IS NULL AND released_at IS NULL',
+      db.now(), bindingId);
+  }
+  return { unstarted: true };
 }
 
 export function bindWorkerInstance(db: OfficeDb, options: OfficeServiceOptions, bindingId: string, runtimeInstanceId: string): void {

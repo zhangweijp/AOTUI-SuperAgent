@@ -14,6 +14,7 @@ import type {
   UnitHandoffTaskRef,
 } from '../contracts.js';
 import { HUMAN, iso, requireOffice, text, type OfficeDb } from './database.js';
+import { tOffice } from '../i18n/index.js';
 import {
   assertOrgInvariants,
   canManageOrgUnit,
@@ -341,17 +342,18 @@ export function initiateUnitHandoff(
     () => {
       const unit = getOrgUnit(db, tenantId, input.unitId);
       assertAuthorizedHandoffPrincipal(db, tenantId, spaceId, principal, unit);
-      requireOffice(unit.revision === input.expectedUnitRevision, 'REVISION_CONFLICT', '组织单元已更新，请重新核对后再发起交接。');
+      requireOffice(unit.revision === input.expectedUnitRevision, 'REVISION_CONFLICT', tOffice('handoff.unitUpdated'), { messageKey: 'handoff.unitUpdated' });
 
       const outgoing = db.employee(tenantId, unit.head_employee_id);
       const incoming = db.employee(tenantId, input.incomingEmployeeId);
       requireOffice(outgoing.space_id === spaceId && incoming.space_id === spaceId, 'NOT_FOUND', 'The employee is unavailable.');
-      requireOffice(incoming.employee_id !== outgoing.employee_id, 'CONFLICT', '接任负责人不能与现任负责人相同。');
+      requireOffice(incoming.employee_id !== outgoing.employee_id, 'CONFLICT', tOffice('handoff.sameHead'), { messageKey: 'handoff.sameHead' });
 
       requireOffice(
         !db.get("SELECT 1 FROM unit_handoffs WHERE tenant_id = ? AND unit_id = ? AND state = 'preparing'", tenantId, unit.unit_id),
         'CONFLICT',
-        '该单元已有进行中的负责人交接。',
+        tOffice('handoff.alreadyPreparing'),
+        { messageKey: 'handoff.alreadyPreparing' },
       );
       requireOffice(
         !db.get('SELECT 1 FROM unit_handoffs WHERE tenant_id = ? AND change_key = ?', tenantId, input.operationKey),
@@ -420,8 +422,11 @@ export function initiateUnitHandoff(
       const reason = input.reason && input.reason.trim().length > 0 ? input.reason.trim() : null;
       const openSummary =
         openTasks.length > 0
-          ? `当前关联未结任务 ${openTasks.length} 项：${openTasks.slice(0, 5).map(t => `${t.title}(${t.status})`).join('、')}。`
-          : '当前暂无未结单元任务，请核对单元权责、在岗职责与待审批事项。';
+          ? tOffice('handoff.openSummary', {
+              count: openTasks.length,
+              items: openTasks.slice(0, 5).map(t => `${t.title}(${t.status})`).join(tOffice('tasks.listSeparator')),
+            })
+          : tOffice('handoff.noOpenSummary');
 
       const outgoingReviewer = parentHeadId && parentHeadId !== outgoing.employee_id ? parentHeadId : incoming.employee_id;
       const incomingReviewer = parentHeadId && parentHeadId !== incoming.employee_id ? parentHeadId : outgoing.employee_id;
@@ -433,8 +438,8 @@ export function initiateUnitHandoff(
         required: true,
         assigneeId: outgoing.employee_id,
         reviewerId: outgoingReviewer,
-        title: `交接移交：${unit.name}（${outgoing.name} -> ${incoming.name}）`,
-        brief: `整理并移交「${unit.name}」的生效权责、在办任务状态、关键上下文与待处理授权事项，并在本任务提交交接说明。${openSummary}`,
+        title: tOffice('handoff.outgoingTitle', { unit: unit.name, outgoing: outgoing.name, incoming: incoming.name }),
+        brief: tOffice('handoff.outgoingBrief', { unit: unit.name, summary: openSummary }),
         reason,
         links,
         now,
@@ -447,8 +452,8 @@ export function initiateUnitHandoff(
         required: true,
         assigneeId: incoming.employee_id,
         reviewerId: incomingReviewer,
-        title: `交接接收：${unit.name}（${outgoing.name} -> ${incoming.name}）`,
-        brief: `核对并确认接手「${unit.name}」的管理范围、生效权责、在办依赖及交接材料，如有缺口在本任务提出并提交接手确认。${openSummary}`,
+        title: tOffice('handoff.incomingTitle', { unit: unit.name, outgoing: outgoing.name, incoming: incoming.name }),
+        brief: tOffice('handoff.incomingBrief', { unit: unit.name, summary: openSummary }),
         reason,
         links,
         now,
@@ -470,8 +475,8 @@ export function initiateUnitHandoff(
           required: false,
           assigneeId: coordId,
           reviewerId: coordReviewer,
-          title: `交接协作同步：${unit.name}（${outgoing.name} -> ${incoming.name}）`,
-          brief: `配合完成「${unit.name}」负责人交接涉及的任务衔接与材料核对。${openSummary}`,
+          title: tOffice('handoff.coordTitle', { unit: unit.name, outgoing: outgoing.name, incoming: incoming.name }),
+          brief: tOffice('handoff.coordBrief', { unit: unit.name, summary: openSummary }),
           reason,
           links,
           now,
@@ -552,20 +557,21 @@ export function applyUnitHandoff(
     () => {
       const row = db.get<UnitHandoffRow>('SELECT * FROM unit_handoffs WHERE tenant_id = ? AND handoff_id = ?', tenantId, handoffId);
       requireOffice(row, 'NOT_FOUND', unavailable);
-      requireOffice(row.state === 'preparing', 'CONFLICT', '只有准备中的交接可以生效。');
-      requireOffice(row.revision === input.expectedHandoffRevision, 'REVISION_CONFLICT', '交接状态已更新，请重新核对。');
+      requireOffice(row.state === 'preparing', 'CONFLICT', tOffice('handoff.onlyPreparingApply'), { messageKey: 'handoff.onlyPreparingApply' });
+      requireOffice(row.revision === input.expectedHandoffRevision, 'REVISION_CONFLICT', tOffice('handoff.handoffUpdated'), { messageKey: 'handoff.handoffUpdated' });
 
       const unit = getOrgUnit(db, tenantId, row.unit_id);
       assertAuthorizedHandoffPrincipal(db, tenantId, spaceId, principal, unit);
-      requireOffice(unit.revision === input.expectedUnitRevision, 'REVISION_CONFLICT', '组织单元已更新，请重新核对。');
-      requireOffice(unit.head_employee_id === row.outgoing_employee_id, 'CONFLICT', '单元现任负责人已发生变化，无法应用该交接。');
+      requireOffice(unit.revision === input.expectedUnitRevision, 'REVISION_CONFLICT', tOffice('handoff.unitUpdatedApply'), { messageKey: 'handoff.unitUpdatedApply' });
+      requireOffice(unit.head_employee_id === row.outgoing_employee_id, 'CONFLICT', tOffice('handoff.headChanged'), { messageKey: 'handoff.headChanged' });
 
       const incoming = db.employee(tenantId, row.incoming_employee_id);
       requireOffice(incoming.space_id === spaceId, 'NOT_FOUND', 'The incoming head employee is unavailable.');
       requireOffice(
         db.installation(tenantId, incoming.employee_id),
         'INSTALLATION_UNAVAILABLE',
-        '接任人当前没有有效的 Office 安装授权，无法生效交接。',
+        tOffice('handoff.incomingNoOffice'),
+        { messageKey: 'handoff.incomingNoOffice' },
       );
 
       const joinedTasks = queryJoinedHandoffTasks(db, tenantId, handoffId);
@@ -573,17 +579,20 @@ export function applyUnitHandoff(
       requireOffice(
         evaluation.hasRequiredOutgoing && evaluation.hasRequiredIncoming,
         'CONFLICT',
-        '缺少必需的移交或接手交接任务，不能生效交接。',
+        tOffice('handoff.missingRequiredTasks'),
+        { messageKey: 'handoff.missingRequiredTasks' },
       );
       requireOffice(
         evaluation.readiness.mismatchedRequiredTaskIds.length === 0,
         'CONFLICT',
-        '必办交接任务的实际责任主体与交接记录不一致，不能生效交接。',
+        tOffice('handoff.mismatchedTasks'),
+        { messageKey: 'handoff.mismatchedTasks' },
       );
       requireOffice(
         evaluation.readiness.unacceptedRequiredTaskIds.length === 0,
         'CONFLICT',
-        '仍有必需的交接任务未验收，请先完成交接后再切换负责人。',
+        tOffice('handoff.unacceptedTasks'),
+        { messageKey: 'handoff.unacceptedTasks' },
       );
 
       const now = db.now();
@@ -648,8 +657,8 @@ export function cancelUnitHandoff(
     () => {
       const row = db.get<UnitHandoffRow>('SELECT * FROM unit_handoffs WHERE tenant_id = ? AND handoff_id = ?', tenantId, handoffId);
       requireOffice(row, 'NOT_FOUND', unavailable);
-      requireOffice(row.state === 'preparing', 'CONFLICT', '只有准备中的交接可以取消。');
-      requireOffice(row.revision === input.expectedHandoffRevision, 'REVISION_CONFLICT', '交接状态已更新，请重新核对。');
+      requireOffice(row.state === 'preparing', 'CONFLICT', tOffice('handoff.onlyPreparingCancel'), { messageKey: 'handoff.onlyPreparingCancel' });
+      requireOffice(row.revision === input.expectedHandoffRevision, 'REVISION_CONFLICT', tOffice('handoff.handoffUpdated'), { messageKey: 'handoff.handoffUpdated' });
 
       const unit = getOrgUnit(db, tenantId, row.unit_id);
       assertAuthorizedHandoffPrincipal(db, tenantId, spaceId, principal, unit);

@@ -8,6 +8,7 @@ import {
 } from './database.js';
 import { ensureDm, writeMessage } from './chat.js';
 import { createTask } from './tasks.js';
+import { tOffice } from '../i18n/index.js';
 
 function published(db: OfficeDb, tenant: string, id?: string) {
   return db.all<{ unitId: string; name: string; head: string; notice: string | null; cobuild: string | null }>(
@@ -50,7 +51,7 @@ export function followDepartment(db: OfficeDb, actor: EmployeeRow, id: string, s
       db,
       ensureDm(db, tenant, by, HUMAN),
       by,
-      '部门「' + unit.name + '」已设立。岗位校准进度请查看共建任务。',
+      tOffice('dept.notice', { name: unit.name }),
       [{ entity_type: 'org_unit', id }],
       [],
     );
@@ -66,12 +67,11 @@ export function followDepartment(db: OfficeDb, actor: EmployeeRow, id: string, s
   if (unit.cobuild) return { taskId: unit.cobuild };
   const task = createTask(db, actor, {
     operationKey: 'cobuild:' + id + ':1',
-    title: '共建与校准 · ' + unit.name,
+    title: tOffice('dept.cobuildTitle', { name: unit.name }),
     assignedUnit: { entity_type: 'org_unit', id },
     assignee: { entity_type: 'employee', id: unit.head },
     internalOnly: true,
-    brief:
-      '由部门负责人主笔岗位说明和部门知识清单。请组织设计负责人核对权责、排除项与升级条件。用 2–3 个获准历史样例试算，含一个退修例。禁止外发、付款和改写旧单。将结果与双方意见交 Chief 验收。',
+    brief: tOffice('dept.cobuildBrief'),
   });
   db.run(
     'UPDATE org_units SET cobuild_task_id=? WHERE tenant_id=? AND unit_id=? AND cobuild_task_id IS NULL',

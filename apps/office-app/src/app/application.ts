@@ -1,10 +1,9 @@
 import { createApp, type AppAuthorContext, type ToolResult } from '@aotui/sdk';
-import type { OfficeRef, OfficeSkillSelection } from '../contracts.js';
+import type { OfficeRef } from '../contracts.js';
 import type { EmployeeOperation } from '../service/employee-operations.js';
 import type { DetailNavigation, Navigation, OfficeSnapshot, PreparedAttentionView } from '../service/projections.js';
 import type { AttentionViewClaim } from '../service/workers.js';
 import { OfficeClientError, connectOffice } from './client.js';
-import type { SkillsPage } from './skill-view.js';
 import { officeViews, READY_DELIVERIES_REF } from './views.js';
 
 const PAGE_SIZE = 10;
@@ -54,7 +53,6 @@ export function createOfficeApp() {
     const calendarEnabled = 'calendarEnabled' in options && options.calendarEnabled === true;
     const knowledgeEnabled = 'knowledgeEnabled' in options && options.knowledgeEnabled === true;
     const channelsEnabled = 'channelsEnabled' in options && options.channelsEnabled === true;
-    const skillsEnabled = 'skillsEnabled' in options && options.skillsEnabled === true;
     const requestableAppIds = 'requestableAppIds' in options && Array.isArray(options.requestableAppIds)
       ? options.requestableAppIds.filter((value): value is string => typeof value === 'string') : [];
     let registrationId: string | undefined;
@@ -67,7 +65,6 @@ export function createOfficeApp() {
     let preparedViews: PreparedAttentionView[] = [];
     let preparedBatchId: string | undefined;
     const dismissed = new Set<string>();
-    let skillSelection: OfficeSkillSelection | null | undefined;
     let searchGeneration = 0;
     let queue = Promise.resolve();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -140,17 +137,6 @@ export function createOfficeApp() {
         const { canCloseDeliveryConversation, attentionFrame, ...snapshot } =
           observed as typeof observed & { attentionFrame?: { navigation: Navigation; batchId: string; views: PreparedAttentionView[] } };
         if (attentionFrame) next = attentionFrame.navigation;
-        let skillPage: SkillsPage | undefined;
-        if (skillSelection !== undefined) {
-          try {
-            const items = await call('list_skills', activeRegistration());
-            const selected = items.some(item => item.id === skillSelection?.id && item.revision === skillSelection?.revision)
-              ? skillSelection : null;
-            skillPage = { items, selected };
-          } catch {
-            skillPage = { items: [], selected: null, unavailable: true };
-          }
-        }
         activeRegistration();
         if (snapshot.asOfSeq < lastSeq) throw new OfficeClientError('OFFICE_PROJECTION_STALE', 'Office received an older snapshot.');
         if (completed) {
@@ -164,9 +150,9 @@ export function createOfficeApp() {
             snapshot.details = snapshot.details.filter(item => keep(item.target));
           }
         }
-        const currentSignature = JSON.stringify({ snapshot, skillPage, batch: attentionFrame?.batchId, attention: attentionFrame?.views });
+        const currentSignature = JSON.stringify({ snapshot, batch: attentionFrame?.batchId, attention: attentionFrame?.views });
         if (currentSignature !== signature) {
-          const result = app.publish(() => views.render(snapshot, skillPage));
+          const result = app.publish(() => views.render(snapshot));
           if (!result.ok) return fault({ ok: false, code: result.issue.code, message: result.issue.message }, true);
           const sourceEpoch = result.sourceEpoch;
           if (sourceEpoch === undefined || !Number.isSafeInteger(sourceEpoch) || sourceEpoch < 1) {
@@ -313,24 +299,7 @@ export function createOfficeApp() {
         return { success: true, data: { ...receipt,
           ...(result.ok ? {} : { projection: 'failed', issue: result.code }) } };
       }),
-    }, knowledgeEnabled, channelsEnabled, skillsEnabled ? {
-      browse: () => run(async () => {
-        skillSelection ??= null;
-        const result = await publish(navigation);
-        return result.ok ? { success: true } : toolError(result);
-      }),
-      select: selection => run(async () => {
-        skillSelection = await call('select_skill', activeRegistration(), selection);
-        const result = await publish(navigation);
-        return result.ok ? { success: true, ...(skillSelection && { data: { ...skillSelection } }) } : toolError(result);
-      }),
-      close: () => run(async () => {
-        await call('select_skill', activeRegistration(), null);
-        skillSelection = undefined;
-        const result = await publish(navigation);
-        return result.ok ? { success: true } : toolError(result);
-      }),
-    } : undefined, requestableAppIds, app.capabilities.includes('editableText'));
+    }, knowledgeEnabled, channelsEnabled, requestableAppIds, app.capabilities.includes('editableText'));
     app.defineViewTypes(views.types);
 
     async function tick(): Promise<void> {

@@ -346,3 +346,98 @@ it('reconciles real-clock expiry after shutdown, retries the original receipt, a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it('serves human employee schedule without polluting daily review prompts or guidance watermarks', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'office-human-schedule-'));
+  const options = { dbPath: join(dir, 'db.sqlite'), spaceId: 'space', launchId: 'schedule', hostEpoch: 1, calendarEnabled: true } as const;
+  const office = await openOfficeService(options);
+  try {
+    const now = Date.now();
+    const { task, dailyReminderId } = (() => {
+      const db = new OfficeDb(options.dbPath, Date.now, true);
+      try {
+        seed(db, 'company');
+        const chief = db.employee('company', 'chief');
+        const router = db.employee('company', 'department_router');
+        const routerBinding = db.installation('company', 'department_router')!;
+        return db.write(() => {
+          const task = createTask(db, chief, {
+            operationKey: 'due-task',
+            title: 'Deliver Q4 report',
+            brief: 'Prepare summary',
+            internalOnly: true,
+            dueAt: iso(now + 3600_000),
+            assignee: { entity_type: 'employee', id: 'department_router' },
+          });
+          createReminder(db, router, {
+            operationKey: 'valid-rem',
+            triggerAt: iso(now + 1800_000),
+            note: 'Ping chief before deadline',
+            linkedEntity: { entity_type: 'task', id: task.taskId },
+          });
+          // Seed a due daily review reminder to verify raw note is returned without metrics/LLM prompt.
+          const orgDesignUnit = db.get<{ unit_id: string }>(
+            "SELECT unit_id FROM org_units WHERE tenant_id = 'company' AND system_role = 'org_design'",
+          )!;
+          const dailyReminderId = 'daily-review-rem-1';
+          db.run(`INSERT INTO reminders (tenant_id, reminder_id, employee_id, agent_id, installation_id, incarnation_id, grant_id, trigger_at, note, status, revision)
+            VALUES ('company', ?, 'department_router', ?, ?, ?, ?, ?, 'Review the company’s recent delegated work.', 'due', 2)`,
+            dailyReminderId, router.agent_id, routerBinding.installation_id, routerBinding.incarnation_id, routerBinding.grant_id, now - 60_000);
+          db.run(`INSERT INTO daily_review_runs (tenant_id, org_design_unit_id, local_date, reminder_id, assignee_employee_id, status, skipped_days, created_at, updated_at)
+            VALUES ('company', ?, '2026-12-21', ?, 'department_router', 'pending', 0, ?, ?)`,
+            orgDesignUnit.unit_id, dailyReminderId, now - 60_000, now - 60_000);
+          // Seed an invalidated reminder referencing a cancelled task.
+          const cancelled = createTask(db, chief, {
+            operationKey: 'cancelled-src',
+            title: 'Cancelled task',
+            brief: 'Ignore',
+            internalOnly: true,
+            assignee: { entity_type: 'employee', id: 'department_router' },
+          });
+          createReminder(db, router, {
+            operationKey: 'hidden-rem',
+            triggerAt: iso(now + 2400_000),
+            note: 'TOP-SECRET-INVALIDATED-NOTE',
+            linkedEntity: { entity_type: 'task', id: cancelled.taskId },
+          });
+          cancelTask(db, getTask(db, 'company', cancelled.taskId), 'employee:chief', cancelled,
+            { operationKey: 'cancel-src', reason: 'Dropped', externalEffects: 'none' }, chief);
+          return { task, dailyReminderId };
+        });
+      } finally {
+        db.close();
+      }
+    })();
+
+    const binding = makeBinding('company', 'department_router');
+    const guidance = await office.readTrustedGuidance(binding);
+    const attention = await office.readAttentionSummaries(binding, []);
+    const schedule = await office.listEmployeeSchedule('company', 'department_router');
+    expect(guidance.isCurrent()).toBe(true);
+    expect(attention.isCurrent()).toBe(true);
+    expect(schedule.calendarEnabled).toBe(true);
+    expect(schedule.taskDeadlines).toEqual([
+      expect.objectContaining({ taskId: task.taskId, title: 'Deliver Q4 report', source: 'task', assigneeId: 'department_router' }),
+    ]);
+
+    const daily = schedule.reminders.find(item => item.reminderId === dailyReminderId)!;
+    expect(daily.isDailyReview).toBe(true);
+    expect(daily.note).toBe('Review the company’s recent delegated work.');
+    expect(daily.note).not.toContain('Last 7 days:');
+    expect(daily.note).not.toContain('resolve_reminder');
+
+    const linked = schedule.reminders.find(item => item.linkedTaskId === task.taskId)!;
+    expect(linked.linkedTaskTitle).toBe('Deliver Q4 report');
+    expect(linked.note).toBe('Ping chief before deadline');
+    expect(linked.isDailyReview).toBe(false);
+
+    const hidden = schedule.reminders.find(item => item.reminderId !== dailyReminderId && item.linkedTaskId !== task.taskId)!;
+    expect(hidden.note).toBeNull();
+    expect(hidden.triggerAt).toBeNull();
+    expect(hidden.linkedTaskTitle).toBeNull();
+    expect(JSON.stringify(schedule)).not.toContain('TOP-SECRET-INVALIDATED-NOTE');
+  } finally {
+    await office.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

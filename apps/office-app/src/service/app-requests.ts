@@ -8,7 +8,8 @@ import type {
   ReconfirmAppRequestInput,
   SubmitAppRequestInput,
 } from '../contracts.js';
-import { employeePrincipal, HUMAN, iso, requireOffice, text, type EmployeeRow, type OfficeDb } from './database.js';
+import { HUMAN, iso, requireOffice, text, type EmployeeRow, type OfficeDb } from './database.js';
+import { tOffice } from '../i18n/index.js';
 import { getCompanyHead, getEffectiveApproverForEmployee, getOrgUnit, getPosition } from './organization.js';
 
 interface AppRequestRow {
@@ -116,7 +117,7 @@ export function submitAppRequest(
         actor.position_id,
         input.appId,
       );
-      requireOffice(!positionEquipped, 'CONFLICT', '当前岗位已配备该应用，无需个人申请。');
+      requireOffice(!positionEquipped, 'CONFLICT', tOffice('appRequest.positionEquipped'), { messageKey: 'appRequest.positionEquipped' });
 
       const existingLive = db.get(
         `SELECT 1 FROM app_requests
@@ -127,7 +128,7 @@ export function submitAppRequest(
         actor.employee_id,
         input.appId,
       );
-      requireOffice(!existingLive, 'CONFLICT', '当前已存在生效中或待处理的应用申请，请直接在原记录跟进。');
+      requireOffice(!existingLive, 'CONFLICT', tOffice('appRequest.existingLive'), { messageKey: 'appRequest.existingLive' });
 
       const requestId = randomUUID();
       const now = db.now();
@@ -190,9 +191,9 @@ export function reconfirmAppRequest(
       const actor = requireEmployeeActor(db, tenantId, spaceId, principal);
       const row = getAppRequestRow(db, tenantId, requestId);
       requireOffice(row.employee_id === actor.employee_id, 'FORBIDDEN', 'Only the requesting employee may reconfirm this application request.');
-      requireOffice(row.state === 'needs_reconfirmation', 'CONFLICT', '只有待本人重审确认的应用申请才可以提交重审。');
-      requireOffice(row.revision === input.expectedRevision, 'REVISION_CONFLICT', '应用申请状态已更新，请重新核对后再确认。');
-      requireOffice(row.position_id === actor.position_id, 'CONFLICT', '当前岗位与该申请绑定岗位不一致。');
+      requireOffice(row.state === 'needs_reconfirmation', 'CONFLICT', tOffice('appRequest.onlyReconfirm'), { messageKey: 'appRequest.onlyReconfirm' });
+      requireOffice(row.revision === input.expectedRevision, 'REVISION_CONFLICT', tOffice('appRequest.statusUpdated'), { messageKey: 'appRequest.statusUpdated' });
+      requireOffice(row.position_id === actor.position_id, 'CONFLICT', tOffice('appRequest.positionMismatch'), { messageKey: 'appRequest.positionMismatch' });
 
       const now = db.now();
       const nextRevision = row.revision + 1;
@@ -256,12 +257,12 @@ export function decideAppRequest(
     },
     () => {
       const row = getAppRequestRow(db, tenantId, requestId);
-      requireOffice(row.state === 'pending_approval', 'CONFLICT', '只有待审批状态的个人应用申请可以批准或驳回。');
-      requireOffice(row.revision === input.expectedRevision, 'REVISION_CONFLICT', '应用申请状态已更新，请重新核对后再决定。');
+      requireOffice(row.state === 'pending_approval', 'CONFLICT', tOffice('appRequest.onlyPending'), { messageKey: 'appRequest.onlyPending' });
+      requireOffice(row.revision === input.expectedRevision, 'REVISION_CONFLICT', tOffice('appRequest.statusUpdatedDecide'), { messageKey: 'appRequest.statusUpdatedDecide' });
 
       const requester = db.employee(tenantId, row.employee_id);
       requireOffice(requester.space_id === spaceId, 'NOT_FOUND', 'The requesting employee is unavailable.');
-      requireOffice(row.position_id === requester.position_id, 'CONFLICT', '当前员工已调岗，请先核对重审记录。');
+      requireOffice(row.position_id === requester.position_id, 'CONFLICT', tOffice('appRequest.transferred'), { messageKey: 'appRequest.transferred' });
 
       const approver = getEffectiveApproverForEmployee(db, tenantId, row.employee_id);
       let decidedByKind: 'employee' | 'human';
@@ -270,16 +271,18 @@ export function decideAppRequest(
         requireOffice(
           approver.kind === 'human',
           'FORBIDDEN',
-          '普通员工的个人应用申请只能由其当前直属上级审批，仅公司根节点负责人的申请由人类 Owner 审批。',
+          tOffice('appRequest.humanOnlyRoot'),
+          { messageKey: 'appRequest.humanOnlyRoot' },
         );
         decidedByKind = 'human';
       } else {
         const actor = requireEmployeeActor(db, tenantId, spaceId, principal);
-        requireOffice(actor.employee_id !== row.employee_id, 'FORBIDDEN', '不能审批自己的应用申请。');
+        requireOffice(actor.employee_id !== row.employee_id, 'FORBIDDEN', tOffice('appRequest.noSelfApprove'), { messageKey: 'appRequest.noSelfApprove' });
         requireOffice(
           approver.kind === 'employee' && approver.employeeId === actor.employee_id,
           'FORBIDDEN',
-          '只有申请人当前直属上级或人类 Owner 可以审批该应用申请。',
+          tOffice('appRequest.onlyDirectManager'),
+          { messageKey: 'appRequest.onlyDirectManager' },
         );
         decidedByKind = 'employee';
         decidedByEmployeeId = actor.employee_id;

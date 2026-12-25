@@ -10,9 +10,7 @@ import type {
   EditOrganizationTextInput,
   EntityRef,
   OfficeEmployee,
-  OfficeOrgUnit,
   OfficeOrganization,
-  OfficePosition,
   OfficeRoleKind,
   OfficeTenantSummary,
   OrgUnitSystemRole,
@@ -37,8 +35,6 @@ import type {
   TrustedEmployeeGuidance,
   UpdatePositionAppsInput,
   UpdatePositionAppsResult,
-  UpdatePositionSkillsInput,
-  UpdatePositionSkillsResult,
 } from '../contracts.js';
 import {
   employeePrincipal,
@@ -288,16 +284,6 @@ function normalizeApps(apps: readonly string[] | undefined, fallback: readonly s
     unique.add(appId);
   }
   unique.add('office');
-  return [...unique].sort();
-}
-
-function normalizeSkills(skills: readonly string[] | undefined): string[] {
-  if (skills === undefined) return [];
-  const unique = new Set<string>();
-  for (const skillId of skills) {
-    text(skillId, 'skill ID', 120);
-    unique.add(skillId);
-  }
   return [...unique].sort();
 }
 
@@ -714,7 +700,6 @@ export function provisionTenant(db: OfficeDb, spaceId: string, input: ProvisionT
     const name = pos.seed.name ?? pos.defaultName;
     const brief = pos.seed.brief ?? pos.defaultBrief;
     const apps = normalizeApps(pos.seed.apps, pos.defaultApps);
-    const skills = normalizeSkills(pos.seed.skills);
     text(name, 'position name', 200);
     text(brief, 'position brief', 8192);
     return {
@@ -724,7 +709,6 @@ export function provisionTenant(db: OfficeDb, spaceId: string, input: ProvisionT
       name,
       brief,
       apps,
-      skills,
     };
   });
 
@@ -883,16 +867,6 @@ export function provisionTenant(db: OfficeDb, spaceId: string, input: ProvisionT
             now,
           );
         }
-        for (const skillId of p.skills) {
-          db.run(
-            'INSERT INTO position_skills (tenant_id, position_id, skill_id, added_by, added_at) VALUES (?, ?, ?, ?, ?)',
-            tenant.tenantId,
-            p.positionId,
-            skillId,
-            HUMAN,
-            now,
-          );
-        }
       }
 
       for (const { seed, positionId } of empList) {
@@ -914,29 +888,6 @@ export function provisionTenant(db: OfficeDb, spaceId: string, input: ProvisionT
       return getOrganization(db, tenant.tenantId);
     },
   );
-}
-
-export function employeeView(db: OfficeDb, row: EmployeeRow): OfficeEmployee {
-  const ctx = getEmployeeContext(db, row.tenant_id, row.employee_id);
-  return {
-    employeeId: row.employee_id,
-    agentId: row.agent_id,
-    name: row.name,
-    positionId: ctx.position.position_id,
-    positionName: ctx.position.name,
-    unitId: ctx.unit.unit_id,
-    unitName: ctx.unit.name,
-    roleKindId: ctx.roleKind.role_kind_id,
-    roleKindName: ctx.roleKind.name,
-    roleKindCode: ctx.roleKind.code,
-    isCompanyHead: ctx.isCompanyHead,
-    managedUnitIds: ctx.managedUnits.map(u => u.unit_id),
-    directSupervisorId: ctx.directSupervisorId,
-    profile: row.profile,
-    active: row.active === 1,
-    revision: row.revision,
-    createdAt: iso(row.created_at),
-  };
 }
 
 export function getOrganization(db: OfficeDb, tenantId: string): OfficeOrganization {
@@ -974,16 +925,6 @@ export function getOrganization(db: OfficeDb, tenantId: string): OfficeOrganizat
     list.push(row.app_id);
     appsByPos.set(row.position_id, list);
   }
-  const skillsByPos = new Map<string, string[]>();
-  for (const row of db.all<{ position_id: string; skill_id: string }>(
-    'SELECT position_id, skill_id FROM position_skills WHERE tenant_id = ? ORDER BY skill_id',
-    tenantId,
-  )) {
-    const list = skillsByPos.get(row.position_id) ?? [];
-    list.push(row.skill_id);
-    skillsByPos.set(row.position_id, list);
-  }
-
   const unitMap = new Map(units.map(u => [u.unit_id, u]));
   const posMap = new Map(positions.map(p => [p.position_id, p]));
   const rkMap = new Map(roleKinds.map(r => [r.role_kind_id, r]));
@@ -1061,7 +1002,6 @@ export function getOrganization(db: OfficeDb, tenantId: string): OfficeOrganizat
       briefVersion: p.brief_version,
       brief: p.brief,
       apps: appsByPos.get(p.position_id) ?? [],
-      skills: skillsByPos.get(p.position_id) ?? [],
       active: p.active === 1,
       revision: p.revision,
     })),
@@ -1119,9 +1059,6 @@ export function getTrustedGuidance(db: OfficeDb, tenantId: string, spaceId: stri
   );
 
   const approvedApps = employeeApprovedApps(db, tenantId, employee.employee_id, position.position_id);
-  const positionSkills = db
-    .all<{ skill_id: string }>('SELECT skill_id FROM position_skills WHERE tenant_id = ? AND position_id = ? ORDER BY skill_id', tenantId, position.position_id)
-    .map(r => r.skill_id);
 
   return {
     tenantId,
@@ -1149,7 +1086,6 @@ export function getTrustedGuidance(db: OfficeDb, tenantId: string, spaceId: stri
     myRoleRevision: employee.my_role_revision,
     homeProjectionSeq: employee.home_projection_seq,
     approvedApps,
-    positionSkills,
   };
 }
 
@@ -1600,7 +1536,7 @@ export function publishPositionBrief(
   );
 }
 
-function updatePositionBindings<K extends 'apps' | 'skills'>(
+function replacePositionApps(
   db: OfficeDb,
   tenantId: string,
   spaceId: string,
@@ -1608,28 +1544,25 @@ function updatePositionBindings<K extends 'apps' | 'skills'>(
   positionId: string,
   expectedRevision: number,
   operationKey: string,
-  kind: K,
   items: string[],
 ): { unitId: string; items: string[]; revision: number } {
-  const table = kind === 'apps' ? 'position_apps' : 'position_skills';
-  const column = kind === 'apps' ? 'app_id' : 'skill_id';
   const position = getPosition(db, tenantId, positionId);
   assertAuthorizedOrgManager(db, tenantId, spaceId, principal, position.unit_id);
   return db.operation(
     tenantId,
     principal,
     operationKey,
-    { kind: kind === 'apps' ? 'update_position_apps' : 'update_position_skills', positionId, expectedRevision, [kind]: items },
+    { kind: 'update_position_apps', positionId, expectedRevision, apps: items },
     () => {
       const current = getPosition(db, tenantId, positionId);
       assertAuthorizedOrgManager(db, tenantId, spaceId, principal, current.unit_id);
       requireOffice(current.revision === expectedRevision, 'REVISION_CONFLICT', '岗位配置已更新，请重新核对。');
       const now = db.now();
       const nextRevision = current.revision + 1;
-      db.run(`DELETE FROM ${table} WHERE tenant_id = ? AND position_id = ?`, tenantId, positionId);
+      db.run(`DELETE FROM position_apps WHERE tenant_id = ? AND position_id = ?`, tenantId, positionId);
       for (const entry of items) {
         db.run(
-          `INSERT INTO ${table} (tenant_id, position_id, ${column}, added_by, added_at) VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO position_apps (tenant_id, position_id, app_id, added_by, added_at) VALUES (?, ?, ?, ?, ?)`,
           tenantId,
           positionId,
           entry,
@@ -1664,25 +1597,8 @@ export function updatePositionApps(
   requireOffice(Number.isSafeInteger(input.expectedRevision) && input.expectedRevision > 0, 'INVALID_INPUT', 'A current position revision is required.');
   requireOffice(Array.isArray(input.apps) && input.apps.includes('office'), 'INVALID_INPUT', 'Every position must retain the Office app.');
   const apps = normalizeApps(input.apps, ['office']);
-  const updated = updatePositionBindings(db, tenantId, spaceId, principal, positionId, input.expectedRevision, input.operationKey, 'apps', apps);
+  const updated = replacePositionApps(db, tenantId, spaceId, principal, positionId, input.expectedRevision, input.operationKey, apps);
   return { positionId, unitId: updated.unitId, apps: updated.items, revision: updated.revision };
-}
-
-/** Update the skill packages declared for a position and bump affected employee state. */
-export function updatePositionSkills(
-  db: OfficeDb,
-  tenantId: string,
-  spaceId: string,
-  principal: string,
-  positionId: string,
-  input: UpdatePositionSkillsInput,
-): UpdatePositionSkillsResult {
-  text(positionId, 'position ID');
-  requireOffice(Number.isSafeInteger(input.expectedRevision) && input.expectedRevision > 0, 'INVALID_INPUT', 'A current position revision is required.');
-  requireOffice(Array.isArray(input.skills), 'INVALID_INPUT', 'Invalid position skill list.');
-  const skills = normalizeSkills(input.skills);
-  const updated = updatePositionBindings(db, tenantId, spaceId, principal, positionId, input.expectedRevision, input.operationKey, 'skills', skills);
-  return { positionId, unitId: updated.unitId, skills: updated.items, revision: updated.revision };
 }
 
 function insertStaffEmployee(
@@ -1767,13 +1683,12 @@ export function createUnitWithStaff(
   text(input.employee.name, 'employee name', 240);
   text(input.employee.profile, 'employee profile', 8192, true);
   const apps = normalizeApps(input.apps, ['office']);
-  const skills = normalizeSkills(input.skills);
 
   return db.operation(
     tenantId,
     principal,
     input.operationKey,
-    { kind: 'create_unit_with_staff', ...input, parentUnitId, apps, skills },
+    { kind: 'create_unit_with_staff', ...input, parentUnitId, apps },
     () => {
       const parent = getOrgUnit(db, tenantId, parentUnitId);
       if (principal!==HUMAN || input.approval) {
@@ -1783,8 +1698,7 @@ export function createUnitWithStaff(
           input.name===body.unitName && input.overview===body.unitOverview && input.charterBody===body.charterBody &&
           input.employee.name===body.headName && input.employee.profile==='' && input.positionName===body.positionName &&
           input.positionBrief===body.positionBrief && input.roleKindId===body.roleKindId &&
-          JSON.stringify([...apps].sort())===JSON.stringify([...body.apps].sort()) &&
-          JSON.stringify([...skills].sort())===JSON.stringify([...body.skills].sort()),
+          JSON.stringify([...apps].sort())===JSON.stringify([...body.apps].sort()),
           'FORBIDDEN','Use the approved department without changes.');
       }
       requireOffice(
@@ -1842,10 +1756,6 @@ export function createUnitWithStaff(
       for (const appId of apps) {
         db.run('INSERT INTO position_apps (tenant_id, position_id, app_id, added_by, added_at) VALUES (?, ?, ?, ?, ?)',
           tenantId, input.positionId, appId, principal, now);
-      }
-      for (const skillId of skills) {
-        db.run('INSERT INTO position_skills (tenant_id, position_id, skill_id, added_by, added_at) VALUES (?, ?, ?, ?, ?)',
-          tenantId, input.positionId, skillId, principal, now);
       }
       insertStaffEmployee(db, tenantId, spaceId, input.positionId, input.employee, input.binding);
       if (input.approval) db.run('UPDATE org_units SET approval_task_id=?, approval_submission_id=? WHERE tenant_id=? AND unit_id=?',
@@ -2026,13 +1936,11 @@ export function addPositionWithStaff(
     'Invalid availability deferral option.',
   );
   const apps = normalizeApps(input.apps, ['office']);
-  const skills = normalizeSkills(input.skills);
   const { deferAvailability, ...rest } = input;
   const intent = {
     kind: 'add_position_with_staff',
     ...rest,
     apps,
-    skills,
     ...(deferAvailability === true ? { deferAvailability: true } : {}),
   };
 
@@ -2074,10 +1982,6 @@ export function addPositionWithStaff(
       for (const appId of apps) {
         db.run('INSERT INTO position_apps (tenant_id, position_id, app_id, added_by, added_at) VALUES (?, ?, ?, ?, ?)',
           tenantId, input.positionId, appId, principal, now);
-      }
-      for (const skillId of skills) {
-        db.run('INSERT INTO position_skills (tenant_id, position_id, skill_id, added_by, added_at) VALUES (?, ?, ?, ?, ?)',
-          tenantId, input.positionId, skillId, principal, now);
       }
       insertStaffEmployee(db, tenantId, spaceId, input.positionId, input.employee, input.binding);
       if (deferAvailability === true) {

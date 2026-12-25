@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { EntityRef, HumanTaskReviewInput, HumanTaskReviewReceipt, TaskDraftReference, TaskStatus } from '../contracts.js';
 import { writeMessage } from './chat.js';
 import { employeePrincipal, HUMAN, iso, type EmployeeRow, type OfficeDb, OfficeError, parseTime, requireOffice, text } from './database.js';
+import { tOffice } from '../i18n/index.js';
 import { getOrgUnit, getPosition, getRoleKind, isCompanyHead,
   listChildDelegationCandidates, listRootDelegationCandidates } from './organization.js';
 import { checkedLinks, childCounts, deliveryReceipt, deliveryStage, getConversation, getMessage, getTask, isTerminal, unresolvedChildren,
@@ -192,8 +193,11 @@ export function createTask(db: OfficeDb, actor: EmployeeRow, input: NewTask): Ta
     requireOffice(parent || personal || isCompanyHead(db, actor), 'FORBIDDEN', 'Only the current company head may delegate a root task.');
     const plan = input.reviewKind === 'plan';
     if (plan) {
-      requireOffice(personal && origin && isCompanyHead(db,actor) && !input.approval && !input.scope,
-        'FORBIDDEN','Only the company head can prepare a personal plan from an Owner request.');
+      requireOffice(isCompanyHead(db,actor), 'FORBIDDEN', 'Only the current company head can prepare a plan.');
+      requireOffice(personal && origin, 'INVALID_INPUT',
+        'For plan=true, assign the plan to your own employee reference and use the original Owner message as origin_message. Omit parent_task and internal_only.');
+      requireOffice(input.approval === undefined && input.scope === undefined, 'INVALID_INPUT',
+        'For plan=true, omit scope and approval from create_task and retry. Put scope in each goals[].scope when you submit_work. Use approval and scope on execution tasks only after Owner approval.');
       checkNewPlan(db,tenantId,origin,input.predecessor,input.affectedGoals);
     } else {
       requireOffice(input.predecessor===undefined && !input.affectedGoals, 'INVALID_INPUT','Plan fields require a plan.');
@@ -342,13 +346,13 @@ export function updateTask(db: OfficeDb, actor: EmployeeRow, observed: TaskObser
         if (goals) requireOffice(!unresolvedChildren(db,current) && isCompanyHead(db,actor),
           'TASK_ACTION_UNAVAILABLE','The Chief must close all research before submission.');
         const governance = command.governance===undefined ? null : JSON.stringify(proposal(db,current,command.governance));
-        const details = governance ? ['### 组织决定参数', governance] :
-          goals ? ['### 待批准的目标与范围', ...command.goals!.map(g => [
-            ...(g.existingTaskId ? [(g.stop ? '停止交付原成果 ' : '保留并交付原成果 ') + g.existingTaskId] : []),
-            (g.stop ? '停止' : '目标') + ' ' + g.key + ' · ' + g.result,
-            '验收要求  ' + g.acceptance,
-            '范围  ' + g.scope.objects.join('、'),
-            ...(g.scope.start ? ['日期  ' + g.scope.start + ' 至 ' + g.scope.endExclusive + '（不含结束日，' + g.scope.timezone + '）'] : []),
+        const details = governance ? [tOffice('tasks.governanceHeading'), governance] :
+          goals ? [tOffice('tasks.goalsHeading'), ...command.goals!.map(g => [
+            ...(g.existingTaskId ? [tOffice(g.stop ? 'tasks.existingStop' : 'tasks.existingKeep', { id: g.existingTaskId })] : []),
+            tOffice(g.stop ? 'tasks.goalStop' : 'tasks.goalItem', { key: g.key, result: g.result }),
+            tOffice('tasks.acceptance', { text: g.acceptance }),
+            tOffice('tasks.scope', { items: g.scope.objects.join(tOffice('tasks.listSeparator')) }),
+            ...(g.scope.start ? [tOffice('tasks.dateRange', { start: g.scope.start, end: g.scope.endExclusive ?? '', tz: g.scope.timezone ?? '' })] : []),
           ].join('\n'))] : [];
         const resultText = [command.result, ...details.map((part, i) => i === 0 ? part :
           part.split('\n').map(line => '    ' + line).join('\n'))].join('\n\n');
